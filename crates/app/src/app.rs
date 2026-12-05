@@ -345,6 +345,7 @@ fn apply_changes(live: &mut AppState, before: &AppState, after: &AppState) {
         tts_rate_neutral,
         tts_verbosity,
         follow_focus,
+        tts_typing_echo,
     );
     // Not `Copy`, so outside the macro.
     if after.tts_voice != before.tts_voice {
@@ -400,6 +401,15 @@ mod tests {
     fn follow_focus_is_copied_and_leaves_other_live_fields_alone() {
         let before = AppState::default();
         let after = AppState { follow_focus: true, ..before.clone() };
+        let mut live = AppState { enabled: true, ..before.clone() };
+        apply_changes(&mut live, &before, &after);
+        assert_eq!(live, AppState { enabled: true, ..after });
+    }
+
+    #[test]
+    fn the_typing_echo_mode_is_copied() {
+        let before = AppState::default();
+        let after = AppState { tts_typing_echo: cv_core::TypingEchoMode::Off, ..before.clone() };
         let mut live = AppState { enabled: true, ..before.clone() };
         apply_changes(&mut live, &before, &after);
         assert_eq!(live, AppState { enabled: true, ..after });
