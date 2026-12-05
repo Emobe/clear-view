@@ -239,9 +239,9 @@ impl Tracker {
                     self.handle(&as_caret, now, pointer, view);
                 }
             }
-            // Without the setting the view does not follow focus (ADR 0015), and a window read is
-            // for speech only (ADR 0019).
-            CoreEvent::FocusChanged { .. } | CoreEvent::WindowRead { .. } => {}
+            // Without the setting the view does not follow focus (ADR 0015), and a window read and
+            // a typed key are for speech only (ADR 0019, ADR 0020): a caret move follows the key.
+            CoreEvent::FocusChanged { .. } | CoreEvent::WindowRead { .. } | CoreEvent::KeyTyped { .. } => {}
         }
     }
 }
@@ -440,6 +440,25 @@ mod tests {
         let mut rig = Rig::new();
         rig.on_far_caret();
         let t = rig.tick(300, p(1000, 500), [window_read()]);
+        assert_eq!(rig.following(), Following::Caret);
+        assert!(approx(t, (1500.0, 500.0)), "{t:?}");
+    }
+
+    #[test]
+    fn a_typed_key_changes_neither_the_mode_nor_the_target() {
+        let typed = || CoreEvent::KeyTyped {
+            at: Instant::now(),
+            app: app(),
+            key: crate::typing::TypedKey::Char("a".into()),
+        };
+        let mut rig = Rig::new();
+        let t = rig.tick(300, p(1000, 500), [typed()]);
+        assert_eq!(rig.following(), Following::Pointer);
+        assert!(approx(t, (1000.0, 500.0)), "{t:?}");
+
+        let mut rig = Rig::new();
+        rig.on_far_caret();
+        let t = rig.tick(300, p(1000, 500), [typed()]);
         assert_eq!(rig.following(), Following::Caret);
         assert!(approx(t, (1500.0, 500.0)), "{t:?}");
     }

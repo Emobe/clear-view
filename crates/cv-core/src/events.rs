@@ -9,6 +9,7 @@ use std::time::Instant;
 
 use crate::ScreenRect;
 use crate::focus::{Control, DialogNode, ReadOutcome, Value, WindowInfo};
+use crate::typing::TypedKey;
 
 /// Something the core saw happen. New kinds (element, text) are added as new variants.
 #[non_exhaustive]
@@ -48,6 +49,15 @@ pub enum CoreEvent {
         nodes: Vec<DialogNode>,
         outcome: ReadOutcome,
     },
+    /// A key typed into a control that passed the typing gate (ADR 0020). Never sent for a
+    /// password field, a field that can't be told, an app on the no-echo list or our own windows.
+    /// Its `Debug` and [`describe`](Self::describe) never show the character.
+    KeyTyped {
+        /// When the key was received, not when it passed the gate.
+        at: Instant,
+        app: AppId,
+        key: TypedKey,
+    },
 }
 
 impl CoreEvent {
@@ -57,7 +67,8 @@ impl CoreEvent {
             Self::CaretMoved { at, .. }
             | Self::CaretLost { at, .. }
             | Self::FocusChanged { at, .. }
-            | Self::WindowRead { at, .. } => *at,
+            | Self::WindowRead { at, .. }
+            | Self::KeyTyped { at, .. } => *at,
         }
     }
 
@@ -97,6 +108,7 @@ impl CoreEvent {
                 nodes.len(),
                 app.as_ref().map_or("no program", |a| a.exe.as_str())
             ),
+            Self::KeyTyped { app, key, .. } => format!("typed {} in {}", key.name(), app.exe),
         }
     }
 }
@@ -225,6 +237,9 @@ mod tests {
             app: app(),
         };
         assert_eq!(e.at(), at);
+        let e = CoreEvent::KeyTyped { at, app: app(), key: TypedKey::Enter };
+        assert_eq!(e.at(), at);
+        assert_eq!(e.describe(), "typed enter in notepad.exe");
     }
 
     #[test]

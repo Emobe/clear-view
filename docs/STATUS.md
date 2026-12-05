@@ -344,6 +344,9 @@ Magnifier (read from code, file paths given)
 - Frame upload skipped when the `Arc<Frame>` is unchanged: crates/cv-magnifier/src/magnifier.rs (unit-tested with a fake renderer in 2.5, not measured on a GPU). The four colour filters and the four interpolation modes are seen working.
 - System cursor hidden in fullscreen via `MagShowSystemCursor` (cv-platform-win/src/overlay.rs)
 
+Speech
+- 10.2a cv-core typing echo (ADR 0020; branch step/10.2a-typing-core, PR open, not merged, not Done): `typing` module with `KeyStroke`/`StrokeKey`, `TypedKey` (character-free `Debug`), the `TypingGate` password gate (`HOLD` 100 ms, `BARRIER` 500 ms, `READING_MAX` 2 s, `HELD_MAX` 64, the message-time drop rule, forced reads, password `No` only, `NO_ECHO`, our own foreground, one `Break` per dropped run), `TypingEchoMode` (saved as `tts_typing_echo`, default Characters) and `TypingEcho` (Characters: UK names from `wording::character_name`, dead-key composition, Backspace from the current word, Delete, Enter); `CoreEvent::KeyTyped` with `describe` and an ignoring `Tracker` arm. Unit-tested only; nothing feeds or speaks it until 10.2b1 and 10.2b2.
+
 Reader stages: only stages 1 to 4 of the old plan have code, and no Verify list has been run. The per-stage table moved into "Speech audit (8.1)" below (8.1, 2026-10-12).
 
 ## Missing

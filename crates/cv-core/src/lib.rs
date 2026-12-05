@@ -4,6 +4,7 @@ pub mod geometry;
 pub mod hotkeys;
 pub mod speech;
 pub mod tracking;
+pub mod typing;
 pub mod voice;
 pub mod wording;
 
@@ -16,6 +17,9 @@ pub use speech::{
     FocusMemory, Kind, Level, ReadCommand, SpeechOp, SpeechQueue, SpeechSettings, Utterance, utterances_for,
 };
 pub use tracking::{Following, Tracker};
+pub use typing::{
+    GateReading, GateStep, KeyStroke, StrokeKey, TypedKey, TypingEcho, TypingEchoMode, TypingGate,
+};
 pub use voice::{Engine, SpeechState, SpeechStatus, VoiceChoice, VoiceId, VoiceInfo};
 pub use wording::Verbosity;
 
@@ -167,6 +171,8 @@ pub struct AppState {
     /// by default, so the magnifier behaves as before until it is switched on. Needs the `tts`
     /// build, whose focus thread reads focus, but not speech: it also reads while this is on.
     pub follow_focus: bool,
+    /// Which typing echo is on when speech is on (ADR 0020). Old files load `Characters`.
+    pub tts_typing_echo: TypingEchoMode,
 }
 
 impl Default for AppState {
@@ -192,6 +198,7 @@ impl Default for AppState {
             tts_voice: None,
             tts_verbosity: Verbosity::default(),
             follow_focus: false,
+            tts_typing_echo: TypingEchoMode::default(),
         }
     }
 }
@@ -408,7 +415,17 @@ mod tests {
             tts_voice: Some(VoiceId { engine: Engine::Sapi, id: "token".into() }),
             tts_verbosity: Verbosity::Full,
             follow_focus: true,
+            tts_typing_echo: TypingEchoMode::Both,
         }
+    }
+
+    #[test]
+    fn typing_echo_defaults_to_characters_and_old_files_load_it() {
+        assert_eq!(AppState::default().tts_typing_echo, TypingEchoMode::Characters);
+        let s: AppState = serde_json::from_str(r#"{"tts_enabled": true}"#).unwrap();
+        assert_eq!(s.tts_typing_echo, TypingEchoMode::Characters);
+        let s: AppState = serde_json::from_str(r#"{"tts_typing_echo": "Off"}"#).unwrap();
+        assert_eq!(s.tts_typing_echo, TypingEchoMode::Off);
     }
 
     #[test]
