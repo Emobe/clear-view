@@ -1,4 +1,6 @@
 use std::sync::{Arc, Mutex, OnceLock};
+#[cfg(feature = "tts")]
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use cv_core::{
     AppState, ColorFilter, DisplayMode, Edge, Interpolation, PANEL_SIZE_MAX, PANEL_SIZE_MIN,
@@ -25,6 +27,10 @@ pub struct ClearViewApp {
     /// Speech on or off wakes the focus thread, which reads `tts_enabled` (ADR 0015).
     #[cfg(feature = "tts")]
     focus: crate::platform::FocusWaker,
+    /// Whether the hotkey thread forwards keystrokes for typing echo (ADR 0020); kept equal to
+    /// `AppState::typing_echo_on`.
+    #[cfg(feature = "tts")]
+    typing_wanted: Arc<AtomicBool>,
     /// The voice dropdown was open last frame, so opening it reads the voice list again.
     #[cfg(feature = "tts")]
     voice_list_open: bool,
@@ -42,6 +48,7 @@ impl ClearViewApp {
         hotkey_failures: HotkeyFailures,
         #[cfg(feature = "tts")] speech: cv_tts::SpeechHandle,
         #[cfg(feature = "tts")] focus: crate::platform::FocusWaker,
+        #[cfg(feature = "tts")] typing_wanted: Arc<AtomicBool>,
     ) -> Self {
         // egui only repaints on input or an explicit request, so the panel does not poll.
         // Anything that changes displayed state from another thread must wake it via `repaint`.
@@ -53,6 +60,8 @@ impl ClearViewApp {
             speech,
             #[cfg(feature = "tts")]
             focus,
+            #[cfg(feature = "tts")]
+            typing_wanted,
             #[cfg(feature = "tts")]
             voice_list_open: false,
         }
@@ -306,9 +315,14 @@ impl eframe::App for ClearViewApp {
                     {
                         self.speech.wake();
                     }
-                    // The focus thread reads while speech or following focus is on.
+                    // The focus thread reads while speech or following focus is on, and runs the typing
+                    // gate while typing echo is on.
                     #[cfg(feature = "tts")]
-                    if s.tts_enabled != before.tts_enabled || s.follow_focus != before.follow_focus {
+                    if s.tts_enabled != before.tts_enabled
+                        || s.follow_focus != before.follow_focus
+                        || s.tts_typing_echo != before.tts_typing_echo
+                    {
+                        self.typing_wanted.store(self.state.read().typing_echo_on(), Ordering::Relaxed);
                         self.focus.wake();
                     }
                 }
@@ -345,6 +359,7 @@ fn apply_changes(live: &mut AppState, before: &AppState, after: &AppState) {
         tts_rate_neutral,
         tts_verbosity,
         follow_focus,
+        tts_typing_echo,
     );
     // Not `Copy`, so outside the macro.
     if after.tts_voice != before.tts_voice {
@@ -400,6 +415,15 @@ mod tests {
     fn follow_focus_is_copied_and_leaves_other_live_fields_alone() {
         let before = AppState::default();
         let after = AppState { follow_focus: true, ..before.clone() };
+        let mut live = AppState { enabled: true, ..before.clone() };
+        apply_changes(&mut live, &before, &after);
+        assert_eq!(live, AppState { enabled: true, ..after });
+    }
+
+    #[test]
+    fn the_typing_echo_mode_is_copied() {
+        let before = AppState::default();
+        let after = AppState { tts_typing_echo: cv_core::TypingEchoMode::Off, ..before.clone() };
         let mut live = AppState { enabled: true, ..before.clone() };
         apply_changes(&mut live, &before, &after);
         assert_eq!(live, AppState { enabled: true, ..after });

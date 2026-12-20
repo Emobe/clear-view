@@ -272,6 +272,9 @@ pub fn utterances_for(event: &CoreEvent, settings: &SpeechSettings) -> Vec<Utter
             window_read_utterances(app.as_ref(), window, nodes, *outcome, settings.verbosity)
         }
         CoreEvent::CaretMoved { .. } | CoreEvent::CaretLost { .. } => Vec::new(),
+        // Typing echo keeps state (the word, a dead key), so the speech thread passes these to
+        // `typing::TypingEcho` (ADR 0020).
+        CoreEvent::KeyTyped { .. } => Vec::new(),
     }
 }
 
@@ -694,7 +697,9 @@ mod tests {
         let settings = SpeechSettings { enabled: true, ..SpeechSettings::default() };
         for event in [
             CoreEvent::CaretMoved { at, rect, source: CaretSource::Msaa, app: app.clone() },
-            CoreEvent::CaretLost { at, app },
+            CoreEvent::CaretLost { at, app: app.clone() },
+            // Typed keys go to `TypingEcho`, not here.
+            CoreEvent::KeyTyped { at, app, key: crate::typing::TypedKey::Char("a".into()) },
         ] {
             assert!(utterances_for(&event, &settings).is_empty());
             assert!(utterances_for(&event, &SpeechSettings::default()).is_empty());

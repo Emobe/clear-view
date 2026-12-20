@@ -1,7 +1,8 @@
 use std::ffi::c_void;
 use std::mem::size_of;
+use std::time::Instant;
 
-use cv_core::Action;
+use cv_core::{Action, KeyStroke};
 use cv_core::hotkeys::{Binding, DEFAULT_BINDINGS, Key, KeyId, SilenceKey};
 use windows::core::{HRESULT, w};
 use windows::Win32::Foundation::{ERROR_HOTKEY_ALREADY_REGISTERED, HINSTANCE, HWND, LPARAM, LRESULT, WPARAM};
@@ -12,10 +13,15 @@ use windows::Win32::UI::{
         RID_INPUT, RIDEV_INPUTSINK, RIM_TYPEKEYBOARD, RegisterRawInputDevices,
         KeyboardAndMouse::{
             HOT_KEY_MODIFIERS, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT, RegisterHotKey,
-            VK_CONTROL, VK_DOWN, VK_MENU, VK_NEXT, VK_PRIOR, VK_UP,
+            VK_CAPITAL, VK_CONTROL, VK_DOWN, VK_MENU, VK_NEXT, VK_PRIOR, VK_UP,
         },
     },
     WindowsAndMessaging::*,
+};
+
+use crate::keys::{
+    KEYBOARD_OVERRUN_MAKE_CODE, KeyState, RI_KEY_BREAK, RI_KEY_E0, caps_lock_reported, classify, key_down_now,
+    translate,
 };
 
 // Bindings are data in cv-core (ADR 0014, which extends 0005); every one uses Ctrl+Alt+Shift.
@@ -48,11 +54,6 @@ fn active_bindings(speech_keys: bool) -> impl Iterator<Item = (i32, &'static Bin
         .filter(move |(_, b)| speech_keys || !b.speech)
         .map(|(i, b)| (hotkey_id(i), b))
 }
-
-// RAWKEYBOARD.Flags and MakeCode values; the windows crate does not define them.
-const RI_KEY_BREAK: u16 = 1;
-const RI_KEY_E0: u16 = 2;
-const KEYBOARD_OVERRUN_MAKE_CODE: u16 = 0xFF;
 
 /// What one raw keyboard report means to the silence rule: which key, and down or up. Raw input
 /// reports both Ctrl keys as `VK_CONTROL`; the E0 prefix marks the right one. Overrun reports
@@ -182,6 +183,10 @@ unsafe fn read_keyboard(lparam: LPARAM) -> Option<RAWKEYBOARD> {
     }
 }
 
+fn on_off(on: bool) -> &'static str {
+    if on { "on" } else { "off" }
+}
+
 const MODS: HOT_KEY_MODIFIERS =
     HOT_KEY_MODIFIERS(MOD_CONTROL.0 | MOD_ALT.0 | MOD_SHIFT.0 | MOD_NOREPEAT.0);
 
@@ -193,20 +198,30 @@ const MODS: HOT_KEY_MODIFIERS =
 /// settings panel. `on_action` runs for each hotkey press. `speech_keys` also registers the
 /// speech bindings and watches Ctrl for `Action::Silence` through raw input; app passes true
 /// only with the `tts` feature (ADR 0014). Without it the thread makes no window and reads no keys.
+///
+/// Typing echo (ADR 0020), only with `speech_keys`: on each key down the thread asks `wanted`
+/// (app keeps it equal to `AppState::typing_echo_on`; it must be cheap, it runs per key). Only when
+/// it says yes is the key translated and passed to `on_key`. Neither is called without
+/// `speech_keys`.
 pub fn spawn_hotkey_thread(
     speech_keys: bool,
+    wanted: impl Fn() -> bool + Send + 'static,
+    on_key: impl FnMut(KeyStroke) + Send + 'static,
     on_failures: impl FnOnce(Vec<String>) + Send + 'static,
     on_action: impl FnMut(Action) + Send + 'static,
 ) {
-    std::thread::spawn(move || hotkey_loop(speech_keys, on_failures, on_action));
+    std::thread::spawn(move || hotkey_loop(speech_keys, wanted, on_key, on_failures, on_action));
 }
 
 /// Registers the bindings once, then blocks in `GetMessageW` and reports each `WM_HOTKEY`, and
-/// with `speech_keys` each lone Ctrl press from `WM_INPUT`. A binding that fails to register
-/// has no hotkey for the session: it is logged and reported, with no fallback combination and
-/// no retry (ADR 0005). The raw input window is treated the same way (ADR 0014).
+/// with `speech_keys` each lone Ctrl press and each wanted keystroke from `WM_INPUT`. A binding
+/// that fails to register has no hotkey for the session: it is logged and reported, with no
+/// fallback combination and no retry (ADR 0005). The raw input window is treated the same way
+/// (ADR 0014).
 fn hotkey_loop(
     speech_keys: bool,
+    wanted: impl Fn() -> bool,
+    mut on_key: impl FnMut(KeyStroke),
     on_failures: impl FnOnce(Vec<String>),
     mut on_action: impl FnMut(Action),
 ) {
@@ -227,6 +242,11 @@ fn hotkey_loop(
         // `CV_KEYS_LOG=1` logs the raw Ctrl and Alt reports, to see how AltGr arrives (ADR 0014).
         let log_raw = speech_keys && std::env::var_os("CV_KEYS_LOG").is_some();
         let mut silence = SilenceKey::new();
+        // Every report updates it, wanted or not, so the modifiers are right when echo turns on.
+        let mut keys = KeyState::new(caps_lock_reported());
+        if log_raw {
+            eprintln!("[keys] caps lock {} at start", on_off(keys.caps_on()));
+        }
         let mut raw_window = None;
         if speech_keys {
             match create_raw_input_window() {
@@ -267,10 +287,13 @@ fn hotkey_loop(
                         Ok(()) => eprintln!("[hotkey] raw keyboard input had been taken over; restored"),
                         Err(e) => eprintln!("[hotkey] could not restore raw keyboard input: {e}"),
                     }
+                    // Key-ups may have been missed while it was taken (Finding 24, ADR 0020).
+                    keys.resync(key_down_now, caps_lock_reported());
                 }
                 continue;
             }
             if msg.message == WM_INPUT && raw_window.is_some() {
+                let received = Instant::now();
                 if let Some(kb) = read_keyboard(msg.lParam) {
                     if log_raw && (kb.VKey == VK_CONTROL.0 || kb.VKey == VK_MENU.0) {
                         eprintln!(
@@ -281,6 +304,25 @@ fn hotkey_loop(
                     let (id, down) = key_event(kb.VKey, kb.MakeCode, kb.Flags);
                     if silence.feed(id, down) {
                         on_action(Action::Silence);
+                    }
+                    let caps_before = keys.caps_on();
+                    if let Some((key, down)) = keys.feed(kb.VKey, kb.MakeCode, kb.Flags) {
+                        if log_raw && key == VK_CAPITAL.0 && keys.caps_on() != caps_before {
+                            // Ours beside what Windows tells this thread (ADR 0020 asks which is right).
+                            eprintln!(
+                                "[keys] caps lock {} (GetKeyState says {})",
+                                on_off(keys.caps_on()),
+                                on_off(caps_lock_reported())
+                            );
+                        }
+                        if down && wanted() {
+                            let mods = keys.mods();
+                            let stroke = classify(key, mods, || translate(key, kb.MakeCode, keys.bytes()));
+                            if let Some(key) = stroke {
+                                // `msg.time` is the `GetMessageTime` of this `WM_INPUT`.
+                                on_key(KeyStroke { at: received, time_ms: msg.time, key });
+                            }
+                        }
                     }
                 }
                 // The system cleans up after a WM_INPUT only through DefWindowProc.
@@ -359,7 +401,7 @@ mod tests {
         };
 
         let (tx, rx) = channel();
-        spawn_hotkey_thread(true, |lines| eprintln!("failures: {lines:?}"), move |a| {
+        spawn_hotkey_thread(true, || false, |_| {}, |lines| eprintln!("failures: {lines:?}"), move |a| {
             let _ = tx.send(a);
         });
         std::thread::sleep(Duration::from_millis(500)); // let the thread set up

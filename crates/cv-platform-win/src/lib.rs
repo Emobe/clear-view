@@ -11,6 +11,7 @@ mod display;
 mod dpi;
 mod focus;
 mod hotkey;
+mod keys;
 mod overlay;
 mod perf;
 mod pointer;

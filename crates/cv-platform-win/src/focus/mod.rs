@@ -23,6 +23,12 @@
 //!   time goes into a slot and a `WM_APP` wakes the thread, which reads the foreground window's
 //!   controls when no focus read is due and publishes `CoreEvent::WindowRead`. It is dropped when
 //!   speech is off, and when a foreground WinEvent arrived while it ran.
+//! - Typing echo (ADR 0020, roadmap 10.2b1): while `AppState::typing_echo_on`, the strokes the
+//!   hotkey thread passes to [`FocusWaker::typed`] go through cv-core's `TypingGate` with every
+//!   WinEvent (and its own time) and every merged reading; what passes is published as
+//!   `CoreEvent::KeyTyped`. The gate may ask for a forced read, which runs as a focus read does.
+//!   No character is ever logged: `[focus] typing` lines give how many keys passed in a window and
+//!   only whether any were dropped, never how many.
 //! - It changes nothing system-wide; its hooks are removed when it ends.
 
 mod cache;
@@ -35,14 +41,17 @@ mod window;
 
 use std::{
     cell::RefCell,
+    collections::VecDeque,
     sync::{Arc, Mutex, OnceLock, PoisonError, mpsc},
     thread::{self, JoinHandle},
     time::{Duration, Instant},
 };
 
 use cv_core::{
-    AppId, Control, CoreEvent, EventHub, FocusFilter, Reading, SharedState, Value, WindowInfo,
+    AppId, Control, CoreEvent, EventHub, FocusFilter, GateReading, KeyStroke, Password, Reading, SharedState,
+    TypedKey, TypingGate, Value, WindowInfo,
     focus::{merge, value_allowed},
+    typing::no_echo,
 };
 use windows::Win32::{
     Foundation::{HWND, LPARAM, WPARAM},
@@ -81,8 +90,34 @@ fn log_names() -> bool {
 /// What the hook callback saw, queued for the loop.
 struct Event {
     at: Instant,
+    /// The event's own time (`dwmsEventTime`), compared with each stroke's message time by the
+    /// typing gate (ADR 0020).
+    time_ms: u32,
     foreground: bool,
     stored: Stored,
+}
+
+/// Strokes from the hotkey thread, until the focus thread takes them (ADR 0020). One focus thread
+/// per process, so one queue. A static keeps `FocusWaker` `Copy`, as `WINDOW_REQUEST` does.
+static STROKES: Mutex<VecDeque<KeyStroke>> = Mutex::new(VecDeque::new());
+/// The queue holds at most this many strokes; the oldest go first. The thread may be blocked in a
+/// read of a hung window for about a second.
+const STROKES_MAX: usize = 64;
+/// `CV_FOCUS_LOG`: a focus event this soon after a key that can move focus gives a clock line.
+const CLOCK_WINDOW: Duration = Duration::from_secs(2);
+/// Posted with each stroke, only to wake the thread.
+const WM_TYPED: u32 = WM_APP + 1;
+
+fn put_stroke(stroke: KeyStroke) {
+    let mut queue = STROKES.lock().unwrap_or_else(PoisonError::into_inner);
+    if queue.len() == STROKES_MAX {
+        queue.pop_front();
+    }
+    queue.push_back(stroke);
+}
+
+fn take_strokes() -> VecDeque<KeyStroke> {
+    std::mem::take(&mut *STROKES.lock().unwrap_or_else(PoisonError::into_inner))
 }
 
 /// When the window-read key was pressed, until the thread takes it (ADR 0019). A newer press
@@ -131,6 +166,15 @@ impl FocusWaker {
         put_window_request(Instant::now());
         if self.tid != 0 {
             let _ = unsafe { PostThreadMessageW(self.tid, WM_APP, WPARAM(0), LPARAM(0)) };
+        }
+    }
+
+    /// Passes a keystroke to the typing gate (ADR 0020). Called by app from the hotkey thread for
+    /// each wanted key down; the thread drops it when typing echo is off there.
+    pub fn typed(&self, stroke: KeyStroke) {
+        put_stroke(stroke);
+        if self.tid != 0 {
+            let _ = unsafe { PostThreadMessageW(self.tid, WM_TYPED, WPARAM(0), LPARAM(0)) };
         }
     }
 }
@@ -230,11 +274,12 @@ unsafe extern "system" fn on_win_event(
     id_object: i32,
     id_child: i32,
     _thread: u32,
-    _time: u32,
+    time: u32,
 ) {
     QUEUE.with(|queue| {
         queue.borrow_mut().push(Event {
             at: Instant::now(),
+            time_ms: time,
             foreground: event == EVENT_SYSTEM_FOREGROUND,
             stored: Stored { hwnd, id_object, id_child },
         })
@@ -256,11 +301,66 @@ struct Session {
     /// The text the dialog check gave for each (foreground window, inner dialog) pair, empty for a
     /// window that is not a dialog, so the walk runs once per pair (ADR 0016, 0018).
     dialog: DialogCache,
+    /// The password gate for typing echo (ADR 0020), fed only while typing echo is on.
+    gate: TypingGate,
+    typing: TypingLog,
 }
 
-/// Runs messages (the WinEvent callbacks run inside `PeekMessageW`), then moves the queued events
-/// into the filter. Returns false on `WM_QUIT`. While speech is off the events are dropped.
-fn pump(session: &mut Session, wanted: bool) -> bool {
+/// What the `[focus] typing` lines say. Per foreground window: how many keys passed, and only
+/// whether any were dropped (a count would give a password's length, ADR 0020).
+#[derive(Default)]
+struct TypingLog {
+    /// The window the counts are for: its key and program.
+    window: Option<(u64, String)>,
+    passed: u32,
+    dropped: bool,
+    /// `CV_FOCUS_LOG`: the last gate verdict logged and its window, so a line comes only on a change.
+    verdict: Option<(u64, &'static str)>,
+    /// `CV_FOCUS_LOG`: the last key that can move focus, by message time and by receipt, for the
+    /// clock line (ADR 0020 asks whether message times and WinEvent times share a clock).
+    barrier_key: Option<(u32, Instant)>,
+}
+
+impl TypingLog {
+    /// Prints the counts for the window so far, if anything was typed, and starts again.
+    fn flush(&mut self) {
+        if let Some((_, exe)) = &self.window
+            && (self.passed > 0 || self.dropped)
+        {
+            let dropped = if self.dropped { ", some dropped" } else { "" };
+            eprintln!("[focus] typing in {exe}: {} passed{dropped}", self.passed);
+        }
+        self.passed = 0;
+        self.dropped = false;
+    }
+
+    /// A reading of `window_key` in `exe`: a new window prints the old one's counts.
+    fn window(&mut self, window_key: u64, exe: &str) {
+        if self.window.as_ref().map(|(key, _)| *key) != Some(window_key) {
+            self.flush();
+            self.window = Some((window_key, exe.to_string()));
+        }
+    }
+}
+
+/// Why the gate lets keys through in a reading or not, for `CV_FOCUS_LOG`. Anything it can't name
+/// is "can't tell", as the gate treats it.
+fn verdict(reading: &GateReading) -> &'static str {
+    match (&reading.app, reading.password) {
+        (None, _) => "no echo: no program, or our own window",
+        (Some(_), None) => "no echo: no control",
+        (Some(app), Some(Password::No)) => {
+            if no_echo(&app.exe, &reading.class) { "no echo: on the no-echo list" } else { "echo" }
+        }
+        (Some(_), Some(Password::Yes)) => "no echo: password",
+        _ => "no echo: can't tell",
+    }
+}
+
+/// Runs messages (the WinEvent callbacks run inside `PeekMessageW`), then moves the queued strokes
+/// into the typing gate and the queued events into the filter and the gate. Returns false on
+/// `WM_QUIT`. While speech is off the events are dropped, and while typing echo is off the strokes.
+fn pump(session: &mut Session, wanted: bool, typing: bool) -> bool {
     let mut msg = MSG::default();
     while unsafe { PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE) }.as_bool() {
         if msg.message == WM_QUIT {
@@ -271,7 +371,34 @@ fn pump(session: &mut Session, wanted: bool) -> bool {
             DispatchMessageW(&msg);
         }
     }
+    for stroke in take_strokes() {
+        if typing {
+            if stroke.key.is_barrier() {
+                session.typing.barrier_key = Some((stroke.time_ms, stroke.at));
+            }
+            session.gate.stroke(stroke);
+        }
+    }
     for event in QUEUE.take() {
+        if typing {
+            session.gate.winevent(event.at, event.time_ms);
+            // The same gap twice: by the two Windows times, and by our receipt times. If the
+            // Windows times share a clock the two are close (ours a little longer: it includes
+            // how long the event waited to be pumped). A key older than `CLOCK_WINDOW` tells
+            // nothing about the clock, so it gives no line.
+            if let Some((key_time, key_at)) = session.typing.barrier_key.take()
+                && log_names()
+            {
+                let ours = event.at.saturating_duration_since(key_at);
+                if ours < CLOCK_WINDOW {
+                    let windows = event.time_ms.wrapping_sub(key_time) as i32;
+                    eprintln!(
+                        "[focus] typing clock: focus event {windows} ms after the key by Windows times, {} ms by ours",
+                        ours.as_millis()
+                    );
+                }
+            }
+        }
         if wanted {
             session.filter.winevent(event.at, event.foreground);
             if event.foreground {
@@ -291,34 +418,51 @@ fn run_loop(hub: &EventHub, state: &SharedState, uia: Option<(&IUIAutomation, &R
     let mut session = Session::default();
     let mut was_wanted = false;
     let mut was_speech = false;
+    let mut was_typing = false;
 
     loop {
-        let (speech, follow) = {
+        let (speech, follow, typing) = {
             let s = state.read();
-            (s.tts_enabled, s.follow_focus)
+            (s.tts_enabled, s.follow_focus, s.typing_echo_on())
         };
         let wanted = speech || follow;
         // Either switch changes what a read does, so the session starts over.
         if wanted != was_wanted || speech != was_speech {
             was_wanted = wanted;
             was_speech = speech;
+            session.typing.flush();
             session = Session::default();
             if wanted {
                 // Read once, as if the foreground window had just changed.
                 session.filter.winevent(Instant::now(), true);
             }
         }
-        if !pump(&mut session, wanted) {
+        // The gate forgets what it held when typing echo turns on or off (ADR 0020).
+        if typing != was_typing {
+            was_typing = typing;
+            session.typing.flush();
+            session.gate.reset();
+            session.typing = TypingLog::default();
+        }
+        if !pump(&mut session, wanted, typing) {
             return;
         }
 
-        if wanted && session.filter.due(Instant::now()) {
+        // After the pump, so the gate has every WinEvent received so far (ADR 0020, rule 1).
+        let forced = typing && release(&mut session, hub, own_pid);
+        if wanted && (forced || session.filter.due(Instant::now())) {
+            let started = Instant::now();
             session.filter.begin_read();
             let newest = session.newest.take();
-            let reading = read_focus(uia, own_pid, &mut session.hung, &mut session.dialog, newest, speech);
+            let (reading, class) =
+                read_focus(uia, own_pid, &mut session.hung, &mut session.dialog, newest, speech);
             // Events that arrived while the read ran make it stale (the filter drops it).
-            if !pump(&mut session, wanted) {
+            if !pump(&mut session, wanted, typing) {
                 return;
+            }
+            // Every reading, before the filter drops any as stale or a duplicate (ADR 0020).
+            if typing {
+                feed_gate(&mut session, started, &reading, class);
             }
             if let Some(event) = session.filter.finish_read(Instant::now(), reading) {
                 log_event(&event);
@@ -339,7 +483,7 @@ fn run_loop(hub: &EventHub, state: &SharedState, uia: Option<(&IUIAutomation, &R
             let before = session.foreground_events;
             let event = window::read(uia, own_pid, &mut session.hung, &session.dialog, at);
             // Events that arrived while the read ran are counted here.
-            if !pump(&mut session, wanted) {
+            if !pump(&mut session, wanted, typing) {
                 return;
             }
             if session.foreground_events == before {
@@ -351,16 +495,65 @@ fn run_loop(hub: &EventHub, state: &SharedState, uia: Option<(&IUIAutomation, &R
             continue;
         }
 
-        let timeout = match session.filter.next_deadline().filter(|_| wanted) {
-            Some(deadline) => {
-                deadline.saturating_duration_since(Instant::now()).as_millis() as u32
-            }
+        let now = Instant::now();
+        let deadline = [
+            session.filter.next_deadline().filter(|_| wanted),
+            session.gate.next_deadline(now).filter(|_| typing),
+        ]
+        .into_iter()
+        .flatten()
+        .min();
+        let timeout = match deadline {
+            Some(deadline) => deadline.saturating_duration_since(now).as_millis() as u32,
             None => INFINITE,
         };
         let _ = unsafe {
             MsgWaitForMultipleObjectsEx(None, timeout, QS_ALLINPUT, MWMO_INPUTAVAILABLE)
         };
     }
+}
+
+/// Lets through or drops what the typing gate can decide now and publishes what passed. Returns
+/// whether the gate asks for a forced read.
+fn release(session: &mut Session, hub: &EventHub, own_pid: u32) -> bool {
+    // Our own windows raise no WinEvent and give no reading (`WINEVENT_SKIPOWNPROCESS`), so this
+    // is checked directly, with no cross-process call (ADR 0020, rule 6).
+    let ours = foreground().is_some_and(|f| f.pid == own_pid);
+    let step = session.gate.poll(Instant::now(), ours);
+    for event in step.publish {
+        if let CoreEvent::KeyTyped { key, .. } = &event
+            && *key != TypedKey::Break
+        {
+            session.typing.passed += 1;
+        }
+        // The dev check of 10.2b1: the kind of key only, never the character. Only keys that
+        // passed the gate, so nothing comes out that speech would not say.
+        eprintln!("[keys] {}", event.describe());
+        hub.publish(event);
+    }
+    session.typing.dropped |= session.gate.take_any_dropped();
+    step.read
+}
+
+/// Gives the gate one merged reading from a read that started at `started`.
+fn feed_gate(session: &mut Session, started: Instant, reading: &Reading, class: String) {
+    let gate_reading = GateReading {
+        app: reading.app.clone(),
+        class,
+        password: reading.control.as_ref().map(|c| c.states.password),
+    };
+    if let Some(app) = &reading.app {
+        session.typing.window(reading.window_key, &app.exe);
+    }
+    if log_names() {
+        let v = verdict(&gate_reading);
+        if session.typing.verdict != Some((reading.window_key, v)) {
+            session.typing.verdict = Some((reading.window_key, v));
+            let exe = reading.app.as_ref().map_or("?", |a| a.exe.as_str());
+            eprintln!("[focus] typing gate: {exe} class {:?}: {v}", gate_reading.class);
+        }
+    }
+    session.gate.reading(started, gate_reading);
 }
 
 fn log_event(event: &CoreEvent) {
@@ -375,7 +568,8 @@ fn log_event(event: &CoreEvent) {
 
 /// One read of the foreground window, the dialog inside it that holds the focus, and the focused
 /// control. The window stays the foreground window (ADR 0015); `window_key` and `dialog_key` let
-/// the filter see a new window or dialog (ADR 0018).
+/// the filter see a new window or dialog (ADR 0018). Also returns the foreground window's class
+/// for the typing gate's no-echo list (ADR 0020), empty when there is none or it is ours.
 fn read_focus(
     uia: Option<(&IUIAutomation, &Requests)>,
     own_pid: u32,
@@ -383,9 +577,11 @@ fn read_focus(
     cache: &mut DialogCache,
     newest: Option<Stored>,
     speech: bool,
-) -> Reading {
-    let nothing =
-        || Reading { app: None, window: WindowInfo::new(""), control: None, window_key: 0, dialog_key: None };
+) -> (Reading, String) {
+    let nothing = || {
+        let reading = Reading { app: None, window: WindowInfo::new(""), control: None, window_key: 0, dialog_key: None };
+        (reading, String::new())
+    };
     let Some(fg) = foreground() else {
         return nothing();
     };
@@ -450,7 +646,7 @@ fn read_focus(
             };
         }
     }
-    Reading { app, window, control, window_key, dialog_key }
+    (Reading { app, window, control, window_key, dialog_key }, window_class(fg.hwnd))
 }
 
 /// `CV_FOCUS_LOG` only: the newest focus event's window root when it is not the foreground window
@@ -572,4 +768,59 @@ fn read_control(
         );
     }
     (merged, uia_reading)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cv_core::StrokeKey;
+
+    fn stroke(time_ms: u32) -> KeyStroke {
+        KeyStroke { at: Instant::now(), time_ms, key: StrokeKey::Char("a".into()) }
+    }
+
+    #[test]
+    fn the_stroke_queue_keeps_the_newest_64_and_empties_when_taken() {
+        for t in 0..(STROKES_MAX as u32 + 10) {
+            put_stroke(stroke(t));
+        }
+        let taken = take_strokes();
+        assert_eq!(taken.len(), STROKES_MAX);
+        assert_eq!(taken.front().map(|s| s.time_ms), Some(10), "the oldest went first");
+        assert_eq!(taken.back().map(|s| s.time_ms), Some(STROKES_MAX as u32 + 9));
+        assert!(take_strokes().is_empty());
+    }
+
+    fn gate_reading(exe: Option<&str>, class: &str, password: Option<Password>) -> GateReading {
+        GateReading {
+            app: exe.map(|exe| AppId { pid: 1, exe: exe.into() }),
+            class: class.into(),
+            password,
+        }
+    }
+
+    #[test]
+    fn the_logged_verdict_names_why_keys_are_dropped() {
+        assert_eq!(verdict(&gate_reading(Some("notepad.exe"), "Notepad", Some(Password::No))), "echo");
+        assert_eq!(verdict(&gate_reading(Some("brave.exe"), "Chrome_WidgetWin_1", Some(Password::Yes))), "no echo: password");
+        assert_eq!(verdict(&gate_reading(Some("x.exe"), "", Some(Password::CantTell))), "no echo: can't tell");
+        assert_eq!(verdict(&gate_reading(Some("Taskmgr.exe"), "TaskManagerWindow", None)), "no echo: no control");
+        assert_eq!(verdict(&gate_reading(None, "", Some(Password::No))), "no echo: no program, or our own window");
+        assert_eq!(
+            verdict(&gate_reading(Some("WindowsTerminal.exe"), "CASCADIA_HOSTING_WINDOW_CLASS", Some(Password::No))),
+            "no echo: on the no-echo list"
+        );
+    }
+
+    #[test]
+    fn the_typing_lines_count_per_window() {
+        let mut log = TypingLog::default();
+        log.window(1, "notepad.exe");
+        log.passed = 3;
+        log.window(1, "notepad.exe");
+        assert_eq!(log.passed, 3, "the same window keeps its count");
+        log.window(2, "brave.exe");
+        assert_eq!(log.passed, 0, "a new window starts again");
+        assert_eq!(log.window.as_ref().map(|(k, _)| *k), Some(2));
+    }
 }

@@ -20,6 +20,8 @@
 //!   the dialog's text (roadmap 9.6b1, ADR 0016) as one utterance, then the control. A title or a
 //!   piece of dialog text equal to the control's name is said once, by the control. A window with
 //!   no title says nothing.
+//! - Typing echo (roadmap 10.2a, ADR 0020) names space, punctuation and symbols with
+//!   [`character_name`]; `typing::TypingEcho` decides when.
 //!
 //! The numbers ([`NAME_MAX`], [`VALUE_SPOKEN_MAX`], [`TITLE_MAX`], [`DIALOG_SPOKEN_MAX`]) are
 //! starting values.
@@ -519,6 +521,66 @@ fn cut_at_word(s: &str, max: usize) -> String {
         head.rsplit_once(char::is_whitespace).map_or(head, |(words, _)| words)
     };
     cut.trim_end().to_string()
+}
+
+// ── Typing echo (roadmap 10.2a, ADR 0020) ────────────────────────────────────────────────────
+
+/// Said for Backspace when it did not remove a character of the current word.
+pub const BACKSPACE: &str = "backspace";
+/// Said for Delete.
+pub const DELETE: &str = "delete";
+/// Said for Enter.
+pub const ENTER: &str = "enter";
+
+/// The UK English name a typed character is spoken by: space, punctuation, symbols and the spacing
+/// accents a dead key writes. `None` for letters, digits and anything else, which are spoken as
+/// typed.
+pub fn character_name(c: char) -> Option<&'static str> {
+    Some(match c {
+        ' ' => "space",
+        '\u{A0}' => "non-breaking space",
+        '.' => "full stop",
+        ',' => "comma",
+        '!' => "exclamation mark",
+        '?' => "question mark",
+        '\'' => "apostrophe",
+        '"' => "quote",
+        ':' => "colon",
+        ';' => "semicolon",
+        '-' => "hyphen",
+        '_' => "underscore",
+        '(' => "left bracket",
+        ')' => "right bracket",
+        '[' => "left square bracket",
+        ']' => "right square bracket",
+        '{' => "left brace",
+        '}' => "right brace",
+        '<' => "less than",
+        '>' => "greater than",
+        '/' => "slash",
+        '\\' => "backslash",
+        '|' => "vertical bar",
+        '¦' => "broken bar",
+        '@' => "at",
+        '#' => "hash",
+        '£' => "pound",
+        '$' => "dollar",
+        '€' => "euro",
+        '%' => "percent",
+        '&' => "ampersand",
+        '*' => "star",
+        '+' => "plus",
+        '=' => "equals",
+        '¬' => "not sign",
+        '^' => "caret",
+        '~' | '\u{2DC}' => "tilde",
+        '`' => "grave",
+        '\u{B4}' => "acute",
+        '\u{A8}' => "diaeresis",
+        '\u{2C6}' => "circumflex",
+        '\u{B8}' => "cedilla",
+        _ => return None,
+    })
 }
 
 #[cfg(test)]
@@ -1586,5 +1648,26 @@ mod window_read_tests {
         let off = SpeechSettings { enabled: false, verbosity: Verbosity::Normal };
         assert_eq!(utterances_for(&e, &on), [Utterance::new(Kind::Command, "Notepad. OK, button")]);
         assert!(utterances_for(&e, &off).is_empty());
+    }
+}
+
+#[cfg(test)]
+mod typing_tests {
+    use super::*;
+
+    #[test]
+    fn punctuation_and_symbols_have_uk_names() {
+        assert_eq!(character_name('.'), Some("full stop"));
+        assert_eq!(character_name('£'), Some("pound"));
+        assert_eq!(character_name('#'), Some("hash"));
+        assert_eq!(character_name('\u{B4}'), Some("acute"));
+        assert_eq!(character_name('\\'), Some("backslash"));
+    }
+
+    #[test]
+    fn letters_and_digits_have_no_name() {
+        for c in ['a', 'Z', '7', 'é', 'ж'] {
+            assert_eq!(character_name(c), None, "{c}");
+        }
     }
 }
