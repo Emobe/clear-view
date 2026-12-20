@@ -199,11 +199,22 @@ fn main() -> eframe::Result {
                 }
                 state.write().apply(action);
                 #[cfg(feature = "tts")]
-                if action == Action::ToggleSpeech {
+                if matches!(action, Action::ToggleSpeech | Action::CycleTypingEcho) {
                     typing.store(state.read().typing_echo_on(), Ordering::Relaxed);
                     // After the state change, so the thread sees the new value.
                     speech.wake();
                     focus_waker.wake();
+                }
+                // Typing echo cycle (roadmap 10.3): say the new mode. The speech thread drops it
+                // while speech is off; the panel shows it either way.
+                #[cfg(feature = "tts")]
+                if action == Action::CycleTypingEcho {
+                    let mode = state.read().tts_typing_echo;
+                    eprintln!("[keys] typing echo {}", mode.label());
+                    speech.say(cv_core::Utterance::new(
+                        cv_core::Kind::Command,
+                        cv_core::wording::typing_echo_mode_spoken(mode),
+                    ));
                 }
                 wake();
             },

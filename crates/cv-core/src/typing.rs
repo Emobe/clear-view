@@ -4,7 +4,7 @@
 //! - The focus thread runs the strokes through the [`TypingGate`], which is how the password rule
 //!   is kept, and publishes what passes as `CoreEvent::KeyTyped` (10.2b1).
 //! - The speech thread turns those events into `Kind::Typing` utterances with [`TypingEcho`]
-//!   (10.2b2). Word echo is 10.3.
+//!   (10.2b2, words 10.3).
 //!
 //! No typed character is ever logged or formatted: `Debug` on [`StrokeKey`] and [`TypedKey`] (and
 //! so on [`KeyStroke`], [`TypingGate`] and `CoreEvent::KeyTyped`) gives the kind of key only.
@@ -449,9 +449,9 @@ pub enum TypingEchoMode {
     /// Each typed character. A placeholder default until the tester's own use is known (8.3).
     #[default]
     Characters,
-    /// Each finished word (10.3). Says nothing until then.
+    /// Each finished word (10.3).
     Words,
-    /// Characters, and each finished word (the word part is 10.3).
+    /// Characters, and each finished word in place of the key that ended it (10.3).
     Both,
 }
 
@@ -468,28 +468,77 @@ impl TypingEchoMode {
         }
     }
 
-    fn characters(self) -> bool {
-        matches!(self, Self::Characters | Self::Both)
+    /// The mode after this one, for the Ctrl+Alt+Shift+K cycle: Off, Characters, Words, Both, Off.
+    pub fn next(self) -> Self {
+        match self {
+            Self::Off => Self::Characters,
+            Self::Characters => Self::Words,
+            Self::Words => Self::Both,
+            Self::Both => Self::Off,
+        }
+    }
+}
+
+/// A caret move with no typed key received up to this long before it clears the word (ADR 0020):
+/// the caret was moved by the mouse or by the app, not by typing.
+pub const CARET_KEY_WINDOW: Duration = Duration::from_millis(150);
+/// How many recent key times are kept for the caret rule. Far more than can be typed in
+/// [`CARET_KEY_WINDOW`].
+const RECENT_KEYS: usize = 16;
+/// How many caret moves can wait for their check. Beyond that the word is cleared.
+const CARETS_MAX: usize = 8;
+
+/// What one typed key does, before the mode picks what is said.
+#[derive(Default)]
+struct Part {
+    /// What Characters mode says.
+    spoken: Option<String>,
+    /// The word this key finished, if any.
+    word: Option<String>,
+}
+
+impl Part {
+    fn spoken(text: String) -> Self {
+        Self { spoken: Some(text), word: None }
+    }
+
+    fn say(self, mode: TypingEchoMode) -> Option<String> {
+        match mode {
+            TypingEchoMode::Off => None,
+            TypingEchoMode::Characters => self.spoken,
+            TypingEchoMode::Words => self.word,
+            TypingEchoMode::Both => self.word.or(self.spoken),
+        }
     }
 }
 
 /// Turns `KeyTyped` events into `Kind::Typing` utterances, one per key, so each cuts off the last
 /// (ADR 0013). The speech thread keeps one next to `FocusMemory` and passes it every event.
 ///
-/// - A character is spoken as typed; space and punctuation by name (`wording::character_name`).
-///   A capital is spoken as the letter alone.
+/// - Characters: a character is spoken as typed; space and punctuation by name
+///   (`wording::character_name`). A capital is spoken as the letter alone.
 /// - A dead key says nothing until the next key: a character it composes with is spoken composed,
 ///   a space gives the accent alone, anything else is spoken as both, in order, as Windows types
 ///   them. Another key drops it.
 /// - Backspace names the character it removed from the current word, else says "backspace".
 ///   Delete says "delete", Enter "enter". Tab, Escape, navigation keys and breaks say nothing.
-/// - The current word is cleared by anything that is not a letter or digit, and by a focus change.
-///   (Clearing it when the caret moves without a key is 10.3.)
+///   In Words mode Backspace and Delete say nothing (Backspace still edits the word).
+/// - The word is letters and digits; an apostrophe after a letter stays in it ("don't"). Space,
+///   Enter, Tab and any other character finish it: Words says the word, Both says it in place of
+///   the finishing key's name. Escape, navigation keys, breaks and a focus change clear it unsaid.
+/// - A `CaretMoved` clears the word unless a typed key was received up to [`CARET_KEY_WINDOW`]
+///   before it. The check is made just before the first key received after the caret move: the
+///   gate passes keys in order and holds each at least [`HOLD`], so by then every key that could
+///   have moved the caret has arrived, and the check comes at least `HOLD` after the move.
 #[derive(Default)]
 pub struct TypingEcho {
-    /// Letters and digits typed since the last break. Never logged.
+    /// The word being typed. Never logged.
     word: String,
     dead: Option<char>,
+    /// When the last few typed keys were received.
+    recent: VecDeque<Instant>,
+    /// Caret moves not yet checked, and whether a key received before them explains them.
+    carets: Vec<(Instant, bool)>,
 }
 
 /// Never the word or the dead key.
@@ -499,28 +548,39 @@ impl fmt::Debug for TypingEcho {
     }
 }
 
+/// Whether a key received at `key` can have moved the caret reported at `caret`.
+fn explains(key: Instant, caret: Instant) -> bool {
+    key <= caret && caret.duration_since(key) <= CARET_KEY_WINDOW
+}
+
 impl TypingEcho {
     pub fn new() -> Self {
         Self::default()
     }
 
-    /// Forgets the current word and any dead key, for when speech or echo is turned off.
+    /// Forgets the word, any dead key and the caret checks, for when speech or echo is turned off.
     pub fn clear(&mut self) {
         self.word.clear();
         self.dead = None;
+        self.recent.clear();
+        self.carets.clear();
     }
 
-    /// What `event` says. Pass every event: a focus change clears the word.
+    /// What `event` says. Pass every event: a focus change or a caret move can clear the word.
     pub fn utterances(
         &mut self,
         event: &CoreEvent,
         mode: TypingEchoMode,
         settings: &SpeechSettings,
     ) -> Vec<Utterance> {
-        let key = match event {
-            CoreEvent::KeyTyped { key, .. } => key,
+        let (at, key) = match event {
+            CoreEvent::KeyTyped { at, key, .. } => (*at, key),
             CoreEvent::FocusChanged { .. } => {
                 self.clear();
+                return Vec::new();
+            }
+            CoreEvent::CaretMoved { at, .. } => {
+                self.caret_moved(*at);
                 return Vec::new();
             }
             _ => return Vec::new(),
@@ -529,60 +589,113 @@ impl TypingEcho {
             self.clear();
             return Vec::new();
         }
-        match self.key(key) {
-            Some(text) if mode.characters() => vec![Utterance::new(Kind::Typing, text)],
-            _ => Vec::new(),
+        self.check_carets(at);
+        match self.key(key, mode) {
+            Some(text) => vec![Utterance::new(Kind::Typing, text)],
+            None => Vec::new(),
         }
     }
 
-    /// Updates the word and dead key, and returns what Characters mode says.
-    fn key(&mut self, key: &TypedKey) -> Option<String> {
+    fn caret_moved(&mut self, at: Instant) {
+        if self.carets.len() >= CARETS_MAX {
+            self.word.clear();
+            self.carets.clear();
+            return;
+        }
+        let explained = self.recent.iter().any(|&key| explains(key, at));
+        self.carets.push((at, explained));
+    }
+
+    /// Runs the check of every caret move received before the key at `at`, then notes the key.
+    fn check_carets(&mut self, at: Instant) {
+        let mut clear = false;
+        self.carets.retain_mut(|(caret, explained)| {
+            if *caret < at {
+                clear |= !*explained;
+                false
+            } else {
+                *explained |= explains(at, *caret);
+                true
+            }
+        });
+        if clear {
+            self.word.clear();
+        }
+        if self.recent.len() >= RECENT_KEYS {
+            self.recent.pop_front();
+        }
+        self.recent.push_back(at);
+    }
+
+    /// Updates the word and dead key, and returns what `mode` says for `key`.
+    fn key(&mut self, key: &TypedKey, mode: TypingEchoMode) -> Option<String> {
         let dead = self.dead.take();
         match key {
-            TypedKey::Char(s) => Some(match dead {
-                None => self.typed(s),
-                Some(d) if s == " " => self.typed(&d.to_string()),
+            TypedKey::Char(s) => match dead {
+                None => self.typed(s).say(mode),
+                Some(d) if s == " " => self.typed(&d.to_string()).say(mode),
                 Some(d) => match compose(d, s) {
-                    Some(c) => self.typed(&c.to_string()),
+                    Some(c) => self.typed(&c.to_string()).say(mode),
                     None => {
-                        let accent = self.typed(&d.to_string());
-                        format!("{accent}, {}", self.typed(s))
+                        let accent = self.typed(&d.to_string()).say(mode);
+                        let base = self.typed(s).say(mode);
+                        match (accent, base) {
+                            (Some(a), Some(b)) => Some(format!("{a}, {b}")),
+                            (a, b) => a.or(b),
+                        }
                     }
                 },
-            }),
+            },
             TypedKey::Dead(d) => {
                 self.dead = Some(*d);
-                dead.map(|previous| self.typed(&previous.to_string()))
+                dead.and_then(|previous| self.typed(&previous.to_string()).say(mode))
             }
-            TypedKey::Backspace => Some(match dead.is_none().then(|| self.word.pop()).flatten() {
-                Some(c) => spoken_char(c),
-                None => wording::BACKSPACE.to_string(),
-            }),
-            TypedKey::Delete => Some(wording::DELETE.to_string()),
+            TypedKey::Backspace => {
+                let removed = dead.is_none().then(|| self.word.pop()).flatten();
+                let text = removed.map_or_else(|| wording::BACKSPACE.to_string(), spoken_char);
+                (mode != TypingEchoMode::Words).then_some(text)
+            }
+            TypedKey::Delete => (mode != TypingEchoMode::Words).then(|| wording::DELETE.to_string()),
             TypedKey::Enter => {
-                self.word.clear();
-                Some(wording::ENTER.to_string())
+                Part { spoken: Some(wording::ENTER.to_string()), word: self.finish() }.say(mode)
             }
-            TypedKey::Tab | TypedKey::Escape | TypedKey::Navigation | TypedKey::Break => {
+            TypedKey::Tab => Part { spoken: None, word: self.finish() }.say(mode),
+            TypedKey::Escape | TypedKey::Navigation | TypedKey::Break => {
                 self.word.clear();
                 None
             }
         }
     }
 
-    /// Adds typed text to the word, or ends the word, and returns how it is spoken.
-    fn typed(&mut self, s: &str) -> String {
-        if !s.is_empty() && s.chars().all(char::is_alphanumeric) {
-            self.word.push_str(s);
-        } else {
-            self.word.clear();
-        }
+    /// Ends the word and returns it, without trailing apostrophes, if it holds anything.
+    fn finish(&mut self) -> Option<String> {
+        let word = std::mem::take(&mut self.word);
+        let word = word.trim_end_matches(is_apostrophe);
+        (!word.is_empty()).then(|| word.to_string())
+    }
+
+    /// Adds typed text to the word, or ends the word, and says how it is spoken.
+    fn typed(&mut self, s: &str) -> Part {
         let mut chars = s.chars();
-        match (chars.next(), chars.next()) {
-            (Some(c), None) => spoken_char(c),
-            _ => s.to_string(),
+        let single = match (chars.next(), chars.next()) {
+            (Some(c), None) => Some(c),
+            _ => None,
+        };
+        let spoken = single.map_or_else(|| s.to_string(), spoken_char);
+        let in_word = !s.is_empty() && s.chars().all(char::is_alphanumeric);
+        let apostrophe_in_word = single.is_some_and(is_apostrophe)
+            && self.word.chars().last().is_some_and(char::is_alphanumeric);
+        if in_word || apostrophe_in_word {
+            self.word.push_str(s);
+            Part::spoken(spoken)
+        } else {
+            Part { spoken: Some(spoken), word: self.finish() }
         }
     }
+}
+
+fn is_apostrophe(c: char) -> bool {
+    matches!(c, '\'' | '\u{2019}')
 }
 
 fn spoken_char(c: char) -> String {
@@ -1153,13 +1266,217 @@ mod tests {
     }
 
     #[test]
-    fn off_and_speech_off_say_nothing_and_words_waits_for_10_3() {
+    fn off_and_speech_off_say_nothing() {
         let a = key_event(typed("a"));
         let mut e = TypingEcho::new();
         assert!(e.utterances(&a, TypingEchoMode::Off, &on()).is_empty());
-        assert!(e.utterances(&a, TypingEchoMode::Words, &on()).is_empty());
         assert!(e.utterances(&a, TypingEchoMode::Characters, &SpeechSettings::default()).is_empty());
         assert_eq!(e.utterances(&a, TypingEchoMode::Both, &on()), [Utterance::new(Kind::Typing, "a")]);
+    }
+
+    // ── Words (roadmap 10.3) ──
+
+    /// What `mode` says for each event, one entry per event ("" for nothing).
+    fn say_events(echo: &mut TypingEcho, mode: TypingEchoMode, events: &[CoreEvent]) -> Vec<String> {
+        events
+            .iter()
+            .map(|ev| {
+                let u = echo.utterances(ev, mode, &on());
+                assert!(u.len() <= 1);
+                u.first().map_or(String::new(), |u| {
+                    assert_eq!(u.kind, Kind::Typing);
+                    u.text.clone()
+                })
+            })
+            .collect()
+    }
+
+    fn say_in(echo: &mut TypingEcho, mode: TypingEchoMode, keys: &[TypedKey]) -> Vec<String> {
+        let events: Vec<CoreEvent> = keys.iter().map(|k| key_event(k.clone())).collect();
+        say_events(echo, mode, &events)
+    }
+
+    /// Only what was said, in order.
+    fn said(echo: &mut TypingEcho, mode: TypingEchoMode, keys: &[TypedKey]) -> Vec<String> {
+        say_in(echo, mode, keys).into_iter().filter(|s| !s.is_empty()).collect()
+    }
+
+    fn key_at(ms: u64, key: TypedKey) -> CoreEvent {
+        CoreEvent::KeyTyped { at: t(ms), app: notepad(), key }
+    }
+
+    fn caret_at(ms: u64) -> CoreEvent {
+        CoreEvent::CaretMoved {
+            at: t(ms),
+            rect: crate::ScreenRect { left: 0, top: 0, width: 1, height: 20 },
+            source: crate::CaretSource::Msaa,
+            app: notepad(),
+        }
+    }
+
+    use TypingEchoMode::{Both, Words};
+
+    #[test]
+    fn words_says_each_word_when_space_or_punctuation_ends_it() {
+        let mut e = TypingEcho::new();
+        assert_eq!(said(&mut e, Words, &chars("the cat sat. 42, ok?")), ["the", "cat", "sat", "42", "ok"]);
+    }
+
+    #[test]
+    fn words_ends_a_word_on_enter_and_tab_and_says_nothing_else() {
+        let mut e = TypingEcho::new();
+        let mut keys = chars("one");
+        keys.push(TypedKey::Enter);
+        keys.extend(chars("two"));
+        keys.push(TypedKey::Tab);
+        keys.extend([TypedKey::Enter, TypedKey::Tab, typed(" "), typed("."), TypedKey::Delete]);
+        assert_eq!(said(&mut e, Words, &keys), ["one", "two"]);
+    }
+
+    #[test]
+    fn escape_navigation_and_breaks_clear_the_word_unsaid() {
+        for k in [TypedKey::Escape, TypedKey::Navigation, TypedKey::Break] {
+            let mut e = TypingEcho::new();
+            let mut keys = chars("ab");
+            keys.push(k.clone());
+            keys.extend(chars("c "));
+            assert_eq!(said(&mut e, Words, &keys), ["c"], "{k:?}");
+        }
+    }
+
+    #[test]
+    fn a_focus_change_clears_the_word_unsaid() {
+        let mut e = TypingEcho::new();
+        say_in(&mut e, Words, &chars("ab"));
+        let focus = CoreEvent::FocusChanged {
+            at: t(0),
+            app: notepad(),
+            window: WindowInfo::new("Untitled"),
+            window_changed: false,
+            dialog_changed: false,
+            control: None,
+        };
+        e.utterances(&focus, Words, &on());
+        assert_eq!(said(&mut e, Words, &chars("c ")), ["c"]);
+    }
+
+    #[test]
+    fn words_backspace_and_delete_say_nothing_but_backspace_edits_the_word() {
+        let mut e = TypingEcho::new();
+        let mut keys = chars("cart");
+        keys.extend([TypedKey::Backspace, TypedKey::Backspace, TypedKey::Delete]);
+        keys.extend(chars("t "));
+        assert_eq!(say_in(&mut e, Words, &keys), ["", "", "", "", "", "", "", "", "cat"]);
+    }
+
+    #[test]
+    fn an_apostrophe_after_a_letter_stays_in_the_word() {
+        let mut e = TypingEcho::new();
+        assert_eq!(
+            said(&mut e, Words, &chars("don't it\u{2019}s cats' 'x ")),
+            ["don't", "it\u{2019}s", "cats", "x"]
+        );
+        // Characters mode still names it.
+        assert_eq!(say(&mut e, &chars("n't"))[1], "apostrophe");
+    }
+
+    #[test]
+    fn both_says_the_word_in_place_of_the_key_that_ended_it() {
+        let mut e = TypingEcho::new();
+        assert_eq!(say_in(&mut e, Both, &chars("cat. ")), ["c", "a", "t", "cat", "space"]);
+        let mut keys = chars("hi");
+        keys.extend([TypedKey::Enter, TypedKey::Enter]);
+        assert_eq!(say_in(&mut e, Both, &keys), ["h", "i", "hi", "enter"]);
+        let mut keys = chars("go");
+        keys.push(TypedKey::Tab);
+        assert_eq!(say_in(&mut e, Both, &keys), ["g", "o", "go"]);
+        assert_eq!(say_in(&mut e, Both, &[TypedKey::Backspace, TypedKey::Delete]), ["backspace", "delete"]);
+    }
+
+    #[test]
+    fn a_composed_letter_is_part_of_a_spoken_word() {
+        let mut e = TypingEcho::new();
+        let keys = [typed("c"), typed("a"), typed("f"), TypedKey::Dead('\u{B4}'), typed("e"), typed(" ")];
+        assert_eq!(said(&mut e, Words, &keys), ["caf\u{E9}"]);
+        // A dead key that does not compose ends the word on the accent; Both says the word there.
+        let keys = [typed("a"), TypedKey::Dead('\u{B4}'), typed("x")];
+        assert_eq!(say_in(&mut e, Both, &keys), ["a", "", "a, x"]);
+    }
+
+    #[test]
+    fn a_caret_move_with_no_key_before_it_clears_the_word() {
+        let mut e = TypingEcho::new();
+        let events = [
+            key_at(0, typed("h")),
+            key_at(100, typed("e")),
+            key_at(200, typed("l")),
+            caret_at(1000), // a click
+            key_at(1500, typed("p")),
+            key_at(1600, typed(" ")),
+        ];
+        assert_eq!(say_events(&mut e, Words, &events).concat(), "p");
+    }
+
+    #[test]
+    fn a_caret_move_just_after_a_key_keeps_the_word() {
+        let mut e = TypingEcho::new();
+        // The caret event usually arrives before the key that caused it has passed the gate.
+        let events = [
+            key_at(0, typed("c")),
+            caret_at(140),
+            key_at(100, typed("a")),
+            caret_at(250),
+            key_at(200, typed("t")),
+            key_at(300, typed(" ")),
+        ];
+        assert_eq!(say_events(&mut e, Words, &events).concat(), "cat");
+        // The key can also arrive first.
+        let events =
+            [key_at(1000, typed("o")), caret_at(1150), key_at(1200, typed("k")), key_at(1300, typed(" "))];
+        assert_eq!(say_events(&mut e, Words, &events).concat(), "ok");
+    }
+
+    #[test]
+    fn a_key_more_than_the_window_before_the_caret_move_does_not_explain_it() {
+        let mut e = TypingEcho::new();
+        let events = [key_at(0, typed("a")), caret_at(151), key_at(300, typed("b")), key_at(400, typed(" "))];
+        assert_eq!(say_events(&mut e, Words, &events).concat(), "b");
+    }
+
+    #[test]
+    fn a_key_after_the_caret_move_does_not_explain_it() {
+        let mut e = TypingEcho::new();
+        let events = [key_at(0, typed("a")), caret_at(500), key_at(510, typed("b")), key_at(600, typed(" "))];
+        assert_eq!(say_events(&mut e, Words, &events).concat(), "b");
+    }
+
+    #[test]
+    fn too_many_unchecked_caret_moves_clear_the_word() {
+        let mut e = TypingEcho::new();
+        let mut events = vec![key_at(0, typed("a"))];
+        events.extend((0..=CARETS_MAX as u64).map(|i| caret_at(10 + i)));
+        events.extend([key_at(100, typed("b")), key_at(200, typed(" "))]);
+        assert_eq!(say_events(&mut e, Words, &events).concat(), "b");
+    }
+
+    #[test]
+    fn clear_forgets_the_caret_checks_and_the_key_times() {
+        let mut e = TypingEcho::new();
+        e.utterances(&key_at(0, typed("z")), Words, &on());
+        e.utterances(&caret_at(3000), Words, &on());
+        e.clear();
+        assert!(e.carets.is_empty() && e.recent.is_empty() && e.word.is_empty());
+    }
+
+    #[test]
+    fn the_mode_cycles_off_characters_words_both() {
+        let mut m = TypingEchoMode::Off;
+        let mut seen = Vec::new();
+        for _ in 0..4 {
+            m = m.next();
+            seen.push(m);
+        }
+        assert_eq!(seen, [TypingEchoMode::Characters, Words, Both, TypingEchoMode::Off]);
     }
 
     #[test]
