@@ -103,6 +103,8 @@ static STROKES: Mutex<VecDeque<KeyStroke>> = Mutex::new(VecDeque::new());
 /// The queue holds at most this many strokes; the oldest go first. The thread may be blocked in a
 /// read of a hung window for about a second.
 const STROKES_MAX: usize = 64;
+/// `CV_FOCUS_LOG`: a focus event this soon after a key that can move focus gives a clock line.
+const CLOCK_WINDOW: Duration = Duration::from_secs(2);
 /// Posted with each stroke, only to wake the thread.
 const WM_TYPED: u32 = WM_APP + 1;
 
@@ -314,9 +316,9 @@ struct TypingLog {
     dropped: bool,
     /// `CV_FOCUS_LOG`: the last gate verdict logged and its window, so a line comes only on a change.
     verdict: Option<(u64, &'static str)>,
-    /// `CV_FOCUS_LOG`: the message time of the last key that can move focus, for the clock line
-    /// (ADR 0020 asks whether message times and WinEvent times share a clock).
-    barrier_time: Option<u32>,
+    /// `CV_FOCUS_LOG`: the last key that can move focus, by message time and by receipt, for the
+    /// clock line (ADR 0020 asks whether message times and WinEvent times share a clock).
+    barrier_key: Option<(u32, Instant)>,
 }
 
 impl TypingLog {
@@ -372,7 +374,7 @@ fn pump(session: &mut Session, wanted: bool, typing: bool) -> bool {
     for stroke in take_strokes() {
         if typing {
             if stroke.key.is_barrier() {
-                session.typing.barrier_time = Some(stroke.time_ms);
+                session.typing.barrier_key = Some((stroke.time_ms, stroke.at));
             }
             session.gate.stroke(stroke);
         }
@@ -380,11 +382,21 @@ fn pump(session: &mut Session, wanted: bool, typing: bool) -> bool {
     for event in QUEUE.take() {
         if typing {
             session.gate.winevent(event.at, event.time_ms);
-            if let Some(key_time) = session.typing.barrier_time.take()
+            // The same gap twice: by the two Windows times, and by our receipt times. If the
+            // Windows times share a clock the two are close (ours a little longer: it includes
+            // how long the event waited to be pumped). A key older than `CLOCK_WINDOW` tells
+            // nothing about the clock, so it gives no line.
+            if let Some((key_time, key_at)) = session.typing.barrier_key.take()
                 && log_names()
             {
-                let after = event.time_ms.wrapping_sub(key_time) as i32;
-                eprintln!("[focus] typing clock: focus event {after} ms after the key's message time");
+                let ours = event.at.saturating_duration_since(key_at);
+                if ours < CLOCK_WINDOW {
+                    let windows = event.time_ms.wrapping_sub(key_time) as i32;
+                    eprintln!(
+                        "[focus] typing clock: focus event {windows} ms after the key by Windows times, {} ms by ours",
+                        ours.as_millis()
+                    );
+                }
             }
         }
         if wanted {
