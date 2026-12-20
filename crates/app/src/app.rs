@@ -289,6 +289,19 @@ impl eframe::App for ClearViewApp {
                                     }
                                 });
                         });
+                        // Typing echo (ADR 0020). Words come in 10.3; the saved mode may already be one.
+                        ui.horizontal(|ui| {
+                            ui.label("Typing echo");
+                            egui::ComboBox::from_id_salt("tts_typing_echo")
+                                .selected_text(s.tts_typing_echo.label())
+                                .show_ui(ui, |ui| {
+                                    for mode in cv_core::TypingEchoMode::ALL {
+                                        ui.selectable_value(&mut s.tts_typing_echo, mode, mode.label());
+                                    }
+                                })
+                                .response
+                                .on_hover_text("Words are not spoken yet; that comes with word echo (10.3).");
+                        });
                     });
 
                     ui.add_space(4.0);

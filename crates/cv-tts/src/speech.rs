@@ -22,7 +22,7 @@ use std::time::{Duration, Instant};
 use cv_core::voice::{SpeechState, SpeechStatus, VoiceChoice, VoiceId, choose_voice};
 use cv_core::{
     CoreEvent, EventHub, FocusMemory, ReadCommand, SharedState, SpeechOp, SpeechQueue, SpeechSettings,
-    Utterance, utterances_for,
+    TypingEcho, TypingEchoMode, Utterance, utterances_for,
 };
 use windows::Win32::Foundation::WAIT_FAILED;
 use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx, CoUninitialize};
@@ -203,6 +203,7 @@ fn run_thread(
             core_event,
             queue: SpeechQueue::new(),
             memory: FocusMemory::new(),
+            echo: TypingEcho::new(),
             engines: None,
             gave_up: false,
             publisher,
@@ -273,6 +274,8 @@ struct Speaker {
     queue: SpeechQueue,
     /// The last focus event, for the reading commands. Cleared when speech goes off.
     memory: FocusMemory,
+    /// The current word and dead key for typing echo (ADR 0020). Cleared when speech goes off.
+    echo: TypingEcho,
     /// None while speech is off.
     engines: Option<Engines>,
     /// Speech is on but the engines could not start; not retried until it is turned off and on.
@@ -333,13 +336,18 @@ impl Speaker {
             }
         }
         if self.engines.is_some() {
-            let settings =
-                SpeechSettings { enabled: true, verbosity: self.state.read().tts_verbosity };
+            let (verbosity, echo_mode) = {
+                let s = self.state.read();
+                (s.tts_verbosity, s.tts_typing_echo)
+            };
+            let settings = SpeechSettings { enabled: true, verbosity };
             for event in &events {
+                // Every event reaches the echo, also a late one: a late focus change still ends
+                // the word. Only what the queue accepts is spoken.
+                let items = event_utterances(&mut self.echo, event, echo_mode, &settings);
                 if !self.queue.accepts_event(event.at()) {
                     continue;
                 }
-                let items = utterances_for(event, &settings);
                 if !items.is_empty() {
                     let ops = self.queue.push_batch(now, items);
                     self.run_ops(now, ops);
@@ -365,6 +373,7 @@ impl Speaker {
             if self.engines.is_some() {
                 self.log.line(format_args!("speech off"));
                 self.memory.clear();
+                self.echo.clear();
                 let ops = self.queue.silence(now);
                 self.run_ops(now, ops);
                 self.stop_engines();
@@ -550,6 +559,19 @@ impl Speaker {
     }
 }
 
+/// What one core event says: the stateless wording for it, then typing echo (ADR 0020). The echo
+/// sees every event, so a focus change clears its word.
+fn event_utterances(
+    echo: &mut TypingEcho,
+    event: &CoreEvent,
+    mode: TypingEchoMode,
+    settings: &SpeechSettings,
+) -> Vec<Utterance> {
+    let mut items = utterances_for(event, settings);
+    items.extend(echo.utterances(event, mode, settings));
+    items
+}
+
 /// How long the thread may sleep: until the queue's next expiry, the synthesis timeout or the
 /// next poll while speaking, whichever comes first. None means until something signals.
 fn wait_timeout(
@@ -575,6 +597,63 @@ mod tests {
 
     fn ms(n: u64) -> Duration {
         Duration::from_millis(n)
+    }
+
+    fn typed(key: cv_core::TypedKey) -> CoreEvent {
+        CoreEvent::KeyTyped {
+            at: Instant::now(),
+            app: cv_core::AppId { pid: 1, exe: "notepad.exe".into() },
+            key,
+        }
+    }
+
+    fn settings() -> SpeechSettings {
+        SpeechSettings { enabled: true, verbosity: cv_core::Verbosity::default() }
+    }
+
+    fn texts(items: &[Utterance]) -> Vec<(cv_core::Kind, &str)> {
+        items.iter().map(|u| (u.kind, u.text.as_str())).collect()
+    }
+
+    #[test]
+    fn a_typed_character_is_spoken_once_as_typing() {
+        use cv_core::{Kind, TypedKey};
+        let mut echo = TypingEcho::new();
+        let items =
+            event_utterances(&mut echo, &typed(TypedKey::Char("a".into())), TypingEchoMode::Characters, &settings());
+        assert_eq!(texts(&items), [(Kind::Typing, "a")]);
+        let items =
+            event_utterances(&mut echo, &typed(TypedKey::Char(".".into())), TypingEchoMode::Both, &settings());
+        assert_eq!(texts(&items), [(Kind::Typing, "full stop")]);
+    }
+
+    #[test]
+    fn echo_off_and_words_say_nothing_for_a_character() {
+        use cv_core::TypedKey;
+        let mut echo = TypingEcho::new();
+        for mode in [TypingEchoMode::Off, TypingEchoMode::Words] {
+            let items = event_utterances(&mut echo, &typed(TypedKey::Char("a".into())), mode, &settings());
+            assert!(items.is_empty(), "{mode:?}");
+        }
+    }
+
+    #[test]
+    fn a_focus_change_reaches_the_echo_and_clears_the_word() {
+        use cv_core::{TypedKey, WindowInfo};
+        let mode = TypingEchoMode::Characters;
+        let mut echo = TypingEcho::new();
+        event_utterances(&mut echo, &typed(TypedKey::Char("a".into())), mode, &settings());
+        let focus = CoreEvent::FocusChanged {
+            at: Instant::now(),
+            app: cv_core::AppId { pid: 1, exe: "notepad.exe".into() },
+            window: WindowInfo::new("Untitled"),
+            window_changed: false,
+            dialog_changed: false,
+            control: None,
+        };
+        event_utterances(&mut echo, &focus, mode, &settings());
+        let items = event_utterances(&mut echo, &typed(TypedKey::Backspace), mode, &settings());
+        assert_eq!(texts(&items), [(cv_core::Kind::Typing, "backspace")]);
     }
 
     #[test]

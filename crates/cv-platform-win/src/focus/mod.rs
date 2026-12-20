@@ -81,7 +81,8 @@ use read::{Requests, Stored, UiaReading};
 const SHUTDOWN_WAIT: Duration = Duration::from_secs(1);
 
 /// True when `CV_FOCUS_LOG=1`: the `[focus]` lines also give the control's name, and each read
-/// gets a line with its timings. Never a value. Read once.
+/// gets a line with its timings, and each typed key that passed the gate a `[keys]` line with
+/// its kind. Never a value or a character. Read once.
 fn log_names() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| std::env::var("CV_FOCUS_LOG").is_ok_and(|v| v == "1"))
@@ -526,9 +527,11 @@ fn release(session: &mut Session, hub: &EventHub, own_pid: u32) -> bool {
         {
             session.typing.passed += 1;
         }
-        // The dev check of 10.2b1: the kind of key only, never the character. Only keys that
-        // passed the gate, so nothing comes out that speech would not say.
-        eprintln!("[keys] {}", event.describe());
+        // The dev check of 10.2b1, behind `CV_FOCUS_LOG` since 10.2b2 speaks the keys: the kind
+        // of key only, never the character. Only keys that passed the gate.
+        if log_names() {
+            eprintln!("[keys] {}", event.describe());
+        }
         hub.publish(event);
     }
     session.typing.dropped |= session.gate.take_any_dropped();
