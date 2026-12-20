@@ -134,3 +134,66 @@ Threads sharing `Arc<RwLock<AppState>>`:
 ## Windows crate
 
 Use the `windows` crate (not `winapi` or `windows-sys`). Add new features to the `windows` dependency in the workspace `Cargo.toml`. `RegisterHotKey`, `MOD_CONTROL`, `MOD_ALT`, `MOD_SHIFT` and `VK_Z` are in `Win32::UI::Input::KeyboardAndMouse`, not `WindowsAndMessaging`.
+
+## Workflow config
+
+- Roadmap: docs/ROADMAP.md (also its "Rules for every step" and "Rules for speech steps")
+- Scope doc: docs/PRODUCT.md (must not be contradicted; if a request conflicts with it, stop and ask)
+- Done list: docs/STATUS.md, section Done
+- Bug log: docs/BUGS.md (new with this setup; until now bugs were numbered Findings in docs/STATUS.md, and those keep their numbers)
+- Feedback log: docs/FEEDBACK.md (named by ROADMAP 1.8, which creates it; does not exist yet)
+- Extra docs to read when relevant: docs/NEXT.md; docs/STATUS.md "Findings" and "Speech audit (8.1)"; docs/prototypes/ (measured results: caret-sources.md, docked-overlay.md, focus-sources.md, performance.md); docs/archive/tts-plan.md (old reader plan, archived); docs/later/text-smoothing.md; TESTER.md (ships with the tester exe)
+- Default branch: master
+- Hosting: github. The `origin` remote is SSH and does not work here: push over HTTPS with `git -c credential.helper= -c credential.helper='!gh auth git-credential' push -u https://github.com/Emobe/clear-view.git <branch>`, then `gh pr create`. Never merge a PR.
+- Item numbers look like: 1.3, 4.8a, 6.2c1 (letters and digits mark sub-items)
+- Branches: step/<number>-<short-name> for items, fix/<bug id>-<short-name> for bugs, adr/<short-name> for phase ADRs, work/<short-name> for free text
+- ADR policy: every item that makes a design decision needs an Accepted ADR before it is built. Only mechanical items (rename, copy change, config tweak) skip one. A change that contradicts an Accepted ADR needs a new ADR first.
+- Out of scope unless the item names it:
+  - Speech work of any kind (ROADMAP Phases 8 to 13, the speech track, v1.1): cv-tts, the focus thread, typing echo, spoken text.
+  - Touching cv-tts.
+  - docs/PRODUCT.md "Not in v1": keyboard focus tracking, lens, line and freeze windows, Linux, scripting.
+  - docs/PRODUCT.md "Needed before public release": UIAccess manifest, signing, installer, clean-install test.
+  - docs/PRODUCT.md "Later" and ROADMAP "Speech track: later, not planned here".
+  - Starting the next item.
+- Plan must also cover:
+  - What was checked in the current Microsoft docs and the docs for the pinned crate version, with links (repeated in the PR description).
+  - The files to create or change, and any public API change.
+  - Thread, shutdown and platform-seam implications (ADR 0004).
+  - Anything in the code or an Accepted ADR that conflicts with the item.
+  - A short Verify list for the owner to run by hand on Windows.
+  - Speech steps: a Verify run with speech off, and a run of the `cargo build -p app --no-default-features` build.
+  - If the item is bigger than one branch, numbered sub-items (for example 4.8a, 4.8b) instead of a plan.
+
+## Gate
+
+Run before every commit that touches code, and before reporting an item as ready (same list as "Gate before every PR" above; docs-only items skip it):
+
+```bash
+cargo build
+cargo clippy --workspace --all-targets   # 0 warnings
+cargo test --workspace
+```
+
+Speech steps also run `cargo build -p app --no-default-features`.
+
+## Invariants
+
+1. Only cv-platform-win and cv-tts depend on `windows`: `cargo tree -i windows@0.62.2 --workspace -e normal --depth 1` lists no other workspace crate.
+2. cv-core, cv-magnifier and app contain no `windows::` path: `grep -rn "windows::" crates/cv-core crates/cv-magnifier crates/app` finds nothing.
+3. No `winapi` or `windows-sys` dependency in any Cargo.toml: `grep -n "winapi\|windows-sys" Cargo.toml crates/*/Cargo.toml` finds nothing.
+4. crates/cv-platform-win/src/lib.rs keeps `#![cfg(windows)]`.
+5. cv-tts is an optional dependency of app, pulled in only by the `tts` feature (crates/app/Cargo.toml `tts = ["dep:cv-tts"]`), and `cargo build -p app --no-default-features` builds.
+6. Speech is off by default: `tts_enabled: false` in `AppState`'s default (crates/cv-core/src/lib.rs).
+7. No UI Automation or MSAA call on the render thread: `grep -n "IUIAutomation\|IAccessible\|AccessibleObjectFrom" crates/cv-magnifier/src/*.rs crates/cv-platform-win/src/overlay.rs` finds nothing.
+8. No UIA event handlers: `grep -rn "Add[A-Za-z]*EventHandler" crates` finds nothing (caret and focus threads wake on WinEvents only).
+9. Password fields are never spoken, and "can't tell" counts as a password field: every control value read in crates/cv-platform-win/src/focus/ passes `value_allowed` first, and typed keys pass cv-core's `TypingGate`. (check: only partly searchable; read the call sites)
+10. No typed character is ever logged: no `eprintln!`, `println!` or log line in crates/cv-platform-win/src/keys.rs or crates/cv-platform-win/src/focus/ prints a character or value. (check: read the print sites)
+11. Spoken text is built in cv-core with unit tests, not in cv-tts or cv-platform-win. (check)
+12. The overlay window keeps `WS_EX_LAYERED | WS_EX_NOACTIVATE | WS_EX_TOPMOST | WS_EX_TRANSPARENT` and `SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE)` in crates/cv-platform-win/src/overlay.rs, and is created without `WS_VISIBLE`.
+13. No AppBar, no cursor clip, no work-area change (ADR 0007): `grep -rn "SHAppBarMessage\|ClipCursor\|SPI_SETWORKAREA" crates` finds nothing.
+14. No Win-key hotkeys: `grep -rn "MOD_WIN" crates` finds nothing.
+15. No GDI StretchBlt rendering (ADR 0002): `grep -rn "StretchBlt" crates` finds nothing.
+16. Capture uses CPU readback through a staging texture, never a D3D11 immediate context shared across threads (ADR 0001). (check)
+17. Every exit path (window close, Ctrl+C, console close, panic) shows the system cursor again and destroys the overlay window (PRODUCT principle 2). (check: needs a run)
+18. `wnd_proc` borrows no state, and the magnifier is never called from inside its own `apply_layout`. (check)
+19. Any thread that changes state the panel shows calls `request_repaint()` through `app::RepaintSlot`; the panel never polls. (check)
