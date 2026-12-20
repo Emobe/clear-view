@@ -17,7 +17,7 @@ A free screen magnifier for Windows in the style of ZoomText, for people with lo
 1. High zoom is the normal case. 10x must be smooth and readable, not an edge case.
 2. Never leave the machine broken. Work area, system cursor and cursor clip are restored on exit, on crash and on kill.
 3. Real use decides. Get a usable build to the tester early, then ask what's missing, rather than guessing features.
-4. Small steps. Each step is small enough to understand and review. Work runs through /next, /step and /adr.
+4. Small steps. Each step is small enough to understand and review. Work runs through /flow:next, /flow:step and /flow:adr.
 5. No speech in v1. Speech is v1.1, built after the magnifier is solid (see "Speech (v1.1)").
 
 ## Architecture

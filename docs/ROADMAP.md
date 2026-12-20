@@ -2,11 +2,11 @@
 
 Windows v1 only. Read docs/PRODUCT.md first: it says what v1 is and what it isn't, and it wins if this file disagrees with it. Speech (v1.1) is planned in "Speech track (v1.1)" below. Other work after v1 is listed under "Later" in PRODUCT.md and is not planned here.
 
-Numbered items. Commands take the number: `/step 1.3`, `/adr 2.1`. Status lives in docs/STATUS.md, decisions in docs/adr/. Each phase ends in a state that builds, runs and does not regress the one before. Items marked (ADR first) need an Accepted ADR before any code. Items marked (you) are done by you, not the agent: `/next` tells you what to do, and `/step` with that number records it once you confirm it's done.
+Numbered items. Commands take the number: `/flow:step 1.3`, `/flow:adr 2.1`. Status lives in docs/STATUS.md, decisions in docs/adr/. Each phase ends in a state that builds, runs and does not regress the one before. Items marked (ADR first) need an Accepted ADR before any code. Items marked (you) are done by you, not the agent: `/flow:next` tells you what to do, and you run `/flow:approve` with that number once it's done.
 
 ## How work proceeds
 
-`/clear`, `/next`, then the command it names (`/adr` or `/step`). A step that needs an ADR stops itself and records why in docs/NEXT.md. You accept ADRs and merge branches; the agent does neither.
+`/clear`, `/flow:next`, then the command it names (`/flow:adr` or `/flow:step`). A step that needs an ADR stops itself and records why in docs/NEXT.md. You accept ADRs and merge branches; the agent does neither.
 
 ## Rules for every step
 

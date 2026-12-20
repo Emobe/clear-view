@@ -43,7 +43,7 @@ ADRs and bugs: no duplicate ADR numbers across branches (0021 exists only on ste
 
 ## Done
 
-Roadmap items you have approved after testing. Added only when you say "I approve".
+Roadmap items you have approved after testing. Added only when you run `/flow:approve <number>`.
 
 The roadmap was rewritten on 2026-10-08. These three come from the previous roadmap and are not the same items as 1.1, 2.1 and 2.2 in docs/ROADMAP.md now.
 
