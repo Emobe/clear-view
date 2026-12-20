@@ -16,6 +16,8 @@ Rules for agents:
 
 Status: Proposed
 Date: YYYY-MM-DD
+Item: <roadmap item number, or none>
+Supersedes: none
 
 ## Context
 What forces this decision. Facts only.

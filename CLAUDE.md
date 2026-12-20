@@ -44,13 +44,9 @@ Speech is not part of v1 (docs/PRODUCT.md "Speech (v1.1)"). It is built by the s
 
 ## Model guide
 
-/next quotes this, so keep it current.
-
-- `/next` and `/audit`: Sonnet. `/next` only routes, so medium effort is enough; `/audit` on high.
-- `/step`: Sonnet high, for both the plan and the build.
-- `/adr`: Opus high when the decision touches a platform seam, a crate or trait boundary, a new dependency, or more than one crate. Sonnet high for small local decisions.
-- The same failure twice in a row: switch to Opus for one diagnosis, then back.
-- Run `/clear` between `/next`, `/adr` and `/step`. Opus then starts from the short files, not a long build history.
+- Set by the command itself: /flow:adr (Opus, high), /flow:next, /flow:approve and /flow:bug (Sonnet, low).
+- Opus 5.5, high effort: any /flow:step that touches threads, shutdown, the platform seam, capture, or anything else an Invariant guards.
+- Sonnet 5.5: other /flow:step items and bug fixes that follow an Accepted ADR, and /flow:audit.
 
 ## Build and run
 
