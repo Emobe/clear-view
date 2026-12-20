@@ -285,6 +285,9 @@ pub struct TypingGate {
     forced: Option<Instant>,
     /// Strokes were dropped since the last one that passed.
     dropped: bool,
+    /// Strokes were dropped since [`take_any_dropped`](TypingGate::take_any_dropped) last asked.
+    /// Yes or no only: how many is never kept (ADR 0020).
+    any_dropped: bool,
 }
 
 /// Whether message time `a` is at or after `b`, across the wrap.
@@ -302,6 +305,17 @@ impl TypingGate {
         *self = Self::default();
     }
 
+    /// Whether any stroke was dropped since the last call, for a log line that says so without a
+    /// number (a count of dropped keys would give a password's length).
+    pub fn take_any_dropped(&mut self) -> bool {
+        std::mem::take(&mut self.any_dropped)
+    }
+
+    fn mark_dropped(&mut self) {
+        self.dropped = true;
+        self.any_dropped = true;
+    }
+
     /// A key down. A key that can move focus opens a barrier for the strokes after it.
     pub fn stroke(&mut self, stroke: KeyStroke) {
         let seq = self.next_seq;
@@ -311,7 +325,7 @@ impl TypingGate {
         }
         if self.held.len() == HELD_MAX {
             self.held.pop_front();
-            self.dropped = true;
+            self.mark_dropped();
         }
         self.held.push_back((seq, stroke));
     }
@@ -361,7 +375,7 @@ impl TypingGate {
             }
             if self.events.iter().any(|e| at_or_after(e.time_ms, time_ms)) {
                 self.held.clear();
-                self.dropped = true;
+                self.mark_dropped();
                 break;
             }
             if let Some(b) = self.barrier
@@ -399,7 +413,7 @@ impl TypingGate {
                     }
                     step.publish.push(CoreEvent::KeyTyped { at: stroke.at, app, key });
                 }
-                _ => self.dropped = true,
+                _ => self.mark_dropped(),
             }
         }
         step
@@ -695,6 +709,21 @@ mod tests {
         g.stroke(stroke(10, ch("s")));
         g.stroke(stroke(20, StrokeKey::Backspace));
         assert!(g.poll(t(200), false).publish.is_empty());
+    }
+
+    #[test]
+    fn whether_anything_was_dropped_is_a_yes_or_no_that_is_taken_once() {
+        let mut g = gate();
+        g.stroke(stroke(10, ch("a")));
+        g.poll(t(200), false);
+        assert!(!g.take_any_dropped(), "a stroke that passed is no drop");
+
+        g.reading(t(300), reading(Some(Password::Yes)));
+        g.stroke(stroke(310, ch("s")));
+        g.stroke(stroke(320, ch("t")));
+        g.poll(t(500), false);
+        assert!(g.take_any_dropped());
+        assert!(!g.take_any_dropped(), "taken");
     }
 
     #[test]

@@ -204,6 +204,12 @@ impl Default for AppState {
 }
 
 impl AppState {
+    /// Whether keystrokes are translated and run through the typing gate (ADR 0020): speech on and
+    /// an echo mode other than Off. The hotkey thread's `wanted()` and the focus thread both use it.
+    pub fn typing_echo_on(&self) -> bool {
+        self.tts_enabled && self.tts_typing_echo != TypingEchoMode::Off
+    }
+
     /// Repair values loaded from disk: clamp to the documented ranges and
     /// replace non-finite floats with the default.
     pub fn sanitize(&mut self) {
@@ -426,6 +432,18 @@ mod tests {
         assert_eq!(s.tts_typing_echo, TypingEchoMode::Characters);
         let s: AppState = serde_json::from_str(r#"{"tts_typing_echo": "Off"}"#).unwrap();
         assert_eq!(s.tts_typing_echo, TypingEchoMode::Off);
+    }
+
+    #[test]
+    fn typing_echo_is_on_only_with_speech_on_and_a_mode() {
+        let mut s = AppState::default();
+        assert!(!s.typing_echo_on(), "speech is off by default");
+        s.tts_enabled = true;
+        assert!(s.typing_echo_on());
+        s.tts_typing_echo = TypingEchoMode::Off;
+        assert!(!s.typing_echo_on());
+        s.tts_typing_echo = TypingEchoMode::Words;
+        assert!(s.typing_echo_on());
     }
 
     #[test]
