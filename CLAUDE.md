@@ -47,6 +47,7 @@ Speech is not part of v1 (docs/PRODUCT.md "Speech (v1.1)"). It is built by the s
 - Set by the command itself: /flow:adr (Opus, high), /flow:next, /flow:approve and /flow:bug (Sonnet, low).
 - Opus 5.5, high effort: any /flow:step that touches threads, shutdown, the platform seam, capture, or anything else an Invariant guards.
 - Sonnet 5.5: other /flow:step items and bug fixes that follow an Accepted ADR, and /flow:audit.
+- If a /flow:step hits the same failure twice on Sonnet, stop and switch to Opus for the retry.
 
 ## Build and run
 
