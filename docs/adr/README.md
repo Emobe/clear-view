@@ -53,3 +53,4 @@ What gets easier, what gets harder, what to revisit and when.
 - 0018 Dialogs inside the foreground window (Accepted; supersedes 0017's read window (W2) and what rests on it, and 0015's "`window_changed` is a foreground WinEvent"; keeps 0017's inner dialog, property pages, cost rules and cv-core fields)
 - 0019 Read the whole active window or dialog (Accepted; extends 0004, 0015 and 0016, supersedes nothing)
 - 0020 Typing echo (Accepted; extends 0004, 0014 and 0015, supersedes only 0014's "reads the virtual key and the up/down flag ..., throws the rest away")
+- 0021 What moving the caret speaks (Proposed; extends 0004, 0015 and 0020, supersedes only 0020's content of `TypedKey::Navigation`, Ctrl+navigation as `Shortcut`, rule 3 for navigation after navigation, and the single "wanted" flag)
