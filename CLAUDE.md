@@ -40,7 +40,7 @@ Speech is not part of v1 (docs/PRODUCT.md "Speech (v1.1)"). It is built by the s
 - docs/archive/tts-plan.md: the old reader plan (archived by 8.1); the speech track (v1.1) is ROADMAP Phases 8 to 13
 - docs/NEXT.md: the baton between sessions
 - Roadmap items are numbered (1.1, 3.1). Commands take the number: `/flow:step 1.1`, `/flow:adr 3.1`.
-- Commands in .claude/commands: `/next` (says what to run and with which model), `/audit`, `/step <item>`, `/adr <decision>`
+Commands come from the flow plugin: /flow:next, /flow:step <item>, /flow:adr <decision>, /flow:audit, /flow:approve <item>, /flow:bug
 
 ## Model guide
 
