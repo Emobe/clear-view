@@ -1,25 +1,20 @@
 # Next
 
-State: awaiting-approval
-Item: 11.4a cv-core mouse echo: `CoreEvent::PointerText`, `wording::pointer_text`, `speech::PointerEcho`, `SpeechQueue::pointer_blocked`, `MouseEchoMode` and the delay setting, `Action::CycleMouseEcho` (ADR 0022).
-Branch: step/11.4a-mouse-echo-core
+State: ready
+Item: 11.4b cv-platform-win, cv-tts and app mouse echo: first the `hover_probe` run with clear-view on (stop condition), then the hover thread, app spawn, wake and shutdown, Ctrl+Alt+Shift+M, the panel selector and delay slider, cv-tts feeding `PointerEcho` (ADR 0022).
+Branch: none
 ADR: 0022 (Accepted 2026-12-21)
-Last approved: ADR 0022, step/11.3-mouse-echo, 2026-12-21
+Last approved: 11.4a, step/11.4a-mouse-echo-core, 2026-12-21
 Stacking: off
 Integration branch: none
 
 ## Verify
 
-11.4a is cv-core only: nothing new is spoken or shown yet (the hover thread, the panel controls and Ctrl+Alt+Shift+M are 11.4b).
-
-1. `cargo run` with your existing settings.json: everything behaves as before. Move the zoom slider once (the file is only written when a setting changes) and close: settings.json now has `"tts_mouse_echo": "Word"` and `"tts_mouse_echo_delay_ms": 300`.
-2. Set `"tts_mouse_echo_delay_ms": 50` in settings.json and start again: the app starts. Move the zoom slider once and close: the value is now 100.
-3. Speech off: the magnifier behaves as before. Ctrl+Alt+Shift+M does nothing in clear-view (not registered until 11.4b).
-4. `cargo run -p app --no-default-features`: starts and magnifies as before.
-5. Speech on, mouse over text: nothing is spoken.
+Nothing waiting. Hand tests still owed for 9.6c2, 9.6c3, 9.7, 9.8a and 9.8b2 are in docs/STATUS.md "Needs your run".
 
 ## Notes
 
+- 11.4a approved by your /flow:approve 11.4a on 2026-12-21, with no notes. PR #131 not merged yet.
 - 11.4a built (2026-12-21, ADR 0022), cv-core only. `CoreEvent::PointerText { at, app, target, key }` with `PointerTarget::Text { unit, text: HiddenText }` or `Element { name, role }` (hand-written `Debug`: unit or role only) and `PointerUnit { Word, Line }`; `describe` gives `pointer word in …` or `pointer element <Role> in …`; the `Tracker` and `utterances_for` ignore it. `wording::pointer_text`: Word and Line trimmed at both ends of spaces, line breaks and U+FFFC; a one-character word named as in typing echo (your approval); Line cut by `cut_at_word` at `CARET_LINE_MAX`; Element through `describe_control` with no states; blank and an empty name give `""` (your approval). `wording::mouse_echo_mode_spoken` ("Mouse echo, word"). `speech::MouseEchoMode` (Off, Word default, Line; `next`, `unit`, `label`), `speech::PointerEcho` (`utterance(event, verbosity, blocked)`, `reset`), `SpeechQueue::pointer_blocked` (now used by `push_batch`). `AppState::tts_mouse_echo`, `tts_mouse_echo_delay_ms` (300, `MOUSE_ECHO_DELAY_MIN`/`MAX` 100 to 2000 in `sanitize`), `mouse_echo_on()`, `Action::CycleMouseEcho` in `apply`.
 - Left for 11.4b on purpose: the M binding in `hotkeys::DEFAULT_BINDINGS` (adding it here would register the chord with nothing in app behind it; update `speech_bindings_are_marked_speech` then), app's `apply_changes` merge list and the panel selector and slider, the main.rs action arm that wakes threads and speaks `mouse_echo_mode_spoken`, and cv-tts calling `PointerEcho::reset` on a mode change or speech turned on.
 
