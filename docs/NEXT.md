@@ -10,11 +10,11 @@ Integration branch: integration/bugs
 
 ## Resume
 
-- B-005 approved 2026-12-21 (ADR 0026, PR #139): mouse echo speaks the value of an Edit with no Text pattern, so Explorer's file names and cells are read. To merge with /flow:merge 139. It conflicts with master in `hover/map.rs`, `hover_probe.rs`, CLAUDE.md, docs/NEXT.md and docs/adr/README.md; integration/bugs has both code files resolved.
+- B-005 approved and merged 2026-12-21 (ADR 0026, PR #139): mouse echo speaks the value of an Edit with no Text pattern, so Explorer's file names and cells are read.
 - B-001, B-002, B-003 and B-004 are approved and merged (PRs #135, #136, #133, #138). B-006a's code is in master through #138; its own PR #137 was closed unmerged by your decision (2026-12-21), so its approval entry is not in STATUS.
-- B-005 was the last fix in the stack. After #139 is merged, Stacking can go off and integration/bugs can be retired (yours to decide).
+- B-005 was the last fix in the stack: Stacking can go off and integration/bugs can be retired (yours to decide).
 - B-006 and B-007 stay open: during 11.5 run with `CV_HOVER_LOG=1` and `CV_FOCUS_LOG=1` and keep the lines if the first rest after turning the magnifier on says nothing.
-- B-008 may not be a leak: windows 0.62.2 gives `VARIANT` a `Drop` (note in its entry on master). Check before fixing.
+- B-008 may not be a leak: windows 0.62.2 gives `VARIANT` a `Drop` (note in its entry). Check before fixing.
 - 11.5 is yours: the app list run with mouse echo on (Word and Line), a tester build, feedback into docs/FEEDBACK.md. Record it with /flow:approve 11.5.
 
 ## Verify

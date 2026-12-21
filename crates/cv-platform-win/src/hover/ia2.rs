@@ -1,11 +1,12 @@
-//! The IAccessible2 text read (ADR 0025): the word or line under the pointer in a LibreOffice
+//! The IAccessible2 text read (ADR 0025, 0027): the word or line under the pointer in a LibreOffice
 //! window, where UI Automation finds no Text element. On the hover thread only; the rules are in
 //! map.rs and the interface in ia2_iface.rs.
 //!
-//! Order: `IsHungAppWindow` on the root, `AccessibleObjectFromPoint`, `IAccessibleText` through
-//! `QueryService`, the MSAA chain (states up to the document), `offsetAtPoint` and the character's
-//! extents, the chain check, then `textAtOffset`. No text is fetched before the chain check
-//! allows it. MSAA has no timeout, so a LibreOffice hung mid-call stalls mouse echo until it
+//! Order (ADR 0027): `IsHungAppWindow` on the root, `AccessibleObjectFromPoint`, `IAccessibleText`
+//! through `QueryService`, the MSAA chain (states up to the document), the chain check,
+//! `offsetAtPoint` and the character's extents, then `textAtOffset`. Nothing is asked of the text
+//! before the chain check allows it, so a menu or the status bar (no document in the chain) is
+//! spoken as an element. Words need LibreOffice 25.2 or newer. MSAA has no timeout, so a LibreOffice hung mid-call stalls mouse echo until it
 //! answers; nothing is retried and no root is marked hung.
 
 use std::ffi::c_void;
@@ -14,7 +15,7 @@ use cv_core::{PointerUnit, ScreenPoint, ScreenRect, wording};
 use windows::{
     Win32::{
         Foundation::{HWND, POINT},
-        System::Variant::{VARIANT, VT_I4},
+        System::Variant::{VARIANT, VT_I4, VariantClear},
         UI::{
             Accessibility::{AccessibleObjectFromPoint, IAccessible, ROLE_SYSTEM_DOCUMENT},
             WindowsAndMessaging::{CHILDID_SELF, IsHungAppWindow},
@@ -34,28 +35,35 @@ pub(super) struct Ia2Text {
     pub(super) key: u64,
 }
 
-/// The word or line at `p` in the window whose root is `root` (ADR 0025 steps 1 to 8).
+/// The word or line at `p` in the window whose root is `root` (ADR 0025 steps 1 to 8, in ADR
+/// 0027's order).
 pub(super) fn text_at(root: isize, p: ScreenPoint, unit: PointerUnit) -> Result<Ia2Text, Ia2Miss> {
     // Step 1: an already hung window is not asked.
     if unsafe { IsHungAppWindow(HWND(root as *mut c_void)) }.as_bool() {
         return Err(Ia2Miss::Hung);
     }
 
-    // Step 2: the object under the point, itself (not a child id).
+    // Step 2: the object under the point, itself: an empty child (LibreOffice 25.2 and later)
+    // or `CHILDID_SELF`, not a child id or a child object (ADR 0027).
     let mut acc: Option<IAccessible> = None;
     let mut child = VARIANT::default();
-    unsafe { AccessibleObjectFromPoint(POINT { x: p.x, y: p.y }, &mut acc, &mut child) }
-        .map_err(|_| Ia2Miss::NoIa2)?;
+    let got = unsafe { AccessibleObjectFromPoint(POINT { x: p.x, y: p.y }, &mut acc, &mut child) };
+    let (vt, value) = variant_parts(&child);
+    // Microsoft: the caller clears the child variant (it may hold a child object).
+    let _ = unsafe { VariantClear(&mut child) };
+    got.map_err(|_| Ia2Miss::NoIa2)?;
     let acc = acc.ok_or(Ia2Miss::NoIa2)?;
-    if variant_i4(&child) != Some(CHILDID_SELF as i32) {
+    if !map::ia2_child_is_self(vt, value) {
         return Err(Ia2Miss::NoIa2);
     }
 
     // Step 3: its IAccessibleText.
     let text = accessible_text(&acc).ok_or(Ia2Miss::NoIa2)?;
 
-    // Step 4: the chain.
+    // Step 4: the chain, and its check before anything is asked of the text (ADR 0027): not in
+    // a document, or a state on the way that is unreadable or PROTECTED, and nothing below runs.
     let facts = chain(&acc);
+    map::ia2_chain_check(&facts)?;
 
     // Step 5: the character under the point. Its extents must contain the point.
     let offset = text.offset_at_point(p.x, p.y).map_err(|_| Ia2Miss::NoIa2)?;
@@ -65,11 +73,6 @@ pub(super) fn text_at(root: isize, p: ScreenPoint, unit: PointerUnit) -> Result<
     let under = extents(&text, offset)?;
     if map::hit(&[under], p).is_none() {
         return Err(Ia2Miss::NoChar);
-    }
-
-    // Step 6: nothing below runs unless the chain allows it.
-    if !map::ia2_allowed(&facts) {
-        return Err(Ia2Miss::Refused);
     }
 
     // Step 7: the word or line.
@@ -127,6 +130,15 @@ fn chain(acc: &IAccessible) -> Ia2Facts {
 fn extents(text: &IAccessibleText, offset: i32) -> Result<ScreenRect, Ia2Miss> {
     let (left, top, width, height) = text.character_extents(offset).map_err(|_| Ia2Miss::NoIa2)?;
     Ok(ScreenRect { left, top, width: width.max(0) as u32, height: height.max(0) as u32 })
+}
+
+/// The variant's type and, for `VT_I4`, its value (0 otherwise), for `map::ia2_child_is_self`.
+fn variant_parts(v: &VARIANT) -> (u16, i32) {
+    // SAFETY: `vt` is always set; `lVal` is read only when `vt` says it is.
+    unsafe {
+        let inner = &*v.Anonymous.Anonymous;
+        (inner.vt.0, if inner.vt == VT_I4 { inner.Anonymous.lVal } else { 0 })
+    }
 }
 
 fn variant_i4(v: &VARIANT) -> Option<i32> {

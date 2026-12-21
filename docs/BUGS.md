@@ -4,40 +4,6 @@ Recorded with /flow:bug, or by /flow:step when found outside the item being buil
 
 ## Open
 
-### B-001 A later barrier key frees strokes held by an earlier barrier
-
-Found: 2026-12-21, during 10.4b
-Severity: major
-Area: cv-core `typing::TypingGate` (ADR 0020 rule 3)
-
-`TypingGate::stroke` replaces the open barrier with each new barrier key. Strokes between the two keys then wait only for the newer barrier, which they come before, so they are not held at all. Rule 3 says no stroke passes while a barrier opened by an earlier stroke is open. A character typed just after Enter or Tab can pass before that key's focus event has been read. Rule 2 (drop on a later-stamped WinEvent) still catches a focus event that arrives within `HOLD`, so only a late focus event leaks.
-
-Repro (unit test): reading of a text field at 0 ms; strokes Enter at 10 ms, "a" at 20 ms, Down at 30 ms, no WinEvent; `poll` at 140 ms publishes Enter and "a". Expected: Enter only, "a" held until Enter's focus event is read or `BARRIER` has passed and a forced read answered. The same happens with Tab, "a", Tab. By hand: type Tab then a letter then an arrow quickly in a form whose next field is slow to report focus.
-
-### B-002 The inner dialog read leaks each runtime id array
-
-Found: 2026-12-21, during 11.4b
-Severity: minor
-Area: cv-platform-win `focus/inner.rs` `runtime_id` (ADR 0018)
-
-`runtime_id` takes the cached `UIA_RuntimeIdPropertyId` `VARIANT` from `GetCachedPropertyValue` and copies the integers out, but never calls `VariantClear`. In windows 0.62.2 the Win32 `VARIANT` has no `Drop`, so the `SAFEARRAY` it owns is never freed. It runs once per inner dialog read that has no window handle (XAML content), so the leak is a few bytes per focus change there, growing over a long session. The hover thread's copy of this read (11.4b, `hover/read.rs`) clears the variant.
-
-Repro (by reading): crates/cv-platform-win/src/focus/inner.rs `runtime_id`: the `VARIANT` returned by `GetCachedPropertyValue` goes out of scope with no `VariantClear`; compare `hover/read.rs` `runtime_id`. By hand: with speech on, move focus repeatedly inside a XAML prompt (for example Settings) for several minutes and watch the private bytes of clear-view.exe grow slowly.
-
-### B-003 Mouse echo reads text inside a password field in Brave
-
-Found: 2026-12-21, during 11.5
-Severity: blocks
-Repro: Brave (and likely Edge), a test page with `<label>PIN <input type="password" value="secret"></label>`, speech on, mouse echo Word. Three rests on the field: two gave `[hover] none`, one at (170,556) gave `[hover] text (word) in brave.exe` and spoke 6 characters.
-Notes: `hover_probe` at the same points gives Edit "PIN" `IsPassword` yes, but at times `ElementFromPointBuildCache` in the hover thread evidently returns the page Document (`IsPassword` false, has a Text pattern), so `text_allowed` passes and `RangeFromPoint` returns the word inside the password Edit (`hover_probe` shows it as "••••••" in Edit "PIN"). Nothing checks the `IsPassword` of the element the range belongs to. Breaks Invariant 9. Likely fix: also check the range's enclosing element (`GetEnclosingElement`); that changes ADR 0022 step 4 and may need an ADR change first.
-
-### B-004 Mouse echo says no words in LibreOffice Writer
-
-Found: 2026-12-21, during 11.5
-Severity: major
-Repro: LibreOffice Writer with a document open, speech on, mouse echo Word, rest on the text. Every rest gives `[hover] element` and only the window name is spoken once (42 characters), then nothing (same element key).
-Notes: UIA shows the document as a bare Window "SALFRAME" with no Text pattern. LibreOffice exposes text through IAccessible2/MSAA, not UIA. Major because Writer stands in for Word on the tester's machine.
-
 ### B-006 The first mouse echo rest after turning the magnifier on gives nothing
 
 Found: 2026-12-21, during 11.5
@@ -52,9 +18,58 @@ Severity: minor
 Repro: not given (not reproduced). Seen once at the end of the fullscreen run: release build, mouse echo and speech on, magnifier toggled with Ctrl+Alt+Shift+Z.
 Notes: The log line was `[focus] uia timed out in 14672; skipped until the foreground changes`.
 
+### B-008 The MSAA dialog read never releases the child objects from AccessibleChildren
+
+Found: 2026-12-21, during B-002
+Severity: minor
+Area: cv-platform-win `focus/dialog.rs` `MsaaSource::children` (ADR 0018)
+
+`children` fills a `Vec<VARIANT>` with `AccessibleChildren` and lets it drop. Each `VT_DISPATCH` child holds an `IDispatch` reference that the caller must release (Microsoft: "Clients must call the IUnknown::Release method for any IDispatch interfaces retrieved by this function"). The comment says "Dropping the VARIANTs releases the IDispatch pointers", but the Win32 `VARIANT` in windows 0.62.2 has no `Drop` (its fields are `ManuallyDrop`), so nothing is released. One COM reference leaks per child object on every MSAA dialog read, which keeps those objects alive in the target process too.
+
+Repro (by reading): crates/cv-platform-win/src/focus/dialog.rs, `MsaaSource::children`: no `VariantClear` on the `children` vector after the loop. By hand: with speech on, open and close a Win32 dialog (for example Notepad's Save changes prompt) many times and watch the handle and private byte counts of clear-view.exe grow.
+
+Note (2026-12-21, during B-004, by reading; not fixed or closed here): this may not be a leak. windows 0.62.2 has `impl Drop for VARIANT` calling `VariantClear` in `src/extensions/Win32/System/Variant.rs`, compiled when `Win32_System_Variant`, `Win32_System_Com` and `Win32_System_Ole` are all on, and the workspace Cargo.toml turns all three on. If so, dropping the vector does release the children, as the code's comment says. Check by a run or a unit test before fixing. The same applies to what B-002's entry says about `Drop`; its extra `VariantClear` is harmless.
+
 ## Fixed
 
-None yet.
+### B-003 Mouse echo reads text inside a password field in Brave
+
+Found: 2026-12-21, during 11.5
+Fixed: 2026-12-21, on fix/B-003-hover-password-range
+Severity: blocks
+Repro: Brave (and likely Edge), a test page with `<label>PIN <input type="password" value="secret"></label>`, speech on, mouse echo Word. Three rests on the field: two gave `[hover] none`, one at (170,556) gave `[hover] text (word) in brave.exe` and spoke 6 characters.
+Notes: `hover_probe` at the same points gives Edit "PIN" `IsPassword` yes, but at times `ElementFromPointBuildCache` in the hover thread evidently returns the page Document (`IsPassword` false, has a Text pattern), so `text_allowed` passes and `RangeFromPoint` returns the word inside the password Edit (`hover_probe` shows it as "••••••" in Edit "PIN"). Nothing checks the `IsPassword` of the element the range belongs to. Breaks Invariant 9. Likely fix: also check the range's enclosing element (`GetEnclosingElement`); that changes ADR 0022 step 4 and may need an ADR change first.
+
+### B-001 A later barrier key frees strokes held by an earlier barrier
+
+Found: 2026-12-21, during 10.4b
+Fixed: 2026-12-21, on fix/B-001-barrier-per-stroke
+Severity: major
+Area: cv-core `typing::TypingGate` (ADR 0020 rule 3)
+
+`TypingGate::stroke` replaces the open barrier with each new barrier key. Strokes between the two keys then wait only for the newer barrier, which they come before, so they are not held at all. Rule 3 says no stroke passes while a barrier opened by an earlier stroke is open. A character typed just after Enter or Tab can pass before that key's focus event has been read. Rule 2 (drop on a later-stamped WinEvent) still catches a focus event that arrives within `HOLD`, so only a late focus event leaks.
+
+Repro (unit test): reading of a text field at 0 ms; strokes Enter at 10 ms, "a" at 20 ms, Down at 30 ms, no WinEvent; `poll` at 140 ms publishes Enter and "a". Expected: Enter only, "a" held until Enter's focus event is read or `BARRIER` has passed and a forced read answered. The same happens with Tab, "a", Tab. By hand: type Tab then a letter then an arrow quickly in a form whose next field is slow to report focus.
+
+### B-002 The inner dialog read leaks each runtime id array
+
+Found: 2026-12-21, during 11.4b
+Fixed: 2026-12-21, on fix/B-002-inner-runtime-id-leak
+Severity: minor
+Area: cv-platform-win `focus/inner.rs` `runtime_id` (ADR 0018)
+
+`runtime_id` takes the cached `UIA_RuntimeIdPropertyId` `VARIANT` from `GetCachedPropertyValue` and copies the integers out, but never calls `VariantClear`. In windows 0.62.2 the Win32 `VARIANT` has no `Drop`, so the `SAFEARRAY` it owns is never freed. It runs once per inner dialog read that has no window handle (XAML content), so the leak is a few bytes per focus change there, growing over a long session. The hover thread's copy of this read (11.4b, `hover/read.rs`) clears the variant.
+
+Repro (by reading): crates/cv-platform-win/src/focus/inner.rs `runtime_id`: the `VARIANT` returned by `GetCachedPropertyValue` goes out of scope with no `VariantClear`; compare `hover/read.rs` `runtime_id`. By hand: with speech on, move focus repeatedly inside a XAML prompt (for example Settings) for several minutes and watch the private bytes of clear-view.exe grow slowly.
+
+### B-004 Mouse echo says no words in LibreOffice Writer
+
+Found: 2026-12-21, during 11.5
+Fixed: 2026-12-21, on fix/B-004-libreoffice-mouse-echo
+Severity: major
+Repro: LibreOffice Writer with a document open, speech on, mouse echo Word, rest on the text. Every rest gives `[hover] element` and only the window name is spoken once (42 characters), then nothing (same element key).
+Notes: UIA shows the document as a bare Window "SALFRAME" with no Text pattern. LibreOffice exposes text through IAccessible2/MSAA, not UIA. Major because Writer stands in for Word on the tester's machine.
+Fix: ADR 0025 and 0027. Words and lines are read through IAccessible2 in LibreOffice 25.2 or newer; older versions still say only the window's name.
 
 ### B-005 Mouse echo over a file name in File Explorer says "Name, edit"
 

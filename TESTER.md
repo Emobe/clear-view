@@ -38,6 +38,10 @@ Close the settings window. The console window closes with it, and the mouse poin
 
 If it ever stops responding: Ctrl + Shift + Esc opens Task Manager; end **clear-view.exe**.
 
+## Mouse echo in LibreOffice
+
+Mouse echo reads words in LibreOffice from version 25.2 on. Older versions only say the window's name.
+
 ## Things to tell us
 
 Anything that's hard to read, hard to find, slow, jumpy, or missing compared with ZoomText. Which ZoomText hotkeys you miss.

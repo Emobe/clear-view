@@ -1,11 +1,11 @@
-//! The hover thread's pure rules (ADR 0022, 0023, 0024, 0025, 0026): the read plan, the hung root,
-//! the password mark, the range guard, the IAccessible2 rules, the value echo rule, the hit test,
-//! the keys, the stale check and the log line. No Windows calls, so all of it is unit-tested.
+//! The hover thread's pure rules (ADR 0022, 0023, 0024, 0025, 0026, 0027): the read plan, the hung
+//! root, the password mark, the range guard, the IAccessible2 rules, the value echo rule, the hit
+//! test, the keys, the stale check and the log line. No Windows calls, so all of it is unit-tested.
 
 use cv_core::{PointerUnit, Role, ScreenPoint, ScreenRect, focus::value_allowed, wording::CARET_LINE_MAX};
 use windows::Win32::{
-    System::Variant::{VARIANT, VT_BSTR},
-    UI::WindowsAndMessaging::STATE_SYSTEM_PROTECTED,
+    System::Variant::{VARIANT, VT_BSTR, VT_EMPTY, VT_I4},
+    UI::WindowsAndMessaging::{CHILDID_SELF, STATE_SYSTEM_PROTECTED},
 };
 
 use super::ia2_iface::{IA2_TEXT_BOUNDARY_LINE, IA2_TEXT_BOUNDARY_WORD};
@@ -190,6 +190,26 @@ pub(super) fn ia2_allowed(facts: &Ia2Facts) -> bool {
         && facts.states.iter().all(|s| s.is_some_and(|s| s & STATE_SYSTEM_PROTECTED == 0))
 }
 
+/// The chain check (ADR 0027), run before any character is asked for: a chain that never reached
+/// a document is not document text (a menu, the status bar), `NotDocument`; one that reached it
+/// but is not [`ia2_allowed`] is `Refused`.
+pub(super) fn ia2_chain_check(facts: &Ia2Facts) -> Result<(), Ia2Miss> {
+    if !facts.reached {
+        Err(Ia2Miss::NotDocument)
+    } else if !ia2_allowed(facts) {
+        Err(Ia2Miss::Refused)
+    } else {
+        Ok(())
+    }
+}
+
+/// Whether the child `AccessibleObjectFromPoint` gave means the object itself (ADR 0027): an
+/// empty variant, which LibreOffice 25.2 and later leave when nothing smaller is under the
+/// point, or `VT_I4` with `CHILDID_SELF`. `vt` is the variant's type and `value` its `lVal`.
+pub(super) fn ia2_child_is_self(vt: u16, value: i32) -> bool {
+    vt == VT_EMPTY.0 || (vt == VT_I4.0 && value == CHILDID_SELF as i32)
+}
+
 /// The `IA2TextBoundaryType` for `unit`.
 pub(super) fn ia2_boundary(unit: PointerUnit) -> i32 {
     match unit {
@@ -215,7 +235,11 @@ pub(super) enum Ia2Miss {
     Hung,
     /// No object, a child id, no IAccessible2 or no `IAccessibleText`, or any COM error.
     NoIa2,
-    /// No character under the point, or its extents do not contain the point: blank space.
+    /// The chain never reached a document: a menu or the status bar, not document text
+    /// (ADR 0027).
+    NotDocument,
+    /// No character under the point, or its extents do not contain the point: blank space in a
+    /// document.
     NoChar,
     /// The chain check or the object character refused it.
     Refused,
@@ -228,6 +252,7 @@ impl Ia2Miss {
         match self {
             Self::Hung => "ia2 hung",
             Self::NoIa2 => "ia2 none",
+            Self::NotDocument => "ia2 not document",
             Self::NoChar => "ia2 no char",
             Self::Refused => "ia2 refused",
             Self::BlankText => "ia2 blank text",
@@ -666,6 +691,52 @@ mod tests {
     fn ia2_refuses_empty_chain() {
         assert!(!ia2_allowed(&Ia2Facts::default()));
         assert!(!ia2_allowed(&ia2_facts(&[], true)));
+    }
+
+    #[test]
+    fn ia2_child_is_self_for_empty_and_self() {
+        assert!(ia2_child_is_self(VT_EMPTY.0, 0));
+        assert!(ia2_child_is_self(VT_I4.0, 0));
+    }
+
+    #[test]
+    fn ia2_child_is_not_self_for_child_id_or_dispatch() {
+        assert!(!ia2_child_is_self(VT_I4.0, 3));
+        assert!(!ia2_child_is_self(windows::Win32::System::Variant::VT_DISPATCH.0, 0));
+    }
+
+    #[test]
+    fn ia2_chain_check_not_document_when_not_reached() {
+        assert_eq!(ia2_chain_check(&ia2_facts(&[Some(0), Some(0)], false)), Err(Ia2Miss::NotDocument));
+        // Not reached wins over a PROTECTED state: it is still not document text.
+        assert_eq!(ia2_chain_check(&ia2_facts(&[Some(STATE_SYSTEM_PROTECTED)], false)), Err(Ia2Miss::NotDocument));
+        assert_eq!(ia2_chain_check(&Ia2Facts::default()), Err(Ia2Miss::NotDocument));
+    }
+
+    #[test]
+    fn ia2_chain_check_refused_when_reached_but_protected_or_unknown() {
+        assert_eq!(ia2_chain_check(&ia2_facts(&[Some(STATE_SYSTEM_PROTECTED), Some(0)], true)), Err(Ia2Miss::Refused));
+        assert_eq!(ia2_chain_check(&ia2_facts(&[Some(0), None], true)), Err(Ia2Miss::Refused));
+    }
+
+    #[test]
+    fn ia2_chain_check_ok_when_reached_and_clear() {
+        assert_eq!(ia2_chain_check(&ia2_facts(&[Some(0), Some(0x40)], true)), Ok(()));
+    }
+
+    #[test]
+    fn log_line_ia2_not_document() {
+        assert_eq!(
+            log_line(
+                Outcome::Element { ia2: Some(Ia2Miss::NotDocument) },
+                PointerUnit::Word,
+                "soffice.bin",
+                p(5, 6),
+                false,
+                8
+            ),
+            "[hover] element (word) in soffice.bin at 5,6, ia2 not document, 8 ms"
+        );
     }
 
     #[test]
