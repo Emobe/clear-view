@@ -3,14 +3,14 @@
 State: blocked-on-adr
 Item: 12.1 (ADR first) Reading: where reading starts (caret, pointer, top of document); continuous reading and pausing; stepping by word, line, sentence and paragraph; which apps come first; how the magnifier follows and highlights the spoken word.
 Branch: step/12.1-reading
-ADR: 0028, 0029, 0030 (all Proposed)
+ADR: 0028, 0029, 0030 (all Accepted 2026-12-21)
 Last approved: 11.5 (owner task), 2026-12-21
 Stacking: off
 Integration branch: none
 
 ## Resume
 
-- 12.1: three ADRs proposed on 2026-12-21, one per decision. 0028 reading (a reader thread, one sentence at a time, R starts, pauses and resumes, the app's caret is never moved, Notepad then Brave and Edge). 0029 stepping keys (one unit setting; Ctrl+Alt+Shift+Left, Right and U). 0030 following and highlighting (engine word events mapped to UIA ranges, the caret's tracking rules, the mark drawn in the shader). Review them on this branch, then /flow:approve with the numbers. 12.1 is decided by them; the next build item is 12.2a (`read_probe`).
+- 12.1: three ADRs proposed on 2026-12-21, one per decision. 0028 reading (a reader thread, one sentence at a time, R starts, pauses and resumes, the app's caret is never moved, Notepad then Brave and Edge). 0029 stepping keys (one unit setting; Ctrl+Alt+Shift+Left, Right and U). 0030 following and highlighting (engine word events mapped to UIA ranges, the caret's tracking rules, the mark drawn in the shader). Accepted by your /flow:approve 0028 0029 0030 on 2026-12-21. 12.1 itself is decided by them; the next build item is 12.2a (`read_probe`, ADR 0028).
 - B-005 approved and merged 2026-12-21 (ADR 0026, PR #139): mouse echo speaks the value of an Edit with no Text pattern, so Explorer's file names and cells are read.
 - B-001, B-002, B-003 and B-004 are approved and merged (PRs #135, #136, #133, #138). B-006a's code is in master through #138; its own PR #137 was closed unmerged by your decision (2026-12-21), so its approval entry is not in STATUS.
 - Stacking is off (your decision, 2026-12-21): every fix in the stack is merged. integration/bugs and fix/B-006a-hover-none-reason were deleted; their last commits were e1c0638 and 05bf3c9 (docs only beyond master).

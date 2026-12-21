@@ -1,6 +1,6 @@
 # 0030: Following and highlighting the spoken word
 
-Status: Proposed
+Status: Accepted
 Date: 2026-12-21
 Item: 12.1 (builds 12.4 and 12.5)
 Supersedes: none (extends 0004, 0010 and 0013)
