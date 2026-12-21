@@ -1,6 +1,6 @@
 # Next
 
-State: in-progress
+State: awaiting-approval
 Item: 12.2a `read_probe`, dev only: paragraph and line chunks, the password guard, `Move` to the end, visible ranges and the start point, with ms, per app. (you) run it.
 Branch: step/12.2a-read-probe
 ADR: 0028 (Accepted 2026-12-21; the guard is 0024's)
@@ -22,7 +22,21 @@ Integration branch: none
 
 ## Verify
 
-None.
+Close clear-view first (the probe registers its R chord). Use test text: the log holds the documents' text. Then:
+
+`cargo run -p cv-platform-win --example read_probe > probe-12.2a.txt`
+
+For each case focus the program, press Ctrl+Alt+Shift+R once and keep that window in front until the terminal says "block done" (up to about a minute on a long document).
+
+1. Notepad, several paragraphs, a wrapped line and blank lines, the caret in the middle of a paragraph: `start -> caret`, `para` is one paragraph ("part of the document"), the guard says allowed, `chars` says MATCH, `walk` reached the document's end.
+2. Notepad, a file of several thousand lines, then one paragraph over 2000 characters: `walk` never says STUCK (a "time limit" on the long file is a result, not a failure).
+3. Brave, an article: click on blank page space, press; then Tab to a link, press. `elem` is a Document both times and ordinary paragraphs are allowed. The part after "with 8 steps" says whether hover's limit would refuse them.
+4. Brave, a password field with test text typed in: `<withheld: password>`, no text and no length.
+5. Edge on the same article, and Explorer's address bar.
+6. Windows Terminal: "no Edit or Document with a Text pattern".
+7. The app is unchanged: clear-view with speech off, then `cargo run -p app --no-default-features`; both behave as before.
+
+ADR 0028's stop condition: raise the ADR again if Notepad's `para` says WHOLE DOCUMENT and `line` FAILS, or the guard refuses ordinary Notepad or Brave paragraphs.
 
 ## Notes
 
