@@ -65,6 +65,9 @@ pub(super) struct Requests {
     pub dialog_ancestor: Option<(IUIAutomationTreeWalker, IUIAutomationCacheRequest)>,
     /// Matches every child.
     pub any: IUIAutomationCondition,
+    /// The caret text read's request (ADR 0021, caret_text.rs). `None` when it could not be made,
+    /// which only turns caret speech off.
+    pub caret: Option<IUIAutomationCacheRequest>,
 }
 
 impl Requests {
@@ -136,7 +139,10 @@ impl Requests {
             .map_err(|e| eprintln!("[focus] dialog ancestor lookup off: {e}"))
             .ok();
         let any = unsafe { uia.CreateTrueCondition() }?;
-        Ok(Self { state, value, dialog_node, window_node, dialog_check, dialog_ancestor, any })
+        let caret = super::caret_text::request(uia)
+            .map_err(|e| eprintln!("[focus] caret text off: {e}"))
+            .ok();
+        Ok(Self { state, value, dialog_node, window_node, dialog_check, dialog_ancestor, any, caret })
     }
 }
 
