@@ -25,13 +25,15 @@
 //!   A unit's text is printed only when its guard allows it.
 //! - `value`: the Value pattern's value of the element under the pointer.
 //! - `msaa`: `AccessibleObjectFromPoint` (name, role, state), for comparison as in 9.1.
-//! - `ia2`: only when the root window's class is LibreOffice's `SALFRAME` (ADR 0025): the hover
-//!   thread's IAccessible2 read, step by step. `IsHungAppWindow`, `AccessibleObjectFromPoint`
-//!   (child self or not), `QueryService` for `IAccessibleText`, the chain of MSAA role and state
-//!   from the object up to the first document and whether it was reached, `offsetAtPoint` and
-//!   whether that character's extents contain the pointer, allowed or refused (no unreadable or
-//!   `PROTECTED` state on the chain, document reached), the word and line from `textAtOffset`
-//!   only when allowed, and ms.
+//! - `ia2`: only when the root window's class is LibreOffice's `SALFRAME` (ADR 0025, 0027): the
+//!   hover thread's IAccessible2 read, step by step. `IsHungAppWindow`,
+//!   `AccessibleObjectFromPoint` (the child: an empty variant or `CHILDID_SELF` is the object
+//!   itself), `QueryService` for `IAccessibleText`, the chain of MSAA role and state from the
+//!   object up to the first document and whether it was reached, then the chain check: `not
+//!   document` (not reached) or `refused` (an unreadable or `PROTECTED` state) ends the line
+//!   there, before anything is asked of the text. Otherwise `allowed`, `offsetAtPoint` and
+//!   whether that character's extents contain the pointer, the word and line from
+//!   `textAtOffset`, and ms. Words need LibreOffice 25.2 or newer.
 //! - `same`: whether the element and the word are the ones of the previous block.
 //!
 //! Passwords: text and values are printed only when the element under the pointer and the element
@@ -86,7 +88,7 @@ mod probe {
                     OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
                     QueryFullProcessImageNameW,
                 },
-                Variant::{VARENUM, VARIANT, VT_ARRAY, VT_I4, VariantClear},
+                Variant::{VARENUM, VARIANT, VT_ARRAY, VT_EMPTY, VT_I4, VariantClear},
             },
             UI::{
                 Accessibility::{
@@ -1069,10 +1071,10 @@ mod probe {
         names.join(",")
     }
 
-    // ── IAccessible2 (ADR 0025) ──────────────────────────────────────────────────
+    // ── IAccessible2 (ADR 0025, 0027) ──────────────────────────────────────────────────
 
-    /// The `ia2` line: the hover thread's IAccessible2 read, step by step. Text only when the
-    /// chain allows it.
+    /// The `ia2` line: the hover thread's IAccessible2 read, step by step, in ADR 0027's order.
+    /// Nothing is asked of the text unless the chain check allows it.
     fn ia2_line(root: HWND, point: ScreenPoint) -> String {
         let t = Instant::now();
         if unsafe { IsHungAppWindow(root) }.as_bool() {
@@ -1091,15 +1093,17 @@ mod probe {
                 ms(t.elapsed())
             );
         }
+        // SAFETY: `vt` is always set.
+        let vt = unsafe { child.Anonymous.Anonymous.vt.0 };
         let child_id = variant_i4(&child);
         let _ = unsafe { VariantClear(&mut child) };
         let Some(acc) = acc else {
             return format!("no object   {}", ms(t.elapsed()));
         };
-        if child_id != Some(CHILDID_SELF as i32) {
+        if !ia2_child_is_self(vt, child_id.unwrap_or(0)) {
             return format!(
                 "child {} (not self), not asked   {}",
-                child_id.map_or("?".into(), |c| c.to_string()),
+                child_id.map_or(format!("vt {vt}"), |c| c.to_string()),
                 ms(t.elapsed())
             );
         }
@@ -1112,6 +1116,14 @@ mod probe {
             chain.join(" < "),
             if reached { "yes" } else { "no" }
         );
+        // The chain check, before anything is asked of the text (ADR 0027).
+        if !reached {
+            return format!("{line}  not document   {}", ms(t.elapsed()));
+        }
+        if !ia2_allowed(&states, reached) {
+            return format!("{line}  refused   {}", ms(t.elapsed()));
+        }
+        line.push_str("  allowed");
         let offset = match text.offset_at_point(point.x, point.y) {
             Ok(offset) => offset,
             Err(e) => return format!("{line}  offset {}   {}", describe(&e), ms(t.elapsed())),
@@ -1130,19 +1142,11 @@ mod probe {
             }
             Err(e) => line.push_str(&format!("  extents {}", describe(&e))),
         }
-        let allowed = ia2_allowed(&states, reached);
-        line.push_str(if allowed {
-            "  allowed"
-        } else {
-            "  refused"
-        });
-        if allowed {
-            for (name, boundary, cap) in [
-                ("word", IA2_TEXT_BOUNDARY_WORD, Unit::Word.cap()),
-                ("line", IA2_TEXT_BOUNDARY_LINE, Unit::Line.cap()),
-            ] {
-                line.push_str(&format!("  {name} {}", ia2_unit(&text, offset, boundary, cap)));
-            }
+        for (name, boundary, cap) in [
+            ("word", IA2_TEXT_BOUNDARY_WORD, Unit::Word.cap()),
+            ("line", IA2_TEXT_BOUNDARY_LINE, Unit::Line.cap()),
+        ] {
+            line.push_str(&format!("  {name} {}", ia2_unit(&text, offset, boundary, cap)));
         }
         format!("{line}   {}", ms(t.elapsed()))
     }
@@ -1185,6 +1189,13 @@ mod probe {
             current = parent;
         }
         (names, states, false)
+    }
+
+    /// As the hover thread's `map::ia2_child_is_self` (ADR 0027): an empty child, which
+    /// LibreOffice 25.2 and later leave when nothing smaller is under the point, or `VT_I4` with
+    /// `CHILDID_SELF`, means the object itself.
+    fn ia2_child_is_self(vt: u16, value: i32) -> bool {
+        vt == VT_EMPTY.0 || (vt == VT_I4.0 && value == CHILDID_SELF as i32)
     }
 
     /// As the hover thread's `map::ia2_allowed`: the document reached, every state read and none
@@ -1434,6 +1445,14 @@ mod probe {
         use super::*;
 
         const REST: Duration = Duration::from_millis(300);
+
+        #[test]
+        fn ia2_child_is_self_follows_adr_0027() {
+            assert!(ia2_child_is_self(VT_EMPTY.0, 0));
+            assert!(ia2_child_is_self(VT_I4.0, 0));
+            assert!(!ia2_child_is_self(VT_I4.0, 3));
+            assert!(!ia2_child_is_self(9, 0), "VT_DISPATCH: a child object");
+        }
 
         #[test]
         fn ia2_allowed_follows_adr_0025() {
