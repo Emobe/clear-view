@@ -1,18 +1,30 @@
 # Next
 
-State: ready
-Item: 11.5 (you) App list run with mouse echo. Tester build. Feedback into docs/FEEDBACK.md.
-Branch: none
-ADR: none
-Last approved: 11.4b, step/11.4b-mouse-echo-wiring, 2026-12-21
+State: blocked-on-adr
+Item: B-003 Mouse echo reads text inside a password field in Brave
+Branch: fix/B-003-hover-password-range
+ADR: none yet (changes ADR 0022 step 4, which ADR 0023 left unchanged)
+Last approved: 11.4b, step/11.4b-mouse-echo-wiring, 2026-12-21 (PR #132 merged)
 Stacking: off
 Integration branch: none
 
+## Decision needed
+
+Mouse echo can read text from a password field when neither the element under the pointer nor the Text element above it is that field. ADR 0022 step 4 checks only those two, so the ADR needs to say which other elements must say `IsPassword` false before any word or line is read, and what counts as "can't tell".
+
+## Options seen
+
+- **E1. The range's enclosing element.** After `ExpandToEnclosingUnit`, one `GetEnclosingElementBuildCache` (IUIAutomationTextRange3, Windows 10 1703+) with `IsPassword` cached. It must say false, and so must every control-view parent up to the Text element (at most `HOVER_WALK`). If the Text element isn't reached, that is "can't tell" and no text is read. Cost: one or more calls per text rest. Gap: a Line range, or a word that crosses an element edge, encloses "PIN ••••••" inside a common parent (the Document), so E1 alone still passes in Line mode.
+- **E2. E1 plus the range's children.** `GetChildren` on the expanded range gives the elements wholly inside it. Any of them that doesn't say `IsPassword` false: no text. This covers Line mode and words that cross element edges. Cost: one more call, and the children need `IsPassword`, which takes a cache or one call per child.
+- **E3. Text only when the element under the point is the Text element itself** (or its only text child). This is the simplest, but in Brave words stop being read wherever the element under the pointer is a child of the Document, which is everywhere on a page.
+- Whichever option is chosen, ADR 0022 step 4 and ADR 0023's "0022 step 4 is unchanged" need superseding in part. Invariant 9 is involved. `hover_probe` should print the same checks, so 11.5's run can show them.
+
 ## Resume
 
-- Merge step/11.4b-mouse-echo-wiring (PR #132) with /flow:merge 132, then /clear and /flow:next.
-- 11.5 is yours: the app list run with mouse echo on (Word and Line), a tester build, feedback into docs/FEEDBACK.md (named by ROADMAP 1.8; it does not exist yet). Record it with /flow:approve 11.5.
-- Open from 11.4b's test: an admin Notepad, desktop icons, the voice heard, and the panel's selector and slider were not checked.
+- Run /flow:adr B-003, review the ADR on this branch, then /flow:approve with its number.
+- Then /flow:step B-003: the code is in crates/cv-platform-win/src/hover/read.rs (`read_uia`, `text_at`) and map.rs (`text_allowed` and its tests), with the same check added to examples/hover_probe.rs.
+- The bug's Repro is the test: Brave with `<label>PIN <input type="password" value="secret"></label>`, rests on the field in Word and Line. Nothing is spoken but "PIN, password edit".
+- 11.5 (yours) stays open until B-003 is fixed. Also still unchecked from 11.4b: an admin Notepad, desktop icons, the voice heard, the panel's selector and slider.
 
 ## Verify
 
