@@ -25,3 +25,8 @@ test = true
 [[example]]
 name = "hover_probe"
 test = true
+
+# Dev-only (roadmap 12.2a). `test = true` so the guard and chunk helpers' unit tests run.
+[[example]]
+name = "read_probe"
+test = true
