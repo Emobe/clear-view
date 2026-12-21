@@ -289,7 +289,7 @@ impl eframe::App for ClearViewApp {
                                     }
                                 });
                         });
-                        // Typing echo (ADR 0020). Words come in 10.3; the saved mode may already be one.
+                        // Typing echo (ADR 0020). Ctrl+Alt+Shift+K cycles it too (roadmap 10.3).
                         ui.horizontal(|ui| {
                             ui.label("Typing echo");
                             egui::ComboBox::from_id_salt("tts_typing_echo")
@@ -300,7 +300,7 @@ impl eframe::App for ClearViewApp {
                                     }
                                 })
                                 .response
-                                .on_hover_text("Words are not spoken yet; that comes with word echo (10.3).");
+                                .on_hover_text("Ctrl+Alt+Shift+K cycles it: off, characters, words, both.");
                         });
                     });
 

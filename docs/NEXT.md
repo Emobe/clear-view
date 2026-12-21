@@ -1,21 +1,20 @@
 # Next
 
 State: ready
-Item: 9.10 (you) Run the app list with program echo on. Failures become sub-items of 9.10.
+Item: 10.4 Decide with you what moving the caret speaks (arrows, Home, End, Ctrl+arrows: character, word or line). Implement it.
 Branch: none
-ADR: none
-Last approved: 10.2b2 on master (2026-12-20, "approve"); 10.3 approved 2026-12-20 on the unmerged step/10.3-word-echo (PR #124)
+ADR: 0021
+Last approved: 10.3, step/10.3-word-echo, 2026-12-21
 Stacking: off
 Integration branch: none
 
 ## Verify
 
-Nothing waiting on this branch. Hand tests still owed for 9.6c2, 9.6c3, 9.7, 9.8a and 9.8b2 are in docs/STATUS.md "Needs your run".
+Nothing waiting. Hand tests still owed for 9.6c2, 9.6c3, 9.7, 9.8a and 9.8b2 are in docs/STATUS.md "Needs your run".
 
 ## Notes
 
-- Written by /flow:audit on 2026-12-20, on master. The old NEXT.md (an 82 KB log) is unchanged in docs/HISTORY.md. "Stacking: off" is carried over (your instruction, 2026-10-11). The old file had no "Last approved" field; the value above is the newest approval in STATUS Done.
-- Why 9.10: it is the first roadmap item that is neither done nor on the "looks built, confirm" list, skipping the items you put on hold (1.8, 3.6, 4.9, 5.5c, 5.6, 6.3 to 6.8, 7.3, 8.3) and 4.2a, which you skipped (all recorded in docs/HISTORY.md). 9.10 and 9.11 have no record that they are held or done; the old NEXT.md said "Then 9.10 and 9.11 are yours" on 2026-11-03, and work moved on to 10.1 that day.
-- If 9.10 and 9.11 are held too, the next item is 10.4 "What moving the caret speaks", which is blocked on ADR 0021 (Proposed, docs/adr/0021-caret-movement-speech.md on step/10.4-caret-speech-adr, PR #125). That branch is cut from step/10.3-word-echo, so merge PR #124 (10.3) first, then accept or reject ADR 0021.
-- Depends on you: confirm or reject the "looks built, confirm" list in docs/STATUS.md "Needs your run" (10.3, the ADR-first items 8.4, 8.5, 8.6, 9.3, 9.6c, 9.8b, 10.1, and the parent items whose sub-items are all Done) with /flow:approve. None of them is recorded as done.
-- The flow setup commits on master (9ae3238, e502b03, 2686490, and this audit) are local and not pushed.
+- ADR 0021 "What moving the caret speaks" is Proposed on step/10.4-caret-speech-adr (PR #125, docs only). PR #125 is stacked on the merged PR #124 (step/10.3-word-echo) and needs retargeting at master. 10.4 is built only after you accept ADR 0021; it splits 10.4 into 10.4a (probe), 10.4b (cv-core) and 10.4c (cv-platform-win and app) and supersedes parts of ADR 0020.
+- 10.3 was merged into master as PR #124 on 2026-12-21 (STATUS Done, Works and Finding 43).
+- What 10.3 leaves for 10.4 (from step/10.3-word-echo's NEXT.md): navigation keys arrive as `TypedKey::Navigation` (no direction or unit) and only clear the word; the caret thread publishes `CaretMoved` rectangles, not text, and nothing reads the text at the caret today (Notepad's text area has no Value or Text pattern, 9.2). Open, yours to raise: in Both, the next letter can cut the word off (`Kind::Typing` cuts everything, ADR 0013). Known open: elevated windows (Finding 41), AltGr silences (Finding 42), numpad with Num Lock on unreported.
+- Items on hold by your decisions (skipped by /flow:next): 1.8, 3.6, 4.9, 5.5c, 5.6, 6.3 to 6.8, 7.3, 8.3, 9.10, 9.11; 4.2a skipped. The old NEXT.md is in docs/HISTORY.md.

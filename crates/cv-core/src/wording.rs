@@ -532,6 +532,12 @@ pub const DELETE: &str = "delete";
 /// Said for Enter.
 pub const ENTER: &str = "enter";
 
+/// Said when Ctrl+Alt+Shift+K picks a typing echo mode (roadmap 10.3), for example
+/// "Typing echo, words".
+pub fn typing_echo_mode_spoken(mode: crate::TypingEchoMode) -> String {
+    format!("Typing echo, {}", mode.label().to_lowercase())
+}
+
 /// The UK English name a typed character is spoken by: space, punctuation, symbols and the spacing
 /// accents a dead key writes. `None` for letters, digits and anything else, which are spoken as
 /// typed.
@@ -1669,5 +1675,13 @@ mod typing_tests {
         for c in ['a', 'Z', '7', 'é', 'ж'] {
             assert_eq!(character_name(c), None, "{c}");
         }
+    }
+
+    #[test]
+    fn the_typing_echo_mode_is_announced_by_its_label() {
+        use crate::TypingEchoMode;
+        assert_eq!(typing_echo_mode_spoken(TypingEchoMode::Off), "Typing echo, off");
+        assert_eq!(typing_echo_mode_spoken(TypingEchoMode::Words), "Typing echo, words");
+        assert_eq!(typing_echo_mode_spoken(TypingEchoMode::Both), "Typing echo, characters and words");
     }
 }

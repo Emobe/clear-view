@@ -624,6 +624,10 @@ mod tests {
         assert_eq!(texts(&items), [(Kind::Typing, "a")]);
         let items =
             event_utterances(&mut echo, &typed(TypedKey::Char(".".into())), TypingEchoMode::Both, &settings());
+        // Both: the full stop ends the word "a", which is said in its place (roadmap 10.3).
+        assert_eq!(texts(&items), [(Kind::Typing, "a")]);
+        let items =
+            event_utterances(&mut echo, &typed(TypedKey::Char(".".into())), TypingEchoMode::Both, &settings());
         assert_eq!(texts(&items), [(Kind::Typing, "full stop")]);
     }
 
@@ -635,6 +639,40 @@ mod tests {
             let items = event_utterances(&mut echo, &typed(TypedKey::Char("a".into())), mode, &settings());
             assert!(items.is_empty(), "{mode:?}");
         }
+    }
+
+    #[test]
+    fn words_says_the_finished_word_once_as_typing() {
+        use cv_core::{Kind, TypedKey};
+        let mode = TypingEchoMode::Words;
+        let mut echo = TypingEcho::new();
+        for c in ["o", "k"] {
+            assert!(event_utterances(&mut echo, &typed(TypedKey::Char(c.into())), mode, &settings()).is_empty());
+        }
+        let items = event_utterances(&mut echo, &typed(TypedKey::Char(" ".into())), mode, &settings());
+        assert_eq!(texts(&items), [(Kind::Typing, "ok")]);
+    }
+
+    #[test]
+    fn a_caret_move_with_no_key_reaches_the_echo_and_clears_the_word() {
+        use cv_core::{Kind, TypedKey};
+        let mode = TypingEchoMode::Words;
+        let mut echo = TypingEcho::new();
+        let app = cv_core::AppId { pid: 1, exe: "notepad.exe".into() };
+        let base = Instant::now();
+        let at = |n: u64| base + ms(n);
+        let key = |t: Instant, c: &str| CoreEvent::KeyTyped { at: t, app: app.clone(), key: TypedKey::Char(c.into()) };
+        event_utterances(&mut echo, &key(at(0), "a"), mode, &settings());
+        let caret = CoreEvent::CaretMoved {
+            at: at(1000),
+            rect: cv_core::ScreenRect { left: 0, top: 0, width: 1, height: 20 },
+            source: cv_core::CaretSource::Msaa,
+            app: app.clone(),
+        };
+        assert!(event_utterances(&mut echo, &caret, mode, &settings()).is_empty());
+        event_utterances(&mut echo, &key(at(2000), "b"), mode, &settings());
+        let items = event_utterances(&mut echo, &key(at(2100), " "), mode, &settings());
+        assert_eq!(texts(&items), [(Kind::Typing, "b")]);
     }
 
     #[test]

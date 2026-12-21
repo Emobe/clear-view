@@ -267,6 +267,9 @@ pub enum Action {
     /// Changes no `AppState` field: the caller asks the focus thread for the read, and the
     /// answer reaches the speech thread as a `CoreEvent::WindowRead`.
     ReadWindow,
+    /// The next typing echo mode: Off, Characters, Words, Both (roadmap 10.3, ADR 0014 and 0020:
+    /// Ctrl+Alt+Shift+K). The caller announces the new mode.
+    CycleTypingEcho,
 }
 
 impl Action {
@@ -289,6 +292,7 @@ impl AppState {
             Action::Silence => {}
             Action::ToggleSpeech => self.tts_enabled = !self.tts_enabled,
             Action::ReadTitle | Action::RepeatFocus | Action::ReadWindow => {}
+            Action::CycleTypingEcho => self.tts_typing_echo = self.tts_typing_echo.next(),
         }
     }
 }
@@ -696,6 +700,20 @@ mod tests {
         assert!(s.enabled);
         s.apply(Action::Toggle);
         assert!(!s.enabled);
+    }
+
+    #[test]
+    fn apply_cycle_typing_echo_moves_to_the_next_mode_and_nothing_else() {
+        let before = AppState::default();
+        let mut s = before.clone();
+        s.apply(Action::CycleTypingEcho);
+        assert_eq!(s.tts_typing_echo, TypingEchoMode::Words);
+        assert_eq!(AppState { tts_typing_echo: before.tts_typing_echo, ..s.clone() }, before);
+        // Three more presses go round to where it started.
+        for _ in 0..3 {
+            s.apply(Action::CycleTypingEcho);
+        }
+        assert_eq!(s.tts_typing_echo, TypingEchoMode::Characters);
     }
 
     #[test]
