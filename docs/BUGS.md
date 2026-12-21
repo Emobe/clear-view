@@ -4,13 +4,6 @@ Recorded with /flow:bug, or by /flow:step when found outside the item being buil
 
 ## Open
 
-### B-004 Mouse echo says no words in LibreOffice Writer
-
-Found: 2026-12-21, during 11.5
-Severity: major
-Repro: LibreOffice Writer with a document open, speech on, mouse echo Word, rest on the text. Every rest gives `[hover] element` and only the window name is spoken once (42 characters), then nothing (same element key).
-Notes: UIA shows the document as a bare Window "SALFRAME" with no Text pattern. LibreOffice exposes text through IAccessible2/MSAA, not UIA. Major because Writer stands in for Word on the tester's machine.
-
 ### B-005 Mouse echo over a file name in File Explorer says "Name, edit"
 
 Found: 2026-12-21, during 11.5
@@ -75,3 +68,12 @@ Area: cv-platform-win `focus/inner.rs` `runtime_id` (ADR 0018)
 `runtime_id` takes the cached `UIA_RuntimeIdPropertyId` `VARIANT` from `GetCachedPropertyValue` and copies the integers out, but never calls `VariantClear`. In windows 0.62.2 the Win32 `VARIANT` has no `Drop`, so the `SAFEARRAY` it owns is never freed. It runs once per inner dialog read that has no window handle (XAML content), so the leak is a few bytes per focus change there, growing over a long session. The hover thread's copy of this read (11.4b, `hover/read.rs`) clears the variant.
 
 Repro (by reading): crates/cv-platform-win/src/focus/inner.rs `runtime_id`: the `VARIANT` returned by `GetCachedPropertyValue` goes out of scope with no `VariantClear`; compare `hover/read.rs` `runtime_id`. By hand: with speech on, move focus repeatedly inside a XAML prompt (for example Settings) for several minutes and watch the private bytes of clear-view.exe grow slowly.
+
+### B-004 Mouse echo says no words in LibreOffice Writer
+
+Found: 2026-12-21, during 11.5
+Fixed: 2026-12-21, on fix/B-004-libreoffice-mouse-echo
+Severity: major
+Repro: LibreOffice Writer with a document open, speech on, mouse echo Word, rest on the text. Every rest gives `[hover] element` and only the window name is spoken once (42 characters), then nothing (same element key).
+Notes: UIA shows the document as a bare Window "SALFRAME" with no Text pattern. LibreOffice exposes text through IAccessible2/MSAA, not UIA. Major because Writer stands in for Word on the tester's machine.
+Fix: ADR 0025 and 0027. Words and lines are read through IAccessible2 in LibreOffice 25.2 or newer; older versions still say only the window's name.
