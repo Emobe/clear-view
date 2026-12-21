@@ -42,6 +42,8 @@ Area: cv-platform-win `focus/dialog.rs` `MsaaSource::children` (ADR 0018)
 
 Repro (by reading): crates/cv-platform-win/src/focus/dialog.rs, `MsaaSource::children`: no `VariantClear` on the `children` vector after the loop. By hand: with speech on, open and close a Win32 dialog (for example Notepad's Save changes prompt) many times and watch the handle and private byte counts of clear-view.exe grow.
 
+Note (2026-12-21, during B-004, by reading; not fixed or closed here): this may not be a leak. windows 0.62.2 has `impl Drop for VARIANT` calling `VariantClear` in `src/extensions/Win32/System/Variant.rs`, compiled when `Win32_System_Variant`, `Win32_System_Com` and `Win32_System_Ole` are all on, and the workspace Cargo.toml turns all three on. If so, dropping the vector does release the children, as the code's comment says. Check by a run or a unit test before fixing. The same applies to what B-002's entry says about `Drop`; its extra `VariantClear` is harmless.
+
 ## Fixed
 
 ### B-003 Mouse echo reads text inside a password field in Brave
