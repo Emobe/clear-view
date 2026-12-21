@@ -52,6 +52,13 @@ Severity: minor
 Repro: Notepad with text, speech on, mouse echo Word. Turn the magnifier on with Ctrl+Alt+Shift+Z, then rest on a word. The rest gives `[hover] none`; the next rests on other words are read and spoken. Seen 2 of 2: docked top ("bird" at (194,152)) and fullscreen ("horse" at (238,792)).
 Notes: Cause unknown.
 
+### B-007 The focus thread timed out on UIA in Notepad once
+
+Found: 2026-12-21, during 11.5
+Severity: minor
+Repro: not given (not reproduced). Seen once at the end of the fullscreen run: release build, mouse echo and speech on, magnifier toggled with Ctrl+Alt+Shift+Z.
+Notes: The log line was `[focus] uia timed out in 14672; skipped until the foreground changes`.
+
 ## Fixed
 
 None yet.
