@@ -2,6 +2,7 @@ pub mod events;
 pub mod focus;
 pub mod geometry;
 pub mod hotkeys;
+pub mod reading;
 pub mod speech;
 pub mod tracking;
 pub mod typing;
