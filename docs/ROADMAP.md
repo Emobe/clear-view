@@ -238,7 +238,7 @@ The 9.6c1 run fired the first stop condition (STATUS Findings 35 to 38), so ADR 
 
 12.1 (ADR first) Reading: where reading starts (caret, pointer, top of document); continuous reading and pausing; stepping by word, line, sentence and paragraph; which apps come first; how the magnifier follows and highlights the spoken word.
 12.2 Continuous reading from the caret in Notepad, stopped by the silence key. Split (pending ADR 0028):
-12.2a `read_probe`, dev only: paragraph and line chunks, the password guard, `Move` to the end, visible ranges and the start point, with ms, per app. (you) run it. Stop condition in ADR 0028 (pending ADR 0028).
+12.2a `read_probe`, dev only: paragraph and line chunks, the password guard, `Move` to the end, visible ranges and the start point, with ms, per app. (you) run it. Stop condition in ADR 0028 (ADR 0028, Accepted).
 12.2b cv-core: the reading events, `reading` (sentences, clean text, `Session`), the queue's reading session, wording, `Action::ReadToggle`. Unit tests, no Windows code (pending ADR 0028).
 12.2c The reader thread in cv-platform-win, cv-tts reporting started, finished and cut off, app wiring, Ctrl+Alt+Shift+R to start, pause and resume (pending ADR 0028).
 12.3 Step by word, line, sentence and paragraph. Split (pending ADR 0029):
