@@ -1,6 +1,6 @@
 # Next
 
-State: in-progress
+State: awaiting-approval
 Item: B-001 A later barrier key frees strokes held by an earlier barrier
 Branch: fix/B-001-barrier-per-stroke
 ADR: 0020 (the barrier, rule 3), 0021 (option y); both Accepted, followed as written
@@ -8,15 +8,29 @@ Last approved: 11.4b, step/11.4b-mouse-echo-wiring, 2026-12-21 (PR #132 merged)
 Stacking: on
 Integration branch: integration/bugs
 
+## Built
+
+crates/cv-core/src/typing.rs only (ADR 0020 rule 3, ADR 0021 option y, followed as written):
+- Each held stroke (`Held`) records, when it arrives, the newest open barrier that can hold it: `hard` for a navigation stroke, `barrier` for any other, taken before its own barrier. `reading` clears it with the same test as before (`Barrier::cleared_by`), as well as the two slots; `poll`'s rule 3, the forced read and `next_deadline` use it. The `seq` counter is gone. Clearing is monotone in the key's time, so waiting for the newest barrier before a stroke is waiting for all of them.
+- New tests: `a_later_barrier_does_not_free_a_stroke_behind_an_earlier_one` (the bug's repro), `tab_letter_tab_holds_the_letter`, `each_stroke_waits_only_for_the_newest_barrier_before_it`.
+- Changed test: `a_shortcut_and_another_key_pass_as_a_break` relied on the bug (its `Other` at 600 ms passed only because its own barrier replaced the Shortcut's); it now waits for a forced read first, then passes as `Break`.
+- Gate: build, clippy 0 warnings, tests all pass, `--no-default-features` builds. Not run here: anything by hand.
+
 ## Resume
 
-- Plan approved 2026-12-21: each held stroke records the newest open barrier that can hold it (`hard` for navigation, `barrier` otherwise) when it arrives; `reading` clears it with the same test; `next_deadline` and the forced read use it. cv-core typing.rs only.
-- Branch cut from master (not integration/bugs, so the PR against master carries no B-003 commits); merged locally into integration/bugs with `git merge --no-ff` when ready.
+- If your test fails: /flow:step B-001 followed by what is wrong.
+- Branch cut from master (not integration/bugs, so PR against master carries no B-003 commits); merged locally into integration/bugs with `git merge --no-ff`.
 - 11.5 (yours) stays open until B-003 is approved.
 
 ## Verify
 
-Nothing waiting yet.
+Debug build, speech on, typing echo Characters, caret echo on, `CV_FOCUS_LOG=1`:
+
+1. A browser form whose next field is a password field: type Tab, a letter, then an arrow key, quickly. You hear the Tab and nothing for the letter; no `[keys] typed char` line for it comes before the `[focus]` line of the password field.
+2. Notepad: type normally, then Enter, a letter and Down quickly. The letter is spoken after a short delay (up to about half a second), and the line is spoken on Down.
+3. Notepad: hold Down and release. Only the line where you let go is spoken, as before.
+4. Speech off: no `[keys]` or `[focus]` lines; the magnifier behaves as before.
+5. `cargo run -p app --no-default-features`: the overlay works, no `[tts]`, `[focus]` or `[keys]` lines.
 
 ## Notes
 
