@@ -696,10 +696,35 @@ fn pointer_trim(text: &str) -> &str {
     text.trim_matches(|c: char| c.is_whitespace() || is_blank_char(c))
 }
 
+// ── Reading documents (ADR 0028) ─────────────────────────────────────────────────────────────
+
+/// What reading says about itself.
+pub fn reading_note(note: crate::events::ReadNote) -> &'static str {
+    use crate::events::ReadNote;
+    match note {
+        ReadNote::Nothing | ReadNote::OwnWindow => "Nothing to read here",
+        ReadNote::Password => "Password field",
+        ReadNote::Hung => "Program not responding",
+        ReadNote::Skipped => "Part not read",
+        ReadNote::End => "End of text",
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::focus::{FocusSource, States};
+
+    #[test]
+    fn reading_note_wording() {
+        use crate::events::ReadNote;
+        assert_eq!(reading_note(ReadNote::Nothing), "Nothing to read here");
+        assert_eq!(reading_note(ReadNote::OwnWindow), "Nothing to read here");
+        assert_eq!(reading_note(ReadNote::Password), "Password field");
+        assert_eq!(reading_note(ReadNote::Hung), "Program not responding");
+        assert_eq!(reading_note(ReadNote::Skipped), "Part not read");
+        assert_eq!(reading_note(ReadNote::End), "End of text");
+    }
 
     // ── Mouse echo (ADR 0022) ──
 

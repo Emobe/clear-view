@@ -246,7 +246,10 @@ impl Tracker {
             | CoreEvent::WindowRead { .. }
             | CoreEvent::KeyTyped { .. }
             | CoreEvent::CaretText { .. }
-            | CoreEvent::PointerText { .. } => {}
+            | CoreEvent::PointerText { .. }
+            | CoreEvent::ReadingText { .. }
+            | CoreEvent::ReadingState { .. }
+            | CoreEvent::ReadingNote { .. } => {}
         }
     }
 }
@@ -507,6 +510,36 @@ mod tests {
         let mut rig = Rig::new();
         rig.on_far_caret();
         let t = rig.tick(300, p(1000, 500), [text()]);
+        assert_eq!(rig.following(), Following::Caret);
+        assert!(approx(t, (1500.0, 500.0)), "{t:?}");
+    }
+
+    #[test]
+    fn tracker_ignores_reading_events() {
+        use crate::events::{HiddenText, ReadNote, ReadProgress};
+        let at = Instant::now();
+        let events = || {
+            [
+                CoreEvent::ReadingText {
+                    at,
+                    app: app(),
+                    session: 1,
+                    index: 0,
+                    text: HiddenText("A sentence.".into()),
+                    last: false,
+                },
+                CoreEvent::ReadingState { at, session: 1, state: ReadProgress::Started(0) },
+                CoreEvent::ReadingNote { at, note: ReadNote::End },
+            ]
+        };
+        let mut rig = Rig::new();
+        let t = rig.tick(300, p(1000, 500), events());
+        assert_eq!(rig.following(), Following::Pointer);
+        assert!(approx(t, (1000.0, 500.0)), "{t:?}");
+
+        let mut rig = Rig::new();
+        rig.on_far_caret();
+        let t = rig.tick(300, p(1000, 500), events());
         assert_eq!(rig.following(), Following::Caret);
         assert!(approx(t, (1500.0, 500.0)), "{t:?}");
     }
