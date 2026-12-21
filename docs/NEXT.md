@@ -5,8 +5,8 @@ Item: 11.5 (you) App list run with mouse echo. Tester build. Feedback into docs/
 Branch: none
 ADR: none
 Last approved: 11.4b, step/11.4b-mouse-echo-wiring, 2026-12-21
-Stacking: off
-Integration branch: none
+Stacking: on
+Integration branch: integration/bugs
 
 ## Resume
 
@@ -20,6 +20,7 @@ Nothing waiting.
 
 ## Notes
 
+- Stacking on (your decision, 2026-12-21): the open bug fixes are cut from integration/bugs, each with its own PR against master, merged there for one full test at the end. The list, order and Verify are in integration/bugs' NEXT.md.
 - 11.4b approved by your /flow:approve 11.4b on 2026-12-21, with no notes. PR #132 not merged yet. What it built: `PointerTarget::Element` gains `password` (ADR 0023); the hover thread (cv-platform-win `hover/`); cv-tts feeds `PointerEcho`; app spawns, wakes and shuts down the hover thread, Ctrl+Alt+Shift+M, the Mouse echo selector and Hover delay slider; B-002 recorded.
 - Claude's run of the Verify list (2026-12-21, at your request, docked top, debug build, `CV_HOVER_LOG=1 CV_TTS_LOG=1`; utterances by character count, not heard): 1 Notepad words spoken, Line gave 85 characters, blank past a line end `none`, the same word right after was read but not spoken. 2 Brave test page: a paragraph word, a link word, the image as "Blue square picture, image" (26). 3 three taskbar buttons as elements. 4 password field "PIN, password edit" (18) before and after typing "secret"; no typed key spoken (`typing in brave.exe: 0 passed, some dropped`). 5 a rest during "Mouse echo, word" was read and not spoken; the nudge spoke it. 6 a fast sweep read nothing. 7 inside the panel and with the pan showing: Notepad words; the settings panel `own`. 9 M cycled Line, Off (nothing read, saved), Word. 10 speech off: no reads; `--no-default-features`: overlay shown, no `[hover]`, `[tts]` or `[focus]` lines. Not run: 8 (admin Notepad needs a UAC prompt), desktop icons, hearing the voice, the panel's look and the slider.
 - 11.4b stop condition: **passed** (2026-12-21, run by Claude at your request, `probe-11.4b.txt`, untracked). clear-view debug build on, Notepad full-width on the primary monitor, `hover_probe --no-outline`, pointer moved with `SetPhysicalCursorPos`, overlay checked visible with `EnumWindows`. Docked top (23%): 6 rests inside the panel, 5 in the uncovered area with no pan, 5 with the pan window showing (0,331 to 2560,1440). Fullscreen (overlay 0,0 to 2560,1440): 7 rests. In all 23 the `window` and its root were Notepad.exe and the `uia` element was Notepad's Document (pid 14672), `ElementFromPointBuildCache` 2.5 to 7.3 ms (122 ms on the first call). So `WindowFromPhysicalPoint` and `ElementFromPoint` both skip our `WS_EX_LAYERED | WS_EX_TRANSPARENT` overlay and pan window; O2's root check holds. One rest over the settings panel gave root clear-view.exe and a uia Window in clear-view's pid: the `own` case. Words hit as expected (`hit yes` on words, `hit no` past a line's end).

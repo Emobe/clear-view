@@ -24,6 +24,41 @@ Area: cv-platform-win `focus/inner.rs` `runtime_id` (ADR 0018)
 
 Repro (by reading): crates/cv-platform-win/src/focus/inner.rs `runtime_id`: the `VARIANT` returned by `GetCachedPropertyValue` goes out of scope with no `VariantClear`; compare `hover/read.rs` `runtime_id`. By hand: with speech on, move focus repeatedly inside a XAML prompt (for example Settings) for several minutes and watch the private bytes of clear-view.exe grow slowly.
 
+### B-003 Mouse echo reads text inside a password field in Brave
+
+Found: 2026-12-21, during 11.5
+Severity: blocks
+Repro: Brave (and likely Edge), a test page with `<label>PIN <input type="password" value="secret"></label>`, speech on, mouse echo Word. Three rests on the field: two gave `[hover] none`, one at (170,556) gave `[hover] text (word) in brave.exe` and spoke 6 characters.
+Notes: `hover_probe` at the same points gives Edit "PIN" `IsPassword` yes, but at times `ElementFromPointBuildCache` in the hover thread evidently returns the page Document (`IsPassword` false, has a Text pattern), so `text_allowed` passes and `RangeFromPoint` returns the word inside the password Edit (`hover_probe` shows it as "••••••" in Edit "PIN"). Nothing checks the `IsPassword` of the element the range belongs to. Breaks Invariant 9. Likely fix: also check the range's enclosing element (`GetEnclosingElement`); that changes ADR 0022 step 4 and may need an ADR change first.
+
+### B-004 Mouse echo says no words in LibreOffice Writer
+
+Found: 2026-12-21, during 11.5
+Severity: major
+Repro: LibreOffice Writer with a document open, speech on, mouse echo Word, rest on the text. Every rest gives `[hover] element` and only the window name is spoken once (42 characters), then nothing (same element key).
+Notes: UIA shows the document as a bare Window "SALFRAME" with no Text pattern. LibreOffice exposes text through IAccessible2/MSAA, not UIA. Major because Writer stands in for Word on the tester's machine.
+
+### B-005 Mouse echo over a file name in File Explorer says "Name, edit"
+
+Found: 2026-12-21, during 11.5
+Severity: minor
+Repro: File Explorer in Details view, speech on, mouse echo Word, rest on a file's name. Every file says "Name, edit".
+Notes: `hover_probe`: under the name text the element is Edit "Name", class "UIProperty" (DirectUI), whose value is the file name; elsewhere on the row the ListItem with the file name is read and spoken correctly.
+
+### B-006 The first mouse echo rest after turning the magnifier on gives nothing
+
+Found: 2026-12-21, during 11.5
+Severity: minor
+Repro: Notepad with text, speech on, mouse echo Word. Turn the magnifier on with Ctrl+Alt+Shift+Z, then rest on a word. The rest gives `[hover] none`; the next rests on other words are read and spoken. Seen 2 of 2: docked top ("bird" at (194,152)) and fullscreen ("horse" at (238,792)).
+Notes: Cause unknown.
+
+### B-007 The focus thread timed out on UIA in Notepad once
+
+Found: 2026-12-21, during 11.5
+Severity: minor
+Repro: not given (not reproduced). Seen once at the end of the fullscreen run: release build, mouse echo and speech on, magnifier toggled with Ctrl+Alt+Shift+Z.
+Notes: The log line was `[focus] uia timed out in 14672; skipped until the foreground changes`.
+
 ## Fixed
 
 None yet.
