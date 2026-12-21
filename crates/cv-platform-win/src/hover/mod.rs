@@ -11,7 +11,8 @@
 //!   is checked first, with no UI Automation call (ADR 0023).
 //! - A result is dropped when, as the read ends, the pointer has moved away or mouse echo was
 //!   switched. A timeout marks the root window hung until the pointer rests over another root.
-//! - `CV_HOVER_LOG=1` gives one `[hover]` line per rest: outcome, unit, program and ms. Never text
+//! - `CV_HOVER_LOG=1` gives one `[hover]` line per rest: outcome, unit, program, the point, why
+//!   `none` said nothing, `fg ours` when the foreground window is ours (B-006a), and ms. Never text
 //!   or names.
 //! - It changes nothing system-wide.
 
@@ -33,8 +34,9 @@ use windows::Win32::{
         Threading::{GetCurrentProcessId, GetCurrentThreadId, INFINITE},
     },
     UI::WindowsAndMessaging::{
-        DispatchMessageW, GetPhysicalCursorPos, MSG, MWMO_INPUTAVAILABLE, MsgWaitForMultipleObjectsEx, PM_NOREMOVE,
-        PM_REMOVE, PeekMessageW, PostThreadMessageW, QS_ALLINPUT, TranslateMessage, WM_QUIT, WM_USER,
+        DispatchMessageW, GetForegroundWindow, GetPhysicalCursorPos, GetWindowThreadProcessId, MSG,
+        MWMO_INPUTAVAILABLE, MsgWaitForMultipleObjectsEx, PM_NOREMOVE, PM_REMOVE, PeekMessageW,
+        PostThreadMessageW, QS_ALLINPUT, TranslateMessage, WM_QUIT, WM_USER,
     },
 };
 
@@ -193,7 +195,8 @@ fn run_loop(hub: &EventHub, state: &SharedState, reader: Option<&Reader>) {
             let stale = result.found.is_some() && cursor().is_none_or(|q| map::stale(anchor, q, before, after));
             let outcome = if stale { Outcome::Stale } else { result.outcome };
             if log_on() {
-                eprintln!("{}", map::log_line(outcome, unit, &result.exe, now.elapsed().as_millis()));
+                let fg_ours = foreground_pid() == Some(own_pid);
+                eprintln!("{}", map::log_line(outcome, unit, &result.exe, p, fg_ours, now.elapsed().as_millis()));
             }
             if !stale && let Some(found) = result.found {
                 hub.publish(CoreEvent::PointerText { at: now, app: found.app, target: found.target, key: found.key });
@@ -201,6 +204,18 @@ fn run_loop(hub: &EventHub, state: &SharedState, reader: Option<&Reader>) {
         }
         wait(HOVER_POLL.as_millis() as u32);
     }
+}
+
+/// The process of the foreground window, for the log (B-006a). No UI Automation call. `None` when
+/// there is no foreground window.
+fn foreground_pid() -> Option<u32> {
+    let window = unsafe { GetForegroundWindow() };
+    if window.is_invalid() {
+        return None;
+    }
+    let mut pid = 0u32;
+    unsafe { GetWindowThreadProcessId(window, Some(&mut pid)) };
+    (pid != 0).then_some(pid)
 }
 
 fn wait(timeout_ms: u32) {

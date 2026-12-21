@@ -97,6 +97,43 @@ pub(super) fn stale(
     moved_away(anchor, now) || before != after
 }
 
+/// Why a rest said nothing, for the `[hover]` line (B-006a). No text and no names.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Why {
+    /// No rectangle of the word or line contains the point; `rects` is how many it had.
+    Blank { rects: usize },
+    /// The element under the point has no name, so it says nothing; `text` is why no text was
+    /// spoken first.
+    Unnamed { role: Role, text: NoText },
+}
+
+/// Why an unnamed element had no text to speak instead.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum NoText {
+    /// No Text pattern on the element or within `HOVER_WALK` parents.
+    NoPattern,
+    /// A Text element was found, but the password check refused it (ADR 0022 step 4).
+    Refused,
+    /// The word or line was only spaces, line ends or an object character.
+    BlankText,
+}
+
+impl Why {
+    fn describe(self) -> String {
+        match self {
+            Self::Blank { rects } => format!("blank ({rects} rects)"),
+            Self::Unnamed { role, text } => {
+                let text = match text {
+                    NoText::NoPattern => "no text pattern",
+                    NoText::Refused => "text refused",
+                    NoText::BlankText => "blank text",
+                };
+                format!("unnamed {role:?} ({text})")
+            }
+        }
+    }
+}
+
 /// What one rest came to, for the `[hover]` line.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Outcome {
@@ -105,7 +142,7 @@ pub(super) enum Outcome {
     /// The element was published.
     Element,
     /// Nothing to say: blank space, or an element with no name.
-    Nothing,
+    Nothing(Why),
     /// Our own window, or no window.
     Own,
     /// The root under the point is marked hung.
@@ -123,7 +160,7 @@ impl Outcome {
         match self {
             Self::Text => "text",
             Self::Element => "element",
-            Self::Nothing => "none",
+            Self::Nothing(_) => "none",
             Self::Own => "own",
             Self::Hung => "hung",
             Self::TimedOut => "timed out",
@@ -134,9 +171,14 @@ impl Outcome {
 }
 
 /// The `CV_HOVER_LOG` line: outcome, unit, program and ms. Never text or names.
-pub(super) fn log_line(outcome: Outcome, unit: PointerUnit, exe: &str, ms: u128) -> String {
+pub(super) fn log_line(outcome: Outcome, unit: PointerUnit, exe: &str, at: ScreenPoint, fg_ours: bool, ms: u128) -> String {
     let exe = if exe.is_empty() { "?" } else { exe };
-    format!("[hover] {} ({}) in {exe}, {ms} ms", outcome.name(), unit.name())
+    let why = match outcome {
+        Outcome::Nothing(why) => format!(", {}", why.describe()),
+        _ => String::new(),
+    };
+    let fg = if fg_ours { ", fg ours" } else { "" };
+    format!("[hover] {} ({}) in {exe} at {},{}{why}{fg}, {ms} ms", outcome.name(), unit.name(), at.x, at.y)
 }
 
 #[cfg(test)]
@@ -252,9 +294,47 @@ mod tests {
 
     #[test]
     fn the_log_line_has_no_text() {
-        assert_eq!(log_line(Outcome::Text, PointerUnit::Word, "Notepad.exe", 12), "[hover] text (word) in Notepad.exe, 12 ms");
-        assert_eq!(log_line(Outcome::Own, PointerUnit::Line, "", 0), "[hover] own (line) in ?, 0 ms");
-        assert_eq!(Outcome::Nothing.name(), "none");
+        assert_eq!(
+            log_line(Outcome::Text, PointerUnit::Word, "Notepad.exe", p(194, 152), false, 12),
+            "[hover] text (word) in Notepad.exe at 194,152, 12 ms"
+        );
+        assert_eq!(log_line(Outcome::Own, PointerUnit::Line, "", p(-5, 0), false, 0), "[hover] own (line) in ? at -5,0, 0 ms");
+        assert_eq!(Outcome::Nothing(Why::Blank { rects: 0 }).name(), "none");
         assert_eq!(Outcome::Stale.name(), "stale");
+    }
+
+    #[test]
+    fn log_line_none_blank() {
+        let none = Outcome::Nothing(Why::Blank { rects: 3 });
+        assert_eq!(
+            log_line(none, PointerUnit::Word, "Notepad.exe", p(238, 792), false, 9),
+            "[hover] none (word) in Notepad.exe at 238,792, blank (3 rects), 9 ms"
+        );
+    }
+
+    #[test]
+    fn log_line_none_unnamed() {
+        for (text, said) in
+            [(NoText::NoPattern, "no text pattern"), (NoText::Refused, "text refused"), (NoText::BlankText, "blank text")]
+        {
+            let none = Outcome::Nothing(Why::Unnamed { role: Role::Pane, text });
+            assert_eq!(
+                log_line(none, PointerUnit::Line, "Notepad.exe", p(1, 2), false, 4),
+                format!("[hover] none (line) in Notepad.exe at 1,2, unnamed Pane ({said}), 4 ms")
+            );
+        }
+    }
+
+    #[test]
+    fn log_line_has_point_and_foreground() {
+        assert_eq!(
+            log_line(Outcome::Element, PointerUnit::Word, "explorer.exe", p(10, 20), true, 7),
+            "[hover] element (word) in explorer.exe at 10,20, fg ours, 7 ms"
+        );
+        let none = Outcome::Nothing(Why::Blank { rects: 1 });
+        assert_eq!(
+            log_line(none, PointerUnit::Word, "Notepad.exe", p(10, 20), true, 7),
+            "[hover] none (word) in Notepad.exe at 10,20, blank (1 rects), fg ours, 7 ms"
+        );
     }
 }

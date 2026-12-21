@@ -32,7 +32,7 @@ use windows::{
     core::Result,
 };
 
-use super::map::{self, HOVER_WALK, Outcome, Plan};
+use super::map::{self, HOVER_WALK, NoText, Outcome, Plan, Why};
 use crate::{
     caret::{UIA_TIMEOUT_MS, exe_name},
     focus::map::{is_hung, uia_role},
@@ -155,20 +155,24 @@ fn read_uia(
     let exe = exe_name(pid);
     let app = AppId { pid, exe: exe.clone() };
     let point_password = cached_password(&element);
+    // Why no text was spoken, for the log when the element says nothing too (B-006a).
+    let mut no_text = NoText::NoPattern;
 
-    if let Some(holder) = find_holder(reader, &element)?
-        && map::text_allowed(point_password, holder.password)
-    {
-        match text_at(&holder.pattern, p, unit)? {
-            // Blank space: `RangeFromPoint` gave the nearest text, which is not under the pointer.
-            None => return Ok(Read::nothing(Outcome::Nothing, exe)),
-            Some((text, rect)) if !wording::pointer_text_is_blank(&text) => {
-                let key = map::text_key(runtime_id(&holder.element).as_deref(), rect, &text);
-                let target = PointerTarget::Text { unit, text: HiddenText(text) };
-                return Ok(Read { outcome: Outcome::Text, exe, found: Some(Found { app, target, key }) });
+    if let Some(holder) = find_holder(reader, &element)? {
+        if map::text_allowed(point_password, holder.password) {
+            match text_at(&holder.pattern, p, unit)? {
+                // Blank space: `RangeFromPoint` gave the nearest text, which is not under the pointer.
+                TextAt::Blank { rects } => return Ok(Read::nothing(Outcome::Nothing(Why::Blank { rects }), exe)),
+                TextAt::Text(text, rect) if !wording::pointer_text_is_blank(&text) => {
+                    let key = map::text_key(runtime_id(&holder.element).as_deref(), rect, &text);
+                    let target = PointerTarget::Text { unit, text: HiddenText(text) };
+                    return Ok(Read { outcome: Outcome::Text, exe, found: Some(Found { app, target, key }) });
+                }
+                // Only spaces, line ends or an object character: an image in a page says its name.
+                TextAt::Text(..) => no_text = NoText::BlankText,
             }
-            // Only spaces, line ends or an object character: an image in a page says its name.
-            Some(_) => {}
+        } else {
+            no_text = NoText::Refused;
         }
     }
 
@@ -179,7 +183,7 @@ fn read_uia(
     // An unnamed element says nothing (ADR 0022); cv-core's wording is the one place that says
     // which ones.
     if wording::pointer_text(&target, Verbosity::Normal).is_empty() {
-        return Ok(Read::nothing(Outcome::Nothing, exe));
+        return Ok(Read::nothing(Outcome::Nothing(Why::Unnamed { role, text: no_text }), exe));
     }
     Ok(Read { outcome: Outcome::Element, exe, found: Some(Found { app, target, key }) })
 }
@@ -220,14 +224,21 @@ fn find_holder(
     Ok(None)
 }
 
-/// The word or line at `p` and the rectangle of it that contains `p`; `None` when no rectangle
-/// does. The range from `RangeFromPoint` is copied, collapsed to its start and expanded to the
-/// unit, as the 11.1 probe measured it.
+/// What the range at the point gave.
+enum TextAt {
+    /// No rectangle of the unit contains the point; `rects` is how many it had (for the log).
+    Blank { rects: usize },
+    /// The unit's text and the rectangle of it that contains the point.
+    Text(String, ScreenRect),
+}
+
+/// The word or line at `p`. The range from `RangeFromPoint` is copied, collapsed to its start and
+/// expanded to the unit, as the 11.1 probe measured it.
 fn text_at(
     pattern: &IUIAutomationTextPattern,
     p: ScreenPoint,
     unit: PointerUnit,
-) -> std::result::Result<Option<(String, ScreenRect)>, Failed> {
+) -> std::result::Result<TextAt, Failed> {
     let at = timed(|| unsafe { pattern.RangeFromPoint(POINT { x: p.x, y: p.y }) })?;
     let range: IUIAutomationTextRange = timed(|| unsafe { at.Clone() })?;
     timed(|| unsafe {
@@ -240,10 +251,10 @@ fn text_at(
     timed(|| unsafe { range.ExpandToEnclosingUnit(text_unit) })?;
     let rects = timed(|| bounding_rects(&range))?;
     let Some(rect) = map::hit(&rects, p) else {
-        return Ok(None);
+        return Ok(TextAt::Blank { rects: rects.len() });
     };
     let text = timed(|| unsafe { range.GetText(map::text_cap(unit) as i32) })?;
-    Ok(Some((text.to_string(), rect)))
+    Ok(TextAt::Text(text.to_string(), rect))
 }
 
 fn cached_password(element: &IUIAutomationElement) -> Option<bool> {
