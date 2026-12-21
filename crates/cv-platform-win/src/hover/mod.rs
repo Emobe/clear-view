@@ -8,7 +8,8 @@
 //!   timeout; while active it polls `GetPhysicalCursorPos` every `HOVER_POLL`.
 //! - A rest (rest.rs) is the pointer staying within `HOVER_RADIUS` for `tts_mouse_echo_delay_ms`;
 //!   one read per rest (read.rs). Our own windows are never read: the root window under the point
-//!   is checked first, with no UI Automation call (ADR 0023).
+//!   is checked first, with no UI Automation call (ADR 0023). Under a LibreOffice root with no
+//!   UI Automation Text element, the word or line comes through IAccessible2 (ADR 0025).
 //! - A result is dropped when, as the read ends, the pointer has moved away or mouse echo was
 //!   switched. A timeout marks the root window hung until the pointer rests over another root.
 //! - `CV_HOVER_LOG=1` gives one `[hover]` line per rest: outcome, unit, program, the point, why
@@ -16,6 +17,8 @@
 //!   or names.
 //! - It changes nothing system-wide.
 
+mod ia2;
+mod ia2_iface;
 mod map;
 mod read;
 mod rest;
