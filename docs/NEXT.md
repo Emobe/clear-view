@@ -1,12 +1,31 @@
 # Next
 
-State: ready
+State: blocked-on-adr
 Item: 11.4b cv-platform-win, cv-tts and app mouse echo: first the `hover_probe` run with clear-view on (stop condition), then the hover thread, app spawn, wake and shutdown, Ctrl+Alt+Shift+M, the panel selector and delay slider, cv-tts feeding `PointerEcho` (ADR 0022).
-Branch: none
-ADR: 0022 (Accepted 2026-12-21)
+Branch: step/11.4b-mouse-echo-wiring
+ADR: 0022 (Accepted 2026-12-21), to be amended by a new ADR
 Last approved: 11.4a, step/11.4a-mouse-echo-core, 2026-12-21
 Stacking: off
 Integration branch: none
+
+## Decision needed
+
+What mouse echo says over a password field (`IsPassword` true or unreadable): ADR 0022 says "role only", but you want the field's name spoken too ("PIN, password edit"), never its text.
+
+Options seen at 11.4b's plan review (2026-12-21):
+- (a) `PointerTarget::Element` gains `password: bool`; when true, `wording::pointer_text` says the role word only ("password edit"), never the name, as dialog nodes do (wording.rs "its role only, never its name"). What 0022 says today.
+- (a + name) the same flag, and the name is said with it, as a focused password field is ("Password, password edit", `describe_control` with `Password::Yes`). Your preference: a PIN field's label says what it is, and a label is not a secret.
+- (b) The name and role with no flag: "PIN, edit", nothing says it is a password field.
+- (c) An empty name: silent over password fields (11.4a's `pointer_text` gives `""` for an empty name). Changes the roadmap Verify line "a password field says only its role".
+
+Gap found: as built in 11.4a, `PointerTarget::Element { name, role }` has no password mark and an empty name speaks nothing, so no input gives "role only" today. Any option except (c) changes that cv-core type.
+
+## Resume
+
+- The ADR decides the password wording above and changes nothing else in 0022.
+- Then /flow:step 11.4b. The plan from the review stands: the stop-condition run first (your choice still owed: you run it, or Claude moves the pointer with `SetPhysicalCursorPos` for about 30 s), then `hover/` (mod.rs, rest.rs, read.rs, map.rs), app wiring and shutdown order overlay, caret, focus, hover, speech, the M binding, the panel selector and slider, cv-tts `PointerEcho`.
+- Plan addition you have not yet ruled on: the root window's pid is checked before any UIA call (`own` outcome, as the focus thread's `Plan::Own`), so `ElementFromPointBuildCache` never sends `WM_GETOBJECT` to our settings panel; 0022's element-pid check stays too.
+- This branch already has `style: restore LF line endings` (speech.rs, wording.rs, NEXT.md), the fix your 2026-12-21 decision put on 11.4b's branch.
 
 ## Verify
 
