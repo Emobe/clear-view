@@ -1,9 +1,10 @@
-//! On-screen outlines for the dev examples (caret_probe, caret_events): one small click-through,
-//! topmost, never-activated window per slot, sized to its outline and moved with it, black made
-//! transparent with a colour key. Slots: 0 red (gui), 1 green (msaa), 2 blue (uia), 3 yellow
-//! (focus rectangle). Nothing covers the whole monitor: a topmost window that does makes the
-//! shell treat the monitor as running a full-screen app and drop the taskbar below other
-//! windows. The windows run on their own thread and message loop (a UIA thread must not own
+//! On-screen outlines for the dev examples (caret_probe, caret_events, hover_probe): one small
+//! click-through, topmost, never-activated window per slot, sized to its outline and moved with
+//! it, black made transparent with a colour key. Slots: 0 red (gui), 1 green (msaa), 2 blue
+//! (uia), 3 yellow (focus rectangle); hover_probe (roadmap 11.1) uses 1 for the element under the
+//! pointer, 2 for the word and 3 for the line. Nothing covers the whole monitor: a topmost window
+//! that does makes the shell treat the monitor as running a full-screen app and drop the taskbar
+//! below other windows. The windows run on their own thread and message loop (a UIA thread must not own
 //! windows, ADR 0003); callers hand over rectangles and a relayout is posted when they change.
 //!
 //! Included with `#[path]` by each example; Cargo does not build `examples/common/` on its own.

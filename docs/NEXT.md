@@ -1,10 +1,10 @@
 # Next
 
 State: ready
-Item: 10.5 (you) App list run. Tester build, next minor tag. Feedback into docs/FEEDBACK.md.
+Item: 11.2 (you) Run the pointer probe in the app list. Record results in docs/prototypes/pointer-text.md.
 Branch: none
-ADR: 0021
-Last approved: 10.4c, step/10.4c-caret-echo-platform, 2026-12-21
+ADR: none
+Last approved: 11.1, step/11.1-hover-probe, 2026-12-21
 Stacking: off
 Integration branch: none
 
@@ -14,6 +14,10 @@ Nothing waiting. Hand tests still owed for 9.6c2, 9.6c3, 9.7, 9.8a and 9.8b2 are
 
 ## Notes
 
+- 11.1 built (2026-12-21): new dev-only example `crates/cv-platform-win/examples/hover_probe.rs` (`test = true`, 10 unit tests: rest detection, the two-element password rule, hit, caps, control type names, empty rects). No app, crate or dependency change. Smoke-run here over a full-screen SDL window: element and MSAA lines print, `text none (no Text pattern up to the root)`, `ElementFromPointBuildCache` 45 to 90 ms there. Text over Notepad and Brave needs your run. Results go in docs/prototypes/pointer-text.md at 11.2 (not created yet). Approved 2026-12-21 with no notes; PR #129 not merged yet.
+- For 11.2: `cargo run -p cv-platform-win --example hover_probe > probe-11.1.txt` across the app list; the 11.1 Verify cases (Notepad word and blank space, a Brave paragraph and link, Explorer, taskbar, Start, a password field, admin Notepad, clear-view docked over the panel and the pan area, a scaled monitor, fast movement) are the starting list. Use test text; the log holds what is under the pointer.
+
+- 10.5 (you) recorded done on 2026-12-21 by your /flow:approve 10.5, with no notes: no feedback written down, and no tag after v0.1.0 found locally or on GitHub. 11.1 is a dev-only probe (Phase 11, mouse echo); 11.3 is the ADR for mouse echo.
 - Holding an arrow key (your test of 10.4c, 2026-12-21): only the line where you let go is spoken. Key repeat sends a stroke about every 33 ms, each passes the gate and is read, and each `Kind::Caret` utterance cuts off the last (ADR 0013, 0021) before the voice has started. Your decision: keep it. Possible later feature, as a setting: a caret utterance is not cut by another caret move until it has played a short time (about 300 ms), so holding a key gives the start of each line (option 2), or a speaking caret line is never cut and only the newest move waits (option 3). Either changes ADR 0021's "each move cuts off the last" and needs a new ADR; not planned.
 - 10.4c built (2026-12-21, ADR 0021): keys.rs `classify` takes `WantedKeys { chars, nav }` and builds `NavKey { key, ctrl, shift }` (`Mods` gains `shift`); Alt, the Windows key and AltGr with a navigation key stay `Shortcut`. With characters not wanted, every stroke that needs no translation (navigation, Tab, Enter, Escape, Backspace, Delete, shortcuts) is still forwarded so the gate keeps its barriers, and nothing is translated (your approval of reading 1). app's `KeyFlags` replaces `typing_wanted`. The focus thread runs the gate while `nav_keys_wanted()`, resets it when (chars, nav) changes, calls `set_caret_reads(caret_echo_on())`, and on `GateStep::caret` runs focus/caret_text.rs (one cached read; `IsPassword` false in the same call, Edit or a Document with `ValueIsReadOnly` false, unknown read-only counts as read-only (reading 2), same pid, `isActive` where TextPattern2 answers; `GetText` capped at `CARET_LINE_MAX` + 1). A timeout marks the window hung. cv-tts's event path passes `tts_caret_echo` (approved). Panel checkbox "Speak caret moves" under Typing echo.
 - 10.4b built (2026-12-21), cv-core only (ADR 0021): `NavKey { key: NavKeyName, ctrl, shift }` in `StrokeKey::Navigation` and `TypedKey::Navigation`; `NavKey::unit()` gives `CaretUnit` by ADR 0021's table (Shift and Ctrl+Shift nothing; Ctrl+Page Up and Ctrl+Page Down nothing, your decision at plan review). The gate keeps a second barrier, `hard` (the newest opened by a non-navigation key), which alone holds navigation strokes; `TypingGate::set_caret_reads` (off by default, kept across `reset`) makes a passed navigation stroke with a unit set `GateStep::caret` to a `CaretRead { at, app, unit }`, the last per poll. `CoreEvent::CaretText { at, app, unit, text: HiddenText }` (no text in `Debug` or `describe`); the `Tracker` ignores it. `wording::caret_text`, `CARET_LINE_MAX` 300, `BLANK`. `AppState::tts_caret_echo` (default true, saved), `caret_echo_on()`, `nav_keys_wanted()`. `SpeechSettings::caret_echo`; `utterances_for` speaks `CaretText` as `Kind::Caret`.

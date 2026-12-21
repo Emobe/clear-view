@@ -20,3 +20,8 @@ test = true
 [[example]]
 name = "focus_probe"
 test = true
+
+# Dev-only (roadmap 11.1). `test = true` so the rest and password helpers' unit tests run.
+[[example]]
+name = "hover_probe"
+test = true
