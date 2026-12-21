@@ -1,6 +1,6 @@
 # Next
 
-State: in-progress
+State: awaiting-approval
 Item: B-002 The inner dialog read leaks each runtime id array
 Branch: fix/B-002-inner-runtime-id-leak
 ADR: 0018 (the inner dialog key); Accepted, unchanged by this fix
@@ -16,7 +16,12 @@ Integration branch: integration/bugs
 
 ## Verify
 
-Nothing waiting.
+### B-002
+
+1. By reading: crates/cv-platform-win/src/focus/inner.rs `runtime_id` now passes its `VARIANT` to `take_int_array`, which calls `VariantClear` after reading, as hover/read.rs `runtime_id` does. The unit tests `take_int_array_reads_and_clears` and `take_int_array_wrong_shape_is_none_and_cleared` check the variant is `VT_EMPTY` after.
+2. Optional, debug build, speech on, `CV_FOCUS_LOG=1`: open a XAML prompt (for example a confirmation in Settings) and Tab around in it. The `[focus]` lines name the inner dialog as before, and clear-view.exe's private bytes do not climb steadily over a few minutes of this.
+3. Speech off: no `[focus]` lines; the magnifier behaves as before.
+4. `cargo run -p app --no-default-features`: the overlay works, no `[tts]`, `[focus]` or `[keys]` lines.
 
 ## Notes
 
