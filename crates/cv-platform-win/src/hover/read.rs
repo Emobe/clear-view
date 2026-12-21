@@ -35,7 +35,7 @@ use windows::{
     core::{Interface, Result},
 };
 
-use super::map::{self, Guarded, HOVER_WALK, Outcome, Pick, Plan, RANGE_CHILDREN_MAX, RangeFacts};
+use super::map::{self, Guarded, HOVER_WALK, NoText, Outcome, Pick, Plan, RANGE_CHILDREN_MAX, RangeFacts, Why};
 use crate::{
     caret::{UIA_TIMEOUT_MS, exe_name},
     focus::map::{is_hung, uia_role},
@@ -176,22 +176,30 @@ fn read_uia(
     // The element spoken when there is no text to speak: the one under the point, unless the range
     // guard refused a range and picked another (ADR 0024 step 5).
     let mut element = element;
+    // Why no text was spoken, for the log when the element says nothing too (B-006a).
+    let mut no_text = NoText::NoPattern;
 
-    if let Some(holder) = find_holder(reader, &element)?
-        && map::text_allowed(point_password, holder.password)
-    {
-        match text_at(reader, &holder, p, unit)? {
-            // Blank space: `RangeFromPoint` gave the nearest text, which is not under the pointer.
-            TextAt::Blank => return Ok(Read::nothing(Outcome::Nothing, exe)),
-            TextAt::Text(text, rect) if !wording::pointer_text_is_blank(&text) => {
-                let key = map::text_key(holder.id.as_deref(), rect, &text);
-                let target = PointerTarget::Text { unit, text: HiddenText(text) };
-                return Ok(Read { outcome: Outcome::Text, exe, found: Some(Found { app, target, key }) });
+    if let Some(holder) = find_holder(reader, &element)? {
+        if map::text_allowed(point_password, holder.password) {
+            match text_at(reader, &holder, p, unit)? {
+                // Blank space: `RangeFromPoint` gave the nearest text, which is not under the pointer.
+                TextAt::Blank { rects } => return Ok(Read::nothing(Outcome::Nothing(Why::Blank { rects }), exe)),
+                TextAt::Text(text, rect) if !wording::pointer_text_is_blank(&text) => {
+                    let key = map::text_key(holder.id.as_deref(), rect, &text);
+                    let target = PointerTarget::Text { unit, text: HiddenText(text) };
+                    return Ok(Read { outcome: Outcome::Text, exe, found: Some(Found { app, target, key }) });
+                }
+                // Only spaces, line ends or an object character: an image in a page says its name.
+                TextAt::Text(..) => no_text = NoText::BlankText,
+                TextAt::Refused(picked) => {
+                    no_text = NoText::Refused;
+                    if let Some(picked) = picked {
+                        element = picked;
+                    }
+                }
             }
-            // Only spaces, line ends or an object character: an image in a page says its name.
-            TextAt::Text(..) => {}
-            TextAt::Refused(Some(picked)) => element = picked,
-            TextAt::Refused(None) => {}
+        } else {
+            no_text = NoText::Refused;
         }
     }
     let password = cached_password(&element);
@@ -203,7 +211,7 @@ fn read_uia(
     // An unnamed element says nothing (ADR 0022); cv-core's wording is the one place that says
     // which ones.
     if wording::pointer_text(&target, Verbosity::Normal).is_empty() {
-        return Ok(Read::nothing(Outcome::Nothing, exe));
+        return Ok(Read::nothing(Outcome::Nothing(Why::Unnamed { role, text: no_text }), exe));
     }
     Ok(Read { outcome: Outcome::Element, exe, found: Some(Found { app, target, key }) })
 }
@@ -252,8 +260,8 @@ fn find_holder(
 
 /// What the range at the point gave.
 enum TextAt {
-    /// No rectangle of the unit contains the point.
-    Blank,
+    /// No rectangle of the unit contains the point; `rects` is how many it had (for the log).
+    Blank { rects: usize },
     /// The unit's text and the rectangle of it that contains the point.
     Text(String, ScreenRect),
     /// The range guard refused it (ADR 0024); the element to speak instead, if one was picked.
@@ -281,7 +289,7 @@ fn text_at(
     timed(|| unsafe { range.ExpandToEnclosingUnit(text_unit) })?;
     let rects = timed(|| bounding_rects(&range))?;
     let Some(rect) = map::hit(&rects, p) else {
-        return Ok(TextAt::Blank);
+        return Ok(TextAt::Blank { rects: rects.len() });
     };
     let guard = guard(reader, &range, holder)?;
     if !map::range_allowed(&guard.facts) {

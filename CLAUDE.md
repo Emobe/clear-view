@@ -67,7 +67,7 @@ Performance: `CV_PERF=1` makes the app print a `[perf]` line a second; `scripts/
 
 Tracking: `CV_TRACK_LOG=1` makes the caret thread log every event it publishes (`[caret] published …`) and the magnifier log every event it drains and every tracking decision (`[track] …`, roadmap 4.8a). The `[caret] <source> in <exe>` line always gives the rectangle.
 
-Mouse echo: `CV_HOVER_LOG=1` makes the hover thread print one `[hover]` line per rest: the outcome (text, element, none, own, hung, timed out, error, stale), the unit, the program and the ms. Never text or names.
+Mouse echo: `CV_HOVER_LOG=1` makes the hover thread print one `[hover]` line per rest: the outcome (text, element, none, own, hung, timed out, error, stale), the unit, the program, the point, for `none` why (`blank (N rects)`, or `unnamed <Role> (no text pattern | text refused | blank text)`), `fg ours` when the foreground window is ours (B-006a), and the ms. Never text or names.
 
 ### Gate before every PR
 
