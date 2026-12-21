@@ -1,6 +1,6 @@
 # Next
 
-State: ready
+State: in-progress
 Item: B-003 Mouse echo reads text inside a password field in Brave
 Branch: fix/B-003-hover-password-range
 ADR: 0024 (Accepted 2026-12-21 by your /flow:approve 0024; supersedes in part 0022 step 4 and 0023's "0022 step 4 is unchanged")
@@ -8,23 +8,13 @@ Last approved: 11.4b, step/11.4b-mouse-echo-wiring, 2026-12-21 (PR #132 merged)
 Stacking: off
 Integration branch: none
 
-## Decision needed
+## Plan (approved 2026-12-21)
 
-Mouse echo can read text from a password field when neither the element under the pointer nor the Text element above it is that field. ADR 0022 step 4 checks only those two, so the ADR needs to say which other elements must say `IsPassword` false before any word or line is read, and what counts as "can't tell".
-
-## Options seen
-
-- **E1. The range's enclosing element.** After `ExpandToEnclosingUnit`, one `GetEnclosingElementBuildCache` (IUIAutomationTextRange3, Windows 10 1703+) with `IsPassword` cached. It must say false, and so must every control-view parent up to the Text element (at most `HOVER_WALK`). If the Text element isn't reached, that is "can't tell" and no text is read. Cost: one or more calls per text rest. Gap: a Line range, or a word that crosses an element edge, encloses "PIN ••••••" inside a common parent (the Document), so E1 alone still passes in Line mode.
-- **E2. E1 plus the range's children.** `GetChildren` on the expanded range gives the elements wholly inside it. Any of them that doesn't say `IsPassword` false: no text. This covers Line mode and words that cross element edges. Cost: one more call, and the children need `IsPassword`, which takes a cache or one call per child.
-- **E3. Text only when the element under the point is the Text element itself** (or its only text child). This is the simplest, but in Brave words stop being read wherever the element under the pointer is a child of the Document, which is everywhere on a page.
-- Whichever option is chosen, ADR 0022 step 4 and ADR 0023's "0022 step 4 is unchanged" need superseding in part. Invariant 9 is involved. `hover_probe` should print the same checks, so 11.5's run can show them.
-
-ADR 0024 (proposed 2026-12-21) recommends E2: after the hit test and before `GetText`, cast the range to `IUIAutomationTextRange3`, check the enclosing element's chain up to the Text element (reusing `find_holder`'s path), then the range's children (cap 16) and a `FindFirstBuildCache` for `IsPassword` true under each. Refused text falls to element mode with the password field whose rectangle holds the point. Least sure: that the `IUIAutomationTextRange3` cast works in Notepad and Brave, and Brave's enclosing element for ordinary words; the ADR's stop condition covers both.
+ADR 0024 option E2 in crates/cv-platform-win/src/hover/: `find_holder` records its path; `text_at` runs the range guard (cast to `IUIAutomationTextRange3`, enclosing chain up to the holder or joined to the path, children capped at 16, `FindFirstBuildCache` for `IsPassword` true under each) after the hit test and before `GetText`; a refusal falls to the element `refusal_pick` chooses. Pure rules in map.rs (`range_allowed`, `refusal_pick`, `chain_join`) with tests. `hover_probe` gets the same guard per unit and one `guard` line per rest. CLAUDE.md hover line and Invariant 9 note updated.
 
 ## Resume
 
-- ADR 0024 accepted by your /flow:approve 0024 on 2026-12-21.
-- Then /flow:step B-003: the code is in crates/cv-platform-win/src/hover/read.rs (`read_uia`, `find_holder`, `text_at`) and map.rs (`text_allowed`, new `range_allowed`, `refusal_pick` and their tests), with the same check and a `guard` line in examples/hover_probe.rs.
+- Check `git log` on this branch for what is committed; continue the plan above.
 - The bug's Repro is the test: Brave with `<label>PIN <input type="password" value="secret"></label>`, rests on the field in Word and Line. Nothing is spoken but "PIN, password edit".
 - 11.5 (yours) stays open until B-003 is fixed. Also still unchecked from 11.4b: an admin Notepad, desktop icons, the voice heard, the panel's selector and slider.
 
