@@ -3,7 +3,7 @@
 State: blocked-on-adr
 Item: B-003 Mouse echo reads text inside a password field in Brave
 Branch: fix/B-003-hover-password-range
-ADR: none yet (changes ADR 0022 step 4, which ADR 0023 left unchanged)
+ADR: 0024 (Proposed, on this branch; supersedes in part 0022 step 4 and 0023's "0022 step 4 is unchanged")
 Last approved: 11.4b, step/11.4b-mouse-echo-wiring, 2026-12-21 (PR #132 merged)
 Stacking: off
 Integration branch: none
@@ -19,10 +19,12 @@ Mouse echo can read text from a password field when neither the element under th
 - **E3. Text only when the element under the point is the Text element itself** (or its only text child). This is the simplest, but in Brave words stop being read wherever the element under the pointer is a child of the Document, which is everywhere on a page.
 - Whichever option is chosen, ADR 0022 step 4 and ADR 0023's "0022 step 4 is unchanged" need superseding in part. Invariant 9 is involved. `hover_probe` should print the same checks, so 11.5's run can show them.
 
+ADR 0024 (proposed 2026-12-21) recommends E2: after the hit test and before `GetText`, cast the range to `IUIAutomationTextRange3`, check the enclosing element's chain up to the Text element (reusing `find_holder`'s path), then the range's children (cap 16) and a `FindFirstBuildCache` for `IsPassword` true under each. Refused text falls to element mode with the password field whose rectangle holds the point. Least sure: that the `IUIAutomationTextRange3` cast works in Notepad and Brave, and Brave's enclosing element for ordinary words; the ADR's stop condition covers both.
+
 ## Resume
 
-- Run /flow:adr B-003, review the ADR on this branch, then /flow:approve with its number.
-- Then /flow:step B-003: the code is in crates/cv-platform-win/src/hover/read.rs (`read_uia`, `text_at`) and map.rs (`text_allowed` and its tests), with the same check added to examples/hover_probe.rs.
+- Review ADR 0024 on this branch, then /flow:approve 0024 (or set Status: Rejected yourself).
+- Then /flow:step B-003: the code is in crates/cv-platform-win/src/hover/read.rs (`read_uia`, `find_holder`, `text_at`) and map.rs (`text_allowed`, new `range_allowed`, `refusal_pick` and their tests), with the same check and a `guard` line in examples/hover_probe.rs.
 - The bug's Repro is the test: Brave with `<label>PIN <input type="password" value="secret"></label>`, rests on the field in Word and Line. Nothing is spoken but "PIN, password edit".
 - 11.5 (yours) stays open until B-003 is fixed. Also still unchecked from 11.4b: an admin Notepad, desktop icons, the voice heard, the panel's selector and slider.
 
