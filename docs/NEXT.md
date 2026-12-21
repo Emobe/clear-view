@@ -1,6 +1,6 @@
 # Next
 
-State: in-progress
+State: awaiting-approval
 Item: B-006a The first mouse echo rest after turning the magnifier on gives nothing: log why a rest says none
 Branch: fix/B-006a-hover-none-reason
 ADR: 0022 (mouse echo, its log line); Accepted, unchanged (the line keeps "never text or names")
@@ -15,7 +15,15 @@ Integration branch: integration/bugs
 
 ## Verify
 
-Nothing waiting.
+### B-006a
+
+A diagnostic run: send Claude the lines it asks for, then /flow:step B-006b plans the fix from them.
+
+1. Debug build, from a terminal: `$env:CV_HOVER_LOG=1; $env:CV_FOCUS_LOG=1; cargo run`. Speech on, mouse echo Word, Notepad with text, magnifier off. Rest on a word with the magnifier off first: the line reads like `[hover] text (word) in Notepad.exe at 194,152, 9 ms` (the point, no text).
+2. The B-006 repro, docked top: Ctrl+Alt+Shift+Z, then rest on a word. Copy the `[hover]` lines and any `[focus] foreground event` lines from the toggle onward. A `none` now says `blank (N rects)` or `unnamed <Role> (...)`; `fg ours` means our window had the foreground at that rest.
+3. The same in fullscreen. Then toggle off with Ctrl+Alt+Shift+Z and copy the `[focus]` lines that follow (B-007 was seen there).
+4. Speech off: no `[hover]` lines; the magnifier behaves as before.
+5. `cargo run -p app --no-default-features`: the overlay works, no `[hover]`, `[tts]` or `[focus]` lines.
 
 ## Notes
 
