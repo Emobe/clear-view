@@ -1,16 +1,18 @@
 # Next
 
-State: awaiting-approval
-Item: 12.2a `read_probe`, dev only: paragraph and line chunks, the password guard, `Move` to the end, visible ranges and the start point, with ms, per app. (you) run it.
-Branch: step/12.2a-read-probe
-ADR: 0028 (Accepted 2026-12-21; the guard is 0024's)
-Last approved: 11.5 (owner task), 2026-12-21
+State: ready
+Item: 12.2b cv-core: the reading events, `reading` (sentences, clean text, `Session`), the queue's reading session, wording, `Action::ReadToggle`. Unit tests, no Windows code.
+Branch: none
+ADR: 0028 (Accepted 2026-12-21)
+Last approved: 12.2a, step/12.2a-read-probe, 2026-12-21
 Stacking: off
 Integration branch: none
 
 ## Resume
 
 - 12.2a: plan approved 2026-12-21. New dev-only example crates/cv-platform-win/examples/read_probe.rs, nothing in the app. Ctrl+Alt+Shift+R (registered by the probe) reads the focused document once. Verify run by Claude at your request on 2026-12-21: all 7 cases as expected, the stop condition passes; results in docs/prototypes/reading.md (its "For 12.2b and 12.2c" lists what ADR 0028 doesn't cover). Case 7: both builds started with speech off, the magnifier went on and off, exit code 0, system cursor shown, settings.json unchanged; nobody looked at the picture. The next build item is 12.2b (cv-core).
+- 12.2a approved by your /flow:approve 12.2a on 2026-12-21, with no notes (PR #141).
+- Before 12.2b: 12.2a's results show what ADR 0028 doesn't cover (docs/prototypes/reading.md, "For 12.2b and 12.2c"). An 8-line chunk can end in the middle of a sentence, which 12.2b's `Session` has to join, and the first press in a new browser window finds nothing, which may need a retry. If ADR 0028 has to change for these, that needs a new ADR first. The rest (guard limit, visible ranges, Line steps) is 12.2c's.
 - Gaps in ADR 0028 the probe measures and does not decide: the guard's walk limit up to the Text element (0024 says 8, 0028 nothing); how the text before the start point is read to find the sentence's start; a password control on the way up from the focused element. Raise them before 12.2c.
 - 12.1: three ADRs proposed on 2026-12-21, one per decision. 0028 reading (a reader thread, one sentence at a time, R starts, pauses and resumes, the app's caret is never moved, Notepad then Brave and Edge). 0029 stepping keys (one unit setting; Ctrl+Alt+Shift+Left, Right and U). 0030 following and highlighting (engine word events mapped to UIA ranges, the caret's tracking rules, the mark drawn in the shader). Accepted by your /flow:approve 0028 0029 0030 on 2026-12-21 and merged (PR #140). 12.1 itself is decided by them.
 - B-005 approved and merged 2026-12-21 (ADR 0026, PR #139): mouse echo speaks the value of an Edit with no Text pattern, so Explorer's file names and cells are read.
@@ -22,21 +24,7 @@ Integration branch: none
 
 ## Verify
 
-Close clear-view first (the probe registers its R chord). Use test text: the log holds the documents' text. Then:
-
-`cargo run -p cv-platform-win --example read_probe > probe-12.2a.txt`
-
-For each case focus the program, press Ctrl+Alt+Shift+R once and keep that window in front until the terminal says "block done" (up to about a minute on a long document).
-
-1. Notepad, several paragraphs, a wrapped line and blank lines, the caret in the middle of a paragraph: `start -> caret`, `para` is one paragraph ("part of the document"), the guard says allowed, `chars` says MATCH, `walk` reached the document's end.
-2. Notepad, a file of several thousand lines, then one paragraph over 2000 characters: `walk` never says STUCK (a "time limit" on the long file is a result, not a failure).
-3. Brave, an article: click on blank page space, press; then Tab to a link, press. `elem` is a Document both times and ordinary paragraphs are allowed. The part after "with 8 steps" says whether hover's limit would refuse them.
-4. Brave, a password field with test text typed in: `<withheld: password>`, no text and no length.
-5. Edge on the same article, and Explorer's address bar.
-6. Windows Terminal: "no Edit or Document with a Text pattern".
-7. The app is unchanged: clear-view with speech off, then `cargo run -p app --no-default-features`; both behave as before.
-
-ADR 0028's stop condition: raise the ADR again if Notepad's `para` says WHOLE DOCUMENT and `line` FAILS, or the guard refuses ordinary Notepad or Brave paragraphs.
+None.
 
 ## Notes
 
