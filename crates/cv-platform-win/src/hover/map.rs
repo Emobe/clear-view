@@ -1,9 +1,14 @@
-//! The hover thread's pure rules (ADR 0022, 0023, 0024): the read plan, the hung root, the
-//! password mark, the range guard, the hit test, the keys, the stale check and the log line. No Windows calls, so all of it
-//! is unit-tested.
+//! The hover thread's pure rules (ADR 0022, 0023, 0024, 0025, 0027): the read plan, the hung root, the
+//! password mark, the range guard, the IAccessible2 rules, the hit test, the keys, the stale check
+//! and the log line. No Windows calls, so all of it is unit-tested.
 
 use cv_core::{PointerUnit, Role, ScreenPoint, ScreenRect, focus::value_allowed, wording::CARET_LINE_MAX};
+use windows::Win32::{
+    System::Variant::{VT_EMPTY, VT_I4},
+    UI::WindowsAndMessaging::{CHILDID_SELF, STATE_SYSTEM_PROTECTED},
+};
 
+use super::ia2_iface::{IA2_TEXT_BOUNDARY_LINE, IA2_TEXT_BOUNDARY_WORD};
 use crate::focus::map::key_of;
 
 /// How far the pointer may move from where it stopped and still be resting, in physical pixels on
@@ -137,6 +142,106 @@ pub(super) fn refusal_pick(
     found.iter().position(|r| holds(*r)).map(Pick::Found)
 }
 
+/// Root window classes whose text is read through IAccessible2 when UI Automation finds no Text
+/// element (ADR 0025): LibreOffice.
+pub(super) const IA2_CLASSES: &[&str] = &["SALFRAME"];
+
+/// The object character: an embedded object, perhaps a form field (ADR 0025 step 7).
+const OBJECT_CHAR: char = '\u{FFFC}';
+
+/// Whether a root window of class `class` is read through IAccessible2 (ADR 0025).
+pub(super) fn ia2_class(class: &str) -> bool {
+    IA2_CLASSES.contains(&class)
+}
+
+/// What the IAccessible2 chain check found (ADR 0025 step 4): `accState` of the object under the
+/// point and each `accParent` up to and including the first with role document, innermost first
+/// (`None` when unreadable), and whether that document was reached within `HOVER_WALK` steps.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(super) struct Ia2Facts {
+    pub(super) states: Vec<Option<u32>>,
+    pub(super) reached: bool,
+}
+
+/// IAccessible2 text may be read only when the chain reached the document and every state on it
+/// was read and has no `STATE_SYSTEM_PROTECTED` (ADR 0025 step 6). "Can't tell" counts as a
+/// password, so the default (nothing known) refuses.
+pub(super) fn ia2_allowed(facts: &Ia2Facts) -> bool {
+    facts.reached
+        && !facts.states.is_empty()
+        && facts.states.iter().all(|s| s.is_some_and(|s| s & STATE_SYSTEM_PROTECTED == 0))
+}
+
+/// The chain check (ADR 0027), run before any character is asked for: a chain that never reached
+/// a document is not document text (a menu, the status bar), `NotDocument`; one that reached it
+/// but is not [`ia2_allowed`] is `Refused`.
+pub(super) fn ia2_chain_check(facts: &Ia2Facts) -> Result<(), Ia2Miss> {
+    if !facts.reached {
+        Err(Ia2Miss::NotDocument)
+    } else if !ia2_allowed(facts) {
+        Err(Ia2Miss::Refused)
+    } else {
+        Ok(())
+    }
+}
+
+/// Whether the child `AccessibleObjectFromPoint` gave means the object itself (ADR 0027): an
+/// empty variant, which LibreOffice 25.2 and later leave when nothing smaller is under the
+/// point, or `VT_I4` with `CHILDID_SELF`. `vt` is the variant's type and `value` its `lVal`.
+pub(super) fn ia2_child_is_self(vt: u16, value: i32) -> bool {
+    vt == VT_EMPTY.0 || (vt == VT_I4.0 && value == CHILDID_SELF as i32)
+}
+
+/// The `IA2TextBoundaryType` for `unit`.
+pub(super) fn ia2_boundary(unit: PointerUnit) -> i32 {
+    match unit {
+        PointerUnit::Word => IA2_TEXT_BOUNDARY_WORD,
+        PointerUnit::Line => IA2_TEXT_BOUNDARY_LINE,
+    }
+}
+
+/// Text from `textAtOffset` holding an object character is refused (ADR 0025 step 7).
+pub(super) fn ia2_refuses_text(text: &str) -> bool {
+    text.contains(OBJECT_CHAR)
+}
+
+/// `textAtOffset` has no cap, so the text is cut to the unit's cap here (ADR 0025 step 7).
+pub(super) fn cut_to_cap(text: &str, unit: PointerUnit) -> String {
+    text.chars().take(text_cap(unit)).collect()
+}
+
+/// Why the IAccessible2 read gave no text (ADR 0025).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Ia2Miss {
+    /// `IsHungAppWindow` said the root is hung; nothing was asked.
+    Hung,
+    /// No object, a child id, no IAccessible2 or no `IAccessibleText`, or any COM error.
+    NoIa2,
+    /// The chain never reached a document: a menu or the status bar, not document text
+    /// (ADR 0027).
+    NotDocument,
+    /// No character under the point, or its extents do not contain the point: blank space in a
+    /// document.
+    NoChar,
+    /// The chain check or the object character refused it.
+    Refused,
+    /// The word or line was empty or only spaces and line ends.
+    BlankText,
+}
+
+impl Ia2Miss {
+    fn describe(self) -> &'static str {
+        match self {
+            Self::Hung => "ia2 hung",
+            Self::NoIa2 => "ia2 none",
+            Self::NotDocument => "ia2 not document",
+            Self::NoChar => "ia2 no char",
+            Self::Refused => "ia2 refused",
+            Self::BlankText => "ia2 blank text",
+        }
+    }
+}
+
 /// The first of the unit's rectangles that contains `p`: `RangeFromPoint` gives the nearest text
 /// even over blank space, so no hit means nothing is under the pointer.
 pub(super) fn hit(rects: &[ScreenRect], p: ScreenPoint) -> Option<ScreenRect> {
@@ -169,15 +274,56 @@ pub(super) fn stale(
     moved_away(anchor, now) || before != after
 }
 
+/// Why a rest said nothing, for the `[hover]` line (B-006a). No text and no names.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Why {
+    /// No rectangle of the word or line contains the point; `rects` is how many it had.
+    Blank { rects: usize },
+    /// The element under the point has no name, so it says nothing; `text` is why no text was
+    /// spoken first.
+    Unnamed { role: Role, text: NoText },
+}
+
+/// Why an unnamed element had no text to speak instead.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum NoText {
+    /// No Text pattern on the element or within `HOVER_WALK` parents.
+    NoPattern,
+    /// A Text element was found, but the password check refused it (ADR 0022 step 4).
+    Refused,
+    /// The word or line was only spaces, line ends or an object character.
+    BlankText,
+    /// No Text element, and the IAccessible2 read gave nothing (ADR 0025).
+    Ia2(Ia2Miss),
+}
+
+impl Why {
+    fn describe(self) -> String {
+        match self {
+            Self::Blank { rects } => format!("blank ({rects} rects)"),
+            Self::Unnamed { role, text } => {
+                let text = match text {
+                    NoText::NoPattern => "no text pattern",
+                    NoText::Refused => "text refused",
+                    NoText::BlankText => "blank text",
+                    NoText::Ia2(miss) => miss.describe(),
+                };
+                format!("unnamed {role:?} ({text})")
+            }
+        }
+    }
+}
+
 /// What one rest came to, for the `[hover]` line.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Outcome {
-    /// The word or line under the pointer was published.
-    Text,
-    /// The element was published.
-    Element,
+    /// The word or line under the pointer was published; `via_ia2` when IAccessible2 gave it
+    /// (ADR 0025).
+    Text { via_ia2: bool },
+    /// The element was published; `ia2` is why IAccessible2 gave no text, when it was tried.
+    Element { ia2: Option<Ia2Miss> },
     /// Nothing to say: blank space, or an element with no name.
-    Nothing,
+    Nothing(Why),
     /// Our own window, or no window.
     Own,
     /// The root under the point is marked hung.
@@ -193,9 +339,9 @@ pub(super) enum Outcome {
 impl Outcome {
     pub(super) fn name(self) -> &'static str {
         match self {
-            Self::Text => "text",
-            Self::Element => "element",
-            Self::Nothing => "none",
+            Self::Text { .. } => "text",
+            Self::Element { .. } => "element",
+            Self::Nothing(_) => "none",
             Self::Own => "own",
             Self::Hung => "hung",
             Self::TimedOut => "timed out",
@@ -206,9 +352,16 @@ impl Outcome {
 }
 
 /// The `CV_HOVER_LOG` line: outcome, unit, program and ms. Never text or names.
-pub(super) fn log_line(outcome: Outcome, unit: PointerUnit, exe: &str, ms: u128) -> String {
+pub(super) fn log_line(outcome: Outcome, unit: PointerUnit, exe: &str, at: ScreenPoint, fg_ours: bool, ms: u128) -> String {
     let exe = if exe.is_empty() { "?" } else { exe };
-    format!("[hover] {} ({}) in {exe}, {ms} ms", outcome.name(), unit.name())
+    let why = match outcome {
+        Outcome::Nothing(why) => format!(", {}", why.describe()),
+        Outcome::Text { via_ia2: true } => ", via ia2".to_string(),
+        Outcome::Element { ia2: Some(miss) } => format!(", {}", miss.describe()),
+        _ => String::new(),
+    };
+    let fg = if fg_ours { ", fg ours" } else { "" };
+    format!("[hover] {} ({}) in {exe} at {},{}{why}{fg}, {ms} ms", outcome.name(), unit.name(), at.x, at.y)
 }
 
 #[cfg(test)]
@@ -419,9 +572,182 @@ mod tests {
 
     #[test]
     fn the_log_line_has_no_text() {
-        assert_eq!(log_line(Outcome::Text, PointerUnit::Word, "Notepad.exe", 12), "[hover] text (word) in Notepad.exe, 12 ms");
-        assert_eq!(log_line(Outcome::Own, PointerUnit::Line, "", 0), "[hover] own (line) in ?, 0 ms");
-        assert_eq!(Outcome::Nothing.name(), "none");
+        assert_eq!(
+            log_line(Outcome::Text { via_ia2: false }, PointerUnit::Word, "Notepad.exe", p(194, 152), false, 12),
+            "[hover] text (word) in Notepad.exe at 194,152, 12 ms"
+        );
+        assert_eq!(log_line(Outcome::Own, PointerUnit::Line, "", p(-5, 0), false, 0), "[hover] own (line) in ? at -5,0, 0 ms");
+        assert_eq!(Outcome::Nothing(Why::Blank { rects: 0 }).name(), "none");
         assert_eq!(Outcome::Stale.name(), "stale");
+    }
+
+    #[test]
+    fn log_line_none_blank() {
+        let none = Outcome::Nothing(Why::Blank { rects: 3 });
+        assert_eq!(
+            log_line(none, PointerUnit::Word, "Notepad.exe", p(238, 792), false, 9),
+            "[hover] none (word) in Notepad.exe at 238,792, blank (3 rects), 9 ms"
+        );
+    }
+
+    #[test]
+    fn log_line_none_unnamed() {
+        for (text, said) in
+            [(NoText::NoPattern, "no text pattern"), (NoText::Refused, "text refused"), (NoText::BlankText, "blank text")]
+        {
+            let none = Outcome::Nothing(Why::Unnamed { role: Role::Pane, text });
+            assert_eq!(
+                log_line(none, PointerUnit::Line, "Notepad.exe", p(1, 2), false, 4),
+                format!("[hover] none (line) in Notepad.exe at 1,2, unnamed Pane ({said}), 4 ms")
+            );
+        }
+    }
+
+    #[test]
+    fn log_line_has_point_and_foreground() {
+        assert_eq!(
+            log_line(Outcome::Element { ia2: None }, PointerUnit::Word, "explorer.exe", p(10, 20), true, 7),
+            "[hover] element (word) in explorer.exe at 10,20, fg ours, 7 ms"
+        );
+        let none = Outcome::Nothing(Why::Blank { rects: 1 });
+        assert_eq!(
+            log_line(none, PointerUnit::Word, "Notepad.exe", p(10, 20), true, 7),
+            "[hover] none (word) in Notepad.exe at 10,20, blank (1 rects), fg ours, 7 ms"
+        );
+    }
+
+    #[test]
+    fn ia2_class_is_salframe_only() {
+        assert!(ia2_class("SALFRAME"));
+        assert!(!ia2_class("Notepad"));
+        assert!(!ia2_class("salframe"));
+        assert!(!ia2_class(""));
+    }
+
+    fn ia2_facts(states: &[Option<u32>], reached: bool) -> Ia2Facts {
+        Ia2Facts { states: states.to_vec(), reached }
+    }
+
+    #[test]
+    fn ia2_allowed_when_clear_and_reached() {
+        // Focusable and read-only states don't matter; only PROTECTED does.
+        assert!(ia2_allowed(&ia2_facts(&[Some(0), Some(0x0010_0040)], true)));
+    }
+
+    #[test]
+    fn ia2_refuses_unknown_state() {
+        assert!(!ia2_allowed(&ia2_facts(&[Some(0), None], true)));
+    }
+
+    #[test]
+    fn ia2_refuses_protected_state() {
+        assert!(!ia2_allowed(&ia2_facts(&[Some(STATE_SYSTEM_PROTECTED | 0x40), Some(0)], true)));
+        assert!(!ia2_allowed(&ia2_facts(&[Some(0), Some(STATE_SYSTEM_PROTECTED)], true)));
+    }
+
+    #[test]
+    fn ia2_refuses_not_reached() {
+        assert!(!ia2_allowed(&ia2_facts(&[Some(0), Some(0)], false)));
+    }
+
+    #[test]
+    fn ia2_refuses_empty_chain() {
+        assert!(!ia2_allowed(&Ia2Facts::default()));
+        assert!(!ia2_allowed(&ia2_facts(&[], true)));
+    }
+
+    #[test]
+    fn ia2_child_is_self_for_empty_and_self() {
+        assert!(ia2_child_is_self(VT_EMPTY.0, 0));
+        assert!(ia2_child_is_self(VT_I4.0, 0));
+    }
+
+    #[test]
+    fn ia2_child_is_not_self_for_child_id_or_dispatch() {
+        assert!(!ia2_child_is_self(VT_I4.0, 3));
+        assert!(!ia2_child_is_self(windows::Win32::System::Variant::VT_DISPATCH.0, 0));
+    }
+
+    #[test]
+    fn ia2_chain_check_not_document_when_not_reached() {
+        assert_eq!(ia2_chain_check(&ia2_facts(&[Some(0), Some(0)], false)), Err(Ia2Miss::NotDocument));
+        // Not reached wins over a PROTECTED state: it is still not document text.
+        assert_eq!(ia2_chain_check(&ia2_facts(&[Some(STATE_SYSTEM_PROTECTED)], false)), Err(Ia2Miss::NotDocument));
+        assert_eq!(ia2_chain_check(&Ia2Facts::default()), Err(Ia2Miss::NotDocument));
+    }
+
+    #[test]
+    fn ia2_chain_check_refused_when_reached_but_protected_or_unknown() {
+        assert_eq!(ia2_chain_check(&ia2_facts(&[Some(STATE_SYSTEM_PROTECTED), Some(0)], true)), Err(Ia2Miss::Refused));
+        assert_eq!(ia2_chain_check(&ia2_facts(&[Some(0), None], true)), Err(Ia2Miss::Refused));
+    }
+
+    #[test]
+    fn ia2_chain_check_ok_when_reached_and_clear() {
+        assert_eq!(ia2_chain_check(&ia2_facts(&[Some(0), Some(0x40)], true)), Ok(()));
+    }
+
+    #[test]
+    fn log_line_ia2_not_document() {
+        assert_eq!(
+            log_line(
+                Outcome::Element { ia2: Some(Ia2Miss::NotDocument) },
+                PointerUnit::Word,
+                "soffice.bin",
+                p(5, 6),
+                false,
+                8
+            ),
+            "[hover] element (word) in soffice.bin at 5,6, ia2 not document, 8 ms"
+        );
+    }
+
+    #[test]
+    fn ia2_boundary_word_and_line() {
+        assert_eq!(ia2_boundary(PointerUnit::Word), 1);
+        assert_eq!(ia2_boundary(PointerUnit::Line), 4);
+    }
+
+    #[test]
+    fn ia2_refuses_object_character() {
+        assert!(ia2_refuses_text("a \u{FFFC} b"));
+        assert!(ia2_refuses_text("\u{FFFC}"));
+        assert!(!ia2_refuses_text("plain words "));
+    }
+
+    #[test]
+    fn ia2_text_is_cut_to_the_cap() {
+        let long = "é".repeat(400);
+        assert_eq!(cut_to_cap(&long, PointerUnit::Word).chars().count(), WORD_CAP);
+        assert_eq!(cut_to_cap(&long, PointerUnit::Line).chars().count(), CARET_LINE_MAX + 1);
+        assert_eq!(cut_to_cap("word ", PointerUnit::Word), "word ");
+    }
+
+    #[test]
+    fn log_line_text_via_ia2() {
+        assert_eq!(
+            log_line(Outcome::Text { via_ia2: true }, PointerUnit::Word, "soffice.bin", p(300, 400), false, 11),
+            "[hover] text (word) in soffice.bin at 300,400, via ia2, 11 ms"
+        );
+    }
+
+    #[test]
+    fn log_line_ia2_refused() {
+        assert_eq!(
+            log_line(
+                Outcome::Element { ia2: Some(Ia2Miss::Refused) },
+                PointerUnit::Line,
+                "soffice.bin",
+                p(5, 6),
+                false,
+                8
+            ),
+            "[hover] element (line) in soffice.bin at 5,6, ia2 refused, 8 ms"
+        );
+        let none = Outcome::Nothing(Why::Unnamed { role: Role::Pane, text: NoText::Ia2(Ia2Miss::NoIa2) });
+        assert_eq!(
+            log_line(none, PointerUnit::Word, "soffice.bin", p(5, 6), false, 8),
+            "[hover] none (word) in soffice.bin at 5,6, unnamed Pane (ia2 none), 8 ms"
+        );
     }
 }

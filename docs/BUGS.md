@@ -4,13 +4,6 @@ Recorded with /flow:bug, or by /flow:step when found outside the item being buil
 
 ## Open
 
-### B-004 Mouse echo says no words in LibreOffice Writer
-
-Found: 2026-12-21, during 11.5
-Severity: major
-Repro: LibreOffice Writer with a document open, speech on, mouse echo Word, rest on the text. Every rest gives `[hover] element` and only the window name is spoken once (42 characters), then nothing (same element key).
-Notes: UIA shows the document as a bare Window "SALFRAME" with no Text pattern. LibreOffice exposes text through IAccessible2/MSAA, not UIA. Major because Writer stands in for Word on the tester's machine.
-
 ### B-005 Mouse echo over a file name in File Explorer says "Name, edit"
 
 Found: 2026-12-21, during 11.5
@@ -41,6 +34,8 @@ Area: cv-platform-win `focus/dialog.rs` `MsaaSource::children` (ADR 0018)
 `children` fills a `Vec<VARIANT>` with `AccessibleChildren` and lets it drop. Each `VT_DISPATCH` child holds an `IDispatch` reference that the caller must release (Microsoft: "Clients must call the IUnknown::Release method for any IDispatch interfaces retrieved by this function"). The comment says "Dropping the VARIANTs releases the IDispatch pointers", but the Win32 `VARIANT` in windows 0.62.2 has no `Drop` (its fields are `ManuallyDrop`), so nothing is released. One COM reference leaks per child object on every MSAA dialog read, which keeps those objects alive in the target process too.
 
 Repro (by reading): crates/cv-platform-win/src/focus/dialog.rs, `MsaaSource::children`: no `VariantClear` on the `children` vector after the loop. By hand: with speech on, open and close a Win32 dialog (for example Notepad's Save changes prompt) many times and watch the handle and private byte counts of clear-view.exe grow.
+
+Note (2026-12-21, during B-004, by reading; not fixed or closed here): this may not be a leak. windows 0.62.2 has `impl Drop for VARIANT` calling `VariantClear` in `src/extensions/Win32/System/Variant.rs`, compiled when `Win32_System_Variant`, `Win32_System_Com` and `Win32_System_Ole` are all on, and the workspace Cargo.toml turns all three on. If so, dropping the vector does release the children, as the code's comment says. Check by a run or a unit test before fixing. The same applies to what B-002's entry says about `Drop`; its extra `VariantClear` is harmless.
 
 ## Fixed
 
@@ -73,3 +68,12 @@ Area: cv-platform-win `focus/inner.rs` `runtime_id` (ADR 0018)
 `runtime_id` takes the cached `UIA_RuntimeIdPropertyId` `VARIANT` from `GetCachedPropertyValue` and copies the integers out, but never calls `VariantClear`. In windows 0.62.2 the Win32 `VARIANT` has no `Drop`, so the `SAFEARRAY` it owns is never freed. It runs once per inner dialog read that has no window handle (XAML content), so the leak is a few bytes per focus change there, growing over a long session. The hover thread's copy of this read (11.4b, `hover/read.rs`) clears the variant.
 
 Repro (by reading): crates/cv-platform-win/src/focus/inner.rs `runtime_id`: the `VARIANT` returned by `GetCachedPropertyValue` goes out of scope with no `VariantClear`; compare `hover/read.rs` `runtime_id`. By hand: with speech on, move focus repeatedly inside a XAML prompt (for example Settings) for several minutes and watch the private bytes of clear-view.exe grow slowly.
+
+### B-004 Mouse echo says no words in LibreOffice Writer
+
+Found: 2026-12-21, during 11.5
+Fixed: 2026-12-21, on fix/B-004-libreoffice-mouse-echo
+Severity: major
+Repro: LibreOffice Writer with a document open, speech on, mouse echo Word, rest on the text. Every rest gives `[hover] element` and only the window name is spoken once (42 characters), then nothing (same element key).
+Notes: UIA shows the document as a bare Window "SALFRAME" with no Text pattern. LibreOffice exposes text through IAccessible2/MSAA, not UIA. Major because Writer stands in for Word on the tester's machine.
+Fix: ADR 0025 and 0027. Words and lines are read through IAccessible2 in LibreOffice 25.2 or newer; older versions still say only the window's name.

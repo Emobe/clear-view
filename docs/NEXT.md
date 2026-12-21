@@ -4,15 +4,18 @@ State: ready
 Item: 11.5 (you) App list run with mouse echo on, tester build, feedback into docs/FEEDBACK.md
 Branch: none
 ADR: none
-Last approved: B-002, fix/B-002-inner-runtime-id-leak, 2026-12-21
+Last approved: B-004, fix/B-004-libreoffice-mouse-echo, 2026-12-21
 Stacking: on
 Integration branch: integration/bugs
 
 ## Resume
 
-- B-003, B-001, B-002 and B-006a approved 2026-12-21. Merged: PRs #133, #135, #136. Still to merge before the 11.5 tester build: #137.
-- B-004 failed ADR 0025's stop condition: raise it again with /flow:adr B-004. B-005 passed but is stacked on fix/B-004, so PR #139 waits for it. Results in integration/bugs' NEXT.md.
+- B-004 approved 2026-12-21 (ADR 0025 and 0027, PR #138): mouse echo reads words and lines in LibreOffice 25.2 or newer. Claude's test run passed ADR 0027's stop condition; a password box in Writer was not tested (STATUS Works). To merge with /flow:merge 138. fix/B-006a is merged in here, so that also brings in PR #137.
+- PR #139 (B-005) is stacked on this branch: coded, merged in integration/bugs, awaiting your test.
+- B-003, B-001 and B-002 are approved and merged (PRs #133, #135, #136). B-006a is approved.
+- B-008 may not be a leak: windows 0.62.2 gives `VARIANT` a `Drop` (note in its entry). Check before fixing.
 - B-006 and B-007 stay open: during 11.5 run with `CV_HOVER_LOG=1` and `CV_FOCUS_LOG=1` and keep the lines if the first rest after turning the magnifier on says nothing.
+- 11.5 is yours: the app list run with mouse echo on (Word and Line), a tester build, feedback into docs/FEEDBACK.md (named by ROADMAP 1.8; it does not exist yet).
 
 ## Verify
 

@@ -25,6 +25,15 @@
 //!   A unit's text is printed only when its guard allows it.
 //! - `value`: the Value pattern's value of the element under the pointer.
 //! - `msaa`: `AccessibleObjectFromPoint` (name, role, state), for comparison as in 9.1.
+//! - `ia2`: only when the root window's class is LibreOffice's `SALFRAME` (ADR 0025, 0027): the
+//!   hover thread's IAccessible2 read, step by step. `IsHungAppWindow`,
+//!   `AccessibleObjectFromPoint` (the child: an empty variant or `CHILDID_SELF` is the object
+//!   itself), `QueryService` for `IAccessibleText`, the chain of MSAA role and state from the
+//!   object up to the first document and whether it was reached, then the chain check: `not
+//!   document` (not reached) or `refused` (an unreadable or `PROTECTED` state) ends the line
+//!   there, before anything is asked of the text. Otherwise `allowed`, `offsetAtPoint` and
+//!   whether that character's extents contain the pointer, the word and line from
+//!   `textAtOffset`, and ms. Words need LibreOffice 25.2 or newer.
 //! - `same`: whether the element and the word are the ones of the previous block.
 //!
 //! Passwords: text and values are printed only when the element under the pointer and the element
@@ -51,7 +60,12 @@ fn main() {
 
 #[cfg(windows)]
 mod probe {
-    use super::outline;
+    use super::{
+        ia2_iface::{
+            IA2_TEXT_BOUNDARY_LINE, IA2_TEXT_BOUNDARY_WORD, IAccessibleText, accessible_text,
+        },
+        outline,
+    };
     use std::{
         ffi::c_void,
         thread,
@@ -74,11 +88,12 @@ mod probe {
                     OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
                     QueryFullProcessImageNameW,
                 },
-                Variant::{VARENUM, VARIANT, VT_ARRAY, VT_I4, VariantClear},
+                Variant::{VARENUM, VARIANT, VT_ARRAY, VT_EMPTY, VT_I4, VariantClear},
             },
             UI::{
                 Accessibility::{
                     AccessibleObjectFromPoint, CUIAutomation8, GetRoleTextW, GetStateTextW,
+                    ROLE_SYSTEM_DOCUMENT,
                     IAccessible, IUIAutomation, IUIAutomation2, IUIAutomationCacheRequest,
                     IUIAutomationCondition, IUIAutomationElement, IUIAutomationTextPattern,
                     IUIAutomationTextRange, IUIAutomationTextRange3, IUIAutomationTreeWalker,
@@ -92,7 +107,7 @@ mod probe {
                 WindowsAndMessaging::{
                     CHILDID_SELF, GA_ROOT, GetAncestor, GetClassNameW, GetCursorPos,
                     GetPhysicalCursorPos, GetWindowTextW, GetWindowThreadProcessId,
-                    WindowFromPhysicalPoint,
+                    IsHungAppWindow, WindowFromPhysicalPoint,
                 },
             },
         },
@@ -116,6 +131,8 @@ mod probe {
     const MAX_TEXT: usize = 80;
     /// `STATE_SYSTEM_PROTECTED`, the MSAA way of saying "password".
     const STATE_PROTECTED: u32 = 0x2000_0000;
+    /// Root window classes read through IAccessible2 (ADR 0025), as the hover thread's.
+    const IA2_CLASSES: &[&str] = &["SALFRAME"];
 
     /// The units read at the pointer, with the caps of caret_probe 10.4a. A unit is read with one
     /// more character than its cap, so a cut shows.
@@ -464,6 +481,14 @@ mod probe {
         };
         println!("  value {value}   {}", ms(t.elapsed()));
         println!("  msaa  {msaa_text}");
+        let window = unsafe { WindowFromPhysicalPoint(pt) };
+        if !window.is_invalid() {
+            let root = unsafe { GetAncestor(window, GA_ROOT) };
+            let root = if root.is_invalid() { window } else { root };
+            if IA2_CLASSES.contains(&class_name(root).as_str()) {
+                println!("  ia2   {}", ia2_line(root, point));
+            }
+        }
 
         let holder_element = holder.ok().map(|h| h.element);
         println!(
@@ -1046,6 +1071,155 @@ mod probe {
         names.join(",")
     }
 
+    // ── IAccessible2 (ADR 0025, 0027) ──────────────────────────────────────────────────
+
+    /// The `ia2` line: the hover thread's IAccessible2 read, step by step, in ADR 0027's order.
+    /// Nothing is asked of the text unless the chain check allows it.
+    fn ia2_line(root: HWND, point: ScreenPoint) -> String {
+        let t = Instant::now();
+        if unsafe { IsHungAppWindow(root) }.as_bool() {
+            return format!("root hung, not asked   {}", ms(t.elapsed()));
+        }
+        let pt = POINT {
+            x: point.x,
+            y: point.y,
+        };
+        let mut acc: Option<IAccessible> = None;
+        let mut child = VARIANT::default();
+        if let Err(e) = unsafe { AccessibleObjectFromPoint(pt, &mut acc, &mut child) } {
+            return format!(
+                "{} (AccessibleObjectFromPoint)   {}",
+                describe(&e),
+                ms(t.elapsed())
+            );
+        }
+        // SAFETY: `vt` is always set.
+        let vt = unsafe { child.Anonymous.Anonymous.vt.0 };
+        let child_id = variant_i4(&child);
+        let _ = unsafe { VariantClear(&mut child) };
+        let Some(acc) = acc else {
+            return format!("no object   {}", ms(t.elapsed()));
+        };
+        if !ia2_child_is_self(vt, child_id.unwrap_or(0)) {
+            return format!(
+                "child {} (not self), not asked   {}",
+                child_id.map_or(format!("vt {vt}"), |c| c.to_string()),
+                ms(t.elapsed())
+            );
+        }
+        let Some(text) = accessible_text(&acc) else {
+            return format!("QueryService failed (no IAccessibleText)   {}", ms(t.elapsed()));
+        };
+        let (chain, states, reached) = ia2_chain(&acc);
+        let mut line = format!(
+            "QueryService ok  chain [{}] reached {}",
+            chain.join(" < "),
+            if reached { "yes" } else { "no" }
+        );
+        // The chain check, before anything is asked of the text (ADR 0027).
+        if !reached {
+            return format!("{line}  not document   {}", ms(t.elapsed()));
+        }
+        if !ia2_allowed(&states, reached) {
+            return format!("{line}  refused   {}", ms(t.elapsed()));
+        }
+        line.push_str("  allowed");
+        let offset = match text.offset_at_point(point.x, point.y) {
+            Ok(offset) => offset,
+            Err(e) => return format!("{line}  offset {}   {}", describe(&e), ms(t.elapsed())),
+        };
+        line.push_str(&format!("  offset {offset}"));
+        if offset < 0 {
+            return format!("{line} (no char)   {}", ms(t.elapsed()));
+        }
+        match text.character_extents(offset) {
+            Ok((x, y, w, h)) => {
+                let hit = point.x >= x && point.x < x + w && point.y >= y && point.y < y + h;
+                line.push_str(&format!(
+                    "  extents {x},{y} {w}x{h} hit {}",
+                    if hit { "yes" } else { "no" }
+                ));
+            }
+            Err(e) => line.push_str(&format!("  extents {}", describe(&e))),
+        }
+        for (name, boundary, cap) in [
+            ("word", IA2_TEXT_BOUNDARY_WORD, Unit::Word.cap()),
+            ("line", IA2_TEXT_BOUNDARY_LINE, Unit::Line.cap()),
+        ] {
+            line.push_str(&format!("  {name} {}", ia2_unit(&text, offset, boundary, cap)));
+        }
+        format!("{line}   {}", ms(t.elapsed()))
+    }
+
+    /// The MSAA chain from the object up to the first document (included), at most `WALK_MAX`
+    /// steps: "role state" for each, the states, and whether the document was reached.
+    fn ia2_chain(acc: &IAccessible) -> (Vec<String>, Vec<Option<u32>>, bool) {
+        let me = VARIANT::from(CHILDID_SELF as i32);
+        let (mut names, mut states) = (Vec::new(), Vec::new());
+        let mut current = acc.clone();
+        for step in 0..=WALK_MAX {
+            let state = unsafe { current.get_accState(&me) }
+                .ok()
+                .and_then(|v| variant_i4(&v))
+                .map(|s| s as u32);
+            states.push(state);
+            let role = unsafe { current.get_accRole(&me) }
+                .ok()
+                .and_then(|v| variant_i4(&v));
+            names.push(format!(
+                "{} {}",
+                role.map_or("?".into(), |r| role_text(r as u32)),
+                state.map_or("?".into(), state_names)
+            ));
+            let Some(role) = role else {
+                return (names, states, false);
+            };
+            if role as u32 == ROLE_SYSTEM_DOCUMENT {
+                return (names, states, true);
+            }
+            if step == WALK_MAX {
+                break;
+            }
+            let Some(parent) = unsafe { current.accParent() }
+                .ok()
+                .and_then(|d| d.cast::<IAccessible>().ok())
+            else {
+                break;
+            };
+            current = parent;
+        }
+        (names, states, false)
+    }
+
+    /// As the hover thread's `map::ia2_child_is_self` (ADR 0027): an empty child, which
+    /// LibreOffice 25.2 and later leave when nothing smaller is under the point, or `VT_I4` with
+    /// `CHILDID_SELF`, means the object itself.
+    fn ia2_child_is_self(vt: u16, value: i32) -> bool {
+        vt == VT_EMPTY.0 || (vt == VT_I4.0 && value == CHILDID_SELF as i32)
+    }
+
+    /// As the hover thread's `map::ia2_allowed`: the document reached, every state read and none
+    /// `PROTECTED`.
+    fn ia2_allowed(states: &[Option<u32>], reached: bool) -> bool {
+        reached
+            && !states.is_empty()
+            && states
+                .iter()
+                .all(|s| s.is_some_and(|s| s & STATE_PROTECTED == 0))
+    }
+
+    /// One unit from `textAtOffset`: offsets and quoted text, or what stopped it.
+    fn ia2_unit(text: &IAccessibleText, offset: i32, boundary: i32, cap: usize) -> String {
+        match text.text_at_offset(offset, boundary) {
+            Ok(Some((start, end, found))) if found.contains('\u{FFFC}') => {
+                format!("{start}..{end} <refused: object character>")
+            }
+            Ok(Some((start, end, found))) => format!("{start}..{end} {}", quote(&found, cap)),
+            Ok(None) => "S_FALSE (nothing)".into(),
+            Err(e) => describe(&e),
+        }
+    }
+
     // ── Windows ──────────────────────────────────────────────────────────────────
 
     fn window_line(hwnd: HWND) -> String {
@@ -1272,6 +1446,23 @@ mod probe {
 
         const REST: Duration = Duration::from_millis(300);
 
+        #[test]
+        fn ia2_child_is_self_follows_adr_0027() {
+            assert!(ia2_child_is_self(VT_EMPTY.0, 0));
+            assert!(ia2_child_is_self(VT_I4.0, 0));
+            assert!(!ia2_child_is_self(VT_I4.0, 3));
+            assert!(!ia2_child_is_self(9, 0), "VT_DISPATCH: a child object");
+        }
+
+        #[test]
+        fn ia2_allowed_follows_adr_0025() {
+            assert!(ia2_allowed(&[Some(0), Some(0x40)], true));
+            assert!(!ia2_allowed(&[Some(0), None], true));
+            assert!(!ia2_allowed(&[Some(STATE_PROTECTED), Some(0)], true));
+            assert!(!ia2_allowed(&[Some(0)], false));
+            assert!(!ia2_allowed(&[], true));
+        }
+
         fn p(x: i32, y: i32) -> ScreenPoint {
             ScreenPoint { x, y }
         }
@@ -1480,3 +1671,7 @@ mod probe {
 #[cfg(windows)]
 #[path = "common/outline.rs"]
 mod outline;
+
+#[cfg(windows)]
+#[path = "../src/hover/ia2_iface.rs"]
+mod ia2_iface;

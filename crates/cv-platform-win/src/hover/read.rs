@@ -6,8 +6,9 @@
 //! element (the element or at most `HOVER_WALK` control-view parents), the word or line at the
 //! point when both elements say `IsPassword` false, a rectangle of it contains the point and the
 //! range guard allows it (ADR 0024: the range's enclosing chain up to the Text element and its
-//! children say `IsPassword` false and hold no password field), else the element by name, role
-//! and password mark. Never a value.
+//! children say `IsPassword` false and hold no password field); with no Text element under a
+//! LibreOffice root, the word or line through IAccessible2 (ia2.rs, ADR 0025); else the element by
+//! name, role and password mark. Never a value.
 
 use std::time::Instant;
 
@@ -29,13 +30,18 @@ use windows::{
                 UIA_IsPasswordPropertyId, UIA_NamePropertyId, UIA_ProcessIdPropertyId, UIA_RuntimeIdPropertyId,
                 UIA_TextPatternId,
             },
-            WindowsAndMessaging::{GA_ROOT, GetAncestor, GetWindowThreadProcessId, WindowFromPhysicalPoint},
+            WindowsAndMessaging::{
+                GA_ROOT, GetAncestor, GetClassNameW, GetWindowThreadProcessId, WindowFromPhysicalPoint,
+            },
         },
     },
     core::{Interface, Result},
 };
 
-use super::map::{self, Guarded, HOVER_WALK, Outcome, Pick, Plan, RANGE_CHILDREN_MAX, RangeFacts};
+use super::{
+    ia2,
+    map::{self, Guarded, HOVER_WALK, Ia2Miss, NoText, Outcome, Pick, Plan, RANGE_CHILDREN_MAX, RangeFacts, Why},
+};
 use crate::{
     caret::{UIA_TIMEOUT_MS, exe_name},
     focus::map::{is_hung, uia_role},
@@ -124,7 +130,7 @@ pub(super) fn read(
     p: ScreenPoint,
     unit: PointerUnit,
 ) -> Read {
-    let (root, root_pid) = root_at(p);
+    let (root, root_pid, class) = root_at(p);
     *hung = map::clear_hung(*hung, root);
     match map::read_plan(root, root_pid, own_pid, *hung) {
         Plan::Own => return Read::nothing(Outcome::Own, String::new()),
@@ -134,7 +140,11 @@ pub(super) fn read(
     let Some(reader) = reader else {
         return Read::nothing(Outcome::Error, exe_name(root_pid));
     };
-    match read_uia(reader, own_pid, p, unit) {
+    // `read_plan` gave `Read`, so there is a root.
+    let Some(root_window) = root else {
+        return Read::nothing(Outcome::Own, String::new());
+    };
+    match read_uia(reader, own_pid, root_window, &class, p, unit) {
         Ok(read) => read,
         Err(Failed { hung: true }) => {
             *hung = root;
@@ -144,22 +154,27 @@ pub(super) fn read(
     }
 }
 
-/// The root window under `p` and its process. `None` when there is no window there.
-fn root_at(p: ScreenPoint) -> (Option<isize>, u32) {
+/// The root window under `p`, its process and its class name (`GetClassNameW`, a local call; for
+/// ADR 0025's class check). `None` when there is no window there.
+fn root_at(p: ScreenPoint) -> (Option<isize>, u32, String) {
     let window = unsafe { WindowFromPhysicalPoint(POINT { x: p.x, y: p.y }) };
     if window.is_invalid() {
-        return (None, 0);
+        return (None, 0, String::new());
     }
     let root = unsafe { GetAncestor(window, GA_ROOT) };
     let root = if root.is_invalid() { window } else { root };
     let mut pid = 0u32;
     unsafe { GetWindowThreadProcessId(root, Some(&mut pid)) };
-    (Some(root.0 as isize), pid)
+    let mut buf = [0u16; 64];
+    let len = unsafe { GetClassNameW(root, &mut buf) }.max(0) as usize;
+    (Some(root.0 as isize), pid, String::from_utf16_lossy(&buf[..len]))
 }
 
 fn read_uia(
     reader: &Reader,
     own_pid: u32,
+    root: isize,
+    class: &str,
     p: ScreenPoint,
     unit: PointerUnit,
 ) -> std::result::Result<Read, Failed> {
@@ -176,22 +191,48 @@ fn read_uia(
     // The element spoken when there is no text to speak: the one under the point, unless the range
     // guard refused a range and picked another (ADR 0024 step 5).
     let mut element = element;
+    // Why no text was spoken, for the log when the element says nothing too (B-006a).
+    let mut no_text = NoText::NoPattern;
+    // Why IAccessible2 gave no text, when it was tried (ADR 0025), for the log.
+    let mut ia2_miss: Option<Ia2Miss> = None;
 
-    if let Some(holder) = find_holder(reader, &element)?
-        && map::text_allowed(point_password, holder.password)
-    {
-        match text_at(reader, &holder, p, unit)? {
-            // Blank space: `RangeFromPoint` gave the nearest text, which is not under the pointer.
-            TextAt::Blank => return Ok(Read::nothing(Outcome::Nothing, exe)),
-            TextAt::Text(text, rect) if !wording::pointer_text_is_blank(&text) => {
-                let key = map::text_key(holder.id.as_deref(), rect, &text);
-                let target = PointerTarget::Text { unit, text: HiddenText(text) };
-                return Ok(Read { outcome: Outcome::Text, exe, found: Some(Found { app, target, key }) });
+    let holder = find_holder(reader, &element)?;
+    if holder.is_none() && map::ia2_class(class) {
+        match ia2::text_at(root, p, unit) {
+            Ok(found) => {
+                let target = PointerTarget::Text { unit, text: HiddenText(found.text) };
+                let found = Found { app, target, key: found.key };
+                return Ok(Read { outcome: Outcome::Text { via_ia2: true }, exe, found: Some(found) });
             }
-            // Only spaces, line ends or an object character: an image in a page says its name.
-            TextAt::Text(..) => {}
-            TextAt::Refused(Some(picked)) => element = picked,
-            TextAt::Refused(None) => {}
+            // No character under the point: blank space, as UI Automation's (ADR 0025).
+            Err(Ia2Miss::NoChar) => return Ok(Read::nothing(Outcome::Nothing(Why::Blank { rects: 0 }), exe)),
+            Err(miss) => {
+                ia2_miss = Some(miss);
+                no_text = NoText::Ia2(miss);
+            }
+        }
+    }
+    if let Some(holder) = holder {
+        if map::text_allowed(point_password, holder.password) {
+            match text_at(reader, &holder, p, unit)? {
+                // Blank space: `RangeFromPoint` gave the nearest text, which is not under the pointer.
+                TextAt::Blank { rects } => return Ok(Read::nothing(Outcome::Nothing(Why::Blank { rects }), exe)),
+                TextAt::Text(text, rect) if !wording::pointer_text_is_blank(&text) => {
+                    let key = map::text_key(holder.id.as_deref(), rect, &text);
+                    let target = PointerTarget::Text { unit, text: HiddenText(text) };
+                    return Ok(Read { outcome: Outcome::Text { via_ia2: false }, exe, found: Some(Found { app, target, key }) });
+                }
+                // Only spaces, line ends or an object character: an image in a page says its name.
+                TextAt::Text(..) => no_text = NoText::BlankText,
+                TextAt::Refused(picked) => {
+                    no_text = NoText::Refused;
+                    if let Some(picked) = picked {
+                        element = picked;
+                    }
+                }
+            }
+        } else {
+            no_text = NoText::Refused;
         }
     }
     let password = cached_password(&element);
@@ -203,9 +244,9 @@ fn read_uia(
     // An unnamed element says nothing (ADR 0022); cv-core's wording is the one place that says
     // which ones.
     if wording::pointer_text(&target, Verbosity::Normal).is_empty() {
-        return Ok(Read::nothing(Outcome::Nothing, exe));
+        return Ok(Read::nothing(Outcome::Nothing(Why::Unnamed { role, text: no_text }), exe));
     }
-    Ok(Read { outcome: Outcome::Element, exe, found: Some(Found { app, target, key }) })
+    Ok(Read { outcome: Outcome::Element { ia2: ia2_miss }, exe, found: Some(Found { app, target, key }) })
 }
 
 /// What `find_holder` found on the element holding a Text pattern: the pattern, `IsPassword`, the
@@ -252,8 +293,8 @@ fn find_holder(
 
 /// What the range at the point gave.
 enum TextAt {
-    /// No rectangle of the unit contains the point.
-    Blank,
+    /// No rectangle of the unit contains the point; `rects` is how many it had (for the log).
+    Blank { rects: usize },
     /// The unit's text and the rectangle of it that contains the point.
     Text(String, ScreenRect),
     /// The range guard refused it (ADR 0024); the element to speak instead, if one was picked.
@@ -281,7 +322,7 @@ fn text_at(
     timed(|| unsafe { range.ExpandToEnclosingUnit(text_unit) })?;
     let rects = timed(|| bounding_rects(&range))?;
     let Some(rect) = map::hit(&rects, p) else {
-        return Ok(TextAt::Blank);
+        return Ok(TextAt::Blank { rects: rects.len() });
     };
     let guard = guard(reader, &range, holder)?;
     if !map::range_allowed(&guard.facts) {
