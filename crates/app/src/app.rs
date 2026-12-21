@@ -56,12 +56,24 @@ pub struct ClearViewApp {
     /// Speech on or off wakes the focus thread, which reads `tts_enabled` (ADR 0015).
     #[cfg(feature = "tts")]
     focus: crate::platform::FocusWaker,
+    /// Speech or mouse echo switched wakes the hover thread, which reads `mouse_echo_on` (ADR 0022).
+    #[cfg(feature = "tts")]
+    hover: crate::platform::HoverWaker,
     /// Which keystrokes the hotkey thread forwards (ADR 0020, 0021).
     #[cfg(feature = "tts")]
     key_flags: Arc<KeyFlags>,
     /// The voice dropdown was open last frame, so opening it reads the voice list again.
     #[cfg(feature = "tts")]
     voice_list_open: bool,
+}
+
+/// The speech side's handles the panel uses (ADR 0013, 0015, 0020, 0022). Only with `tts`.
+#[cfg(feature = "tts")]
+pub struct SpeechParts {
+    pub speech: cv_tts::SpeechHandle,
+    pub focus: crate::platform::FocusWaker,
+    pub hover: crate::platform::HoverWaker,
+    pub key_flags: Arc<KeyFlags>,
 }
 
 /// What "Test voice" says: long enough to try Stop and the silence key on.
@@ -74,13 +86,13 @@ impl ClearViewApp {
         state: SharedState,
         repaint: RepaintSlot,
         hotkey_failures: HotkeyFailures,
-        #[cfg(feature = "tts")] speech: cv_tts::SpeechHandle,
-        #[cfg(feature = "tts")] focus: crate::platform::FocusWaker,
-        #[cfg(feature = "tts")] key_flags: Arc<KeyFlags>,
+        #[cfg(feature = "tts")] parts: SpeechParts,
     ) -> Self {
         // egui only repaints on input or an explicit request, so the panel does not poll.
         // Anything that changes displayed state from another thread must wake it via `repaint`.
         let _ = repaint.set(cc.egui_ctx.clone());
+        #[cfg(feature = "tts")]
+        let SpeechParts { speech, focus, hover, key_flags } = parts;
         Self {
             state,
             hotkey_failures,
@@ -88,6 +100,8 @@ impl ClearViewApp {
             speech,
             #[cfg(feature = "tts")]
             focus,
+            #[cfg(feature = "tts")]
+            hover,
             #[cfg(feature = "tts")]
             key_flags,
             #[cfg(feature = "tts")]
@@ -335,6 +349,32 @@ impl eframe::App for ClearViewApp {
                             "Arrows, Home, End, Page Up and Page Down say the character, word or line at the caret \
                              in a text box. Not in windows run as administrator.",
                         );
+                        // Mouse echo (ADR 0022). Ctrl+Alt+Shift+M cycles it too.
+                        ui.horizontal(|ui| {
+                            ui.label("Mouse echo");
+                            egui::ComboBox::from_id_salt("tts_mouse_echo")
+                                .selected_text(s.tts_mouse_echo.label())
+                                .show_ui(ui, |ui| {
+                                    for mode in cv_core::MouseEchoMode::ALL {
+                                        ui.selectable_value(&mut s.tts_mouse_echo, mode, mode.label());
+                                    }
+                                })
+                                .response
+                                .on_hover_text(
+                                    "Says the word, line or item under the pointer when it rests. \
+                                     Ctrl+Alt+Shift+M cycles it: off, word, line.",
+                                );
+                        });
+                        ui.add_enabled(
+                            s.tts_mouse_echo != cv_core::MouseEchoMode::Off,
+                            egui::Slider::new(
+                                &mut s.tts_mouse_echo_delay_ms,
+                                cv_core::MOUSE_ECHO_DELAY_MIN..=cv_core::MOUSE_ECHO_DELAY_MAX,
+                            )
+                            .text("Hover delay")
+                            .suffix(" ms"),
+                        )
+                        .on_hover_text("How long the pointer rests before mouse echo speaks.");
                     });
 
                     ui.add_space(4.0);
@@ -372,6 +412,12 @@ impl eframe::App for ClearViewApp {
                         self.key_flags.update(&self.state.read());
                         self.focus.wake();
                     }
+                    // The hover thread polls only while mouse echo is on (ADR 0022). The delay is
+                    // read on every poll, so it needs no wake.
+                    #[cfg(feature = "tts")]
+                    if s.tts_enabled != before.tts_enabled || s.tts_mouse_echo != before.tts_mouse_echo {
+                        self.hover.wake();
+                    }
                 }
             });
         });
@@ -408,6 +454,8 @@ fn apply_changes(live: &mut AppState, before: &AppState, after: &AppState) {
         follow_focus,
         tts_typing_echo,
         tts_caret_echo,
+        tts_mouse_echo,
+        tts_mouse_echo_delay_ms,
     );
     // Not `Copy`, so outside the macro.
     if after.tts_voice != before.tts_voice {
@@ -481,6 +529,19 @@ mod tests {
     fn the_caret_echo_setting_is_copied() {
         let before = AppState::default();
         let after = AppState { tts_caret_echo: false, ..before.clone() };
+        let mut live = AppState { enabled: true, ..before.clone() };
+        apply_changes(&mut live, &before, &after);
+        assert_eq!(live, AppState { enabled: true, ..after });
+    }
+
+    #[test]
+    fn the_mouse_echo_settings_are_copied() {
+        let before = AppState::default();
+        let after = AppState {
+            tts_mouse_echo: cv_core::MouseEchoMode::Line,
+            tts_mouse_echo_delay_ms: 800,
+            ..before.clone()
+        };
         let mut live = AppState { enabled: true, ..before.clone() };
         apply_changes(&mut live, &before, &after);
         assert_eq!(live, AppState { enabled: true, ..after });

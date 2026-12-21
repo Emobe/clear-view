@@ -55,7 +55,7 @@ const fn letter(c: char) -> Chord {
 
 // The Win key is avoided: the shell owns those combinations (Win+= is Windows Magnifier).
 // Silence is not here: it is a lone Ctrl, not a chord (`SilenceKey`).
-pub const DEFAULT_BINDINGS: [Binding; 8] = [
+pub const DEFAULT_BINDINGS: [Binding; 9] = [
     Binding { chord: letter('Z'), action: Action::Toggle, label: "Ctrl+Alt+Shift+Z", speech: false },
     Binding {
         chord: Chord { key: Key::Up },
@@ -81,6 +81,13 @@ pub const DEFAULT_BINDINGS: [Binding; 8] = [
         chord: letter('K'),
         action: Action::CycleTypingEcho,
         label: "Ctrl+Alt+Shift+K",
+        speech: true,
+    },
+    // Cycle mouse echo (roadmap 11.4b, ADR 0022): ADR 0014's M, ZoomText's mouse echo key.
+    Binding {
+        chord: letter('M'),
+        action: Action::CycleMouseEcho,
+        label: "Ctrl+Alt+Shift+M",
         speech: true,
     },
 ];
@@ -161,6 +168,7 @@ mod tests {
                     | Action::RepeatFocus
                     | Action::ReadWindow
                     | Action::CycleTypingEcho
+                    | Action::CycleMouseEcho
             );
             assert_eq!(b.speech, is_speech, "{}", b.label);
         }

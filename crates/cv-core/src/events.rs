@@ -106,8 +106,9 @@ pub enum PointerTarget {
     /// Text from a control that said it is not a password field, capped by the reader.
     Text { unit: PointerUnit, text: HiddenText },
     /// No text there (or a password field, or one that can't be told): the element by name and
-    /// role. Never a value.
-    Element { name: String, role: Role },
+    /// role. Never a value. `password` is set unless `IsPassword` was read as false on the element
+    /// ("can't tell" counts as a password, ADR 0023).
+    Element { name: String, role: Role, password: bool },
 }
 
 impl PointerTarget {
@@ -125,8 +126,8 @@ impl std::fmt::Debug for PointerTarget {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Text { unit, .. } => f.debug_struct("Text").field("unit", unit).finish_non_exhaustive(),
-            Self::Element { role, .. } => {
-                f.debug_struct("Element").field("role", role).finish_non_exhaustive()
+            Self::Element { role, password, .. } => {
+                f.debug_struct("Element").field("role", role).field("password", password).finish_non_exhaustive()
             }
         }
     }
@@ -366,7 +367,7 @@ mod tests {
         let element = CoreEvent::PointerText {
             at,
             app: app(),
-            target: PointerTarget::Element { name: "Private name".into(), role: Role::Button },
+            target: PointerTarget::Element { name: "Private name".into(), role: Role::Button, password: false },
             key: 8,
         };
         assert_eq!(element.describe(), "pointer element Button in notepad.exe");
@@ -374,6 +375,20 @@ mod tests {
         assert!(!debug.contains("Private"), "{debug}");
         assert!(debug.contains("Button"), "{debug}");
         assert_eq!(PointerUnit::Line.name(), "line");
+    }
+
+    #[test]
+    fn password_element_debug_and_describe_hide_the_name() {
+        let element = CoreEvent::PointerText {
+            at: Instant::now(),
+            app: app(),
+            target: PointerTarget::Element { name: "Secret PIN".into(), role: Role::Edit, password: true },
+            key: 9,
+        };
+        assert_eq!(element.describe(), "pointer element Edit in notepad.exe");
+        let debug = format!("{element:?}");
+        assert!(!debug.contains("Secret"), "{debug}");
+        assert!(debug.contains("password: true"), "{debug}");
     }
 
     #[test]

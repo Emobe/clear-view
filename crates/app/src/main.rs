@@ -66,6 +66,26 @@ impl Drop for FocusGuard {
     }
 }
 
+/// Stops the hover thread when dropped, so a panic in `main` still ends it. Only with `tts`.
+#[cfg(feature = "tts")]
+struct HoverGuard(Option<platform::HoverHandle>);
+
+#[cfg(feature = "tts")]
+impl HoverGuard {
+    fn shutdown(&mut self) {
+        if let Some(handle) = self.0.take() {
+            handle.shutdown();
+        }
+    }
+}
+
+#[cfg(feature = "tts")]
+impl Drop for HoverGuard {
+    fn drop(&mut self) {
+        self.shutdown();
+    }
+}
+
 fn main() -> eframe::Result {
     // Before any window or thread: everything below works in physical pixels.
     platform::set_dpi_awareness();
@@ -127,6 +147,12 @@ fn main() -> eframe::Result {
     let mut focus = FocusGuard(Some(platform::spawn_focus_source(events.clone(), shared.clone())));
     #[cfg(feature = "tts")]
     let focus_waker = focus.0.as_ref().map(|h| h.waker()).expect("the focus thread was just spawned");
+    // Hover thread (mouse echo, ADR 0022), only with `tts`. It sleeps until mouse echo is on; the
+    // speech and mouse echo hotkeys and the panel wake it.
+    #[cfg(feature = "tts")]
+    let mut hover = HoverGuard(Some(platform::spawn_hover_source(events.clone(), shared.clone())));
+    #[cfg(feature = "tts")]
+    let hover_waker = hover.0.as_ref().map(|h| h.waker()).expect("the hover thread was just spawned");
     // Typing echo and caret speech (ADR 0020, 0021): which keys the hotkey thread forwards, and
     // whether it translates them. Nothing without `tts`.
     let key_flags = Arc::new(if cfg!(feature = "tts") {
@@ -202,11 +228,12 @@ fn main() -> eframe::Result {
                 }
                 state.write().apply(action);
                 #[cfg(feature = "tts")]
-                if matches!(action, Action::ToggleSpeech | Action::CycleTypingEcho) {
+                if matches!(action, Action::ToggleSpeech | Action::CycleTypingEcho | Action::CycleMouseEcho) {
                     flags.update(&state.read());
-                    // After the state change, so the thread sees the new value.
+                    // After the state change, so the threads see the new value.
                     speech.wake();
                     focus_waker.wake();
+                    hover_waker.wake();
                 }
                 // Typing echo cycle (roadmap 10.3): say the new mode. The speech thread drops it
                 // while speech is off; the panel shows it either way.
@@ -217,6 +244,16 @@ fn main() -> eframe::Result {
                     speech.say(cv_core::Utterance::new(
                         cv_core::Kind::Command,
                         cv_core::wording::typing_echo_mode_spoken(mode),
+                    ));
+                }
+                // Mouse echo cycle (ADR 0022): the same, for the mouse echo mode.
+                #[cfg(feature = "tts")]
+                if action == Action::CycleMouseEcho {
+                    let mode = state.read().tts_mouse_echo;
+                    eprintln!("[keys] mouse echo {}", mode.label());
+                    speech.say(cv_core::Utterance::new(
+                        cv_core::Kind::Command,
+                        cv_core::wording::mouse_echo_mode_spoken(mode),
                     ));
                 }
                 wake();
@@ -248,11 +285,7 @@ fn main() -> eframe::Result {
                 repaint,
                 hotkey_failures,
                 #[cfg(feature = "tts")]
-                speech_for_panel,
-                #[cfg(feature = "tts")]
-                focus_waker,
-                #[cfg(feature = "tts")]
-                key_flags,
+                app::SpeechParts { speech: speech_for_panel, focus: focus_waker, hover: hover_waker, key_flags },
             )))
         }),
     );
@@ -262,6 +295,9 @@ fn main() -> eframe::Result {
     caret.shutdown();
     #[cfg(feature = "tts")]
     focus.shutdown();
+    // After the focus thread and before speech (ADR 0022).
+    #[cfg(feature = "tts")]
+    hover.shutdown();
     #[cfg(feature = "tts")]
     speech.shutdown();
 

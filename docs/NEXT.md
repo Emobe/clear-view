@@ -1,19 +1,29 @@
 # Next
 
 State: ready
-Item: 11.4b cv-platform-win, cv-tts and app mouse echo: first the `hover_probe` run with clear-view on (stop condition), then the hover thread, app spawn, wake and shutdown, Ctrl+Alt+Shift+M, the panel selector and delay slider, cv-tts feeding `PointerEcho` (ADR 0022).
+Item: 11.5 (you) App list run with mouse echo. Tester build. Feedback into docs/FEEDBACK.md.
 Branch: none
-ADR: 0022 (Accepted 2026-12-21)
-Last approved: 11.4a, step/11.4a-mouse-echo-core, 2026-12-21
+ADR: none
+Last approved: 11.4b, step/11.4b-mouse-echo-wiring, 2026-12-21
 Stacking: off
 Integration branch: none
 
+## Resume
+
+- Merge step/11.4b-mouse-echo-wiring (PR #132) with /flow:merge 132, then /clear and /flow:next.
+- 11.5 is yours: the app list run with mouse echo on (Word and Line), a tester build, feedback into docs/FEEDBACK.md (named by ROADMAP 1.8; it does not exist yet). Record it with /flow:approve 11.5.
+- Open from 11.4b's test: an admin Notepad, desktop icons, the voice heard, and the panel's selector and slider were not checked.
+
 ## Verify
 
-Nothing waiting. Hand tests still owed for 9.6c2, 9.6c3, 9.7, 9.8a and 9.8b2 are in docs/STATUS.md "Needs your run".
+Nothing waiting.
 
 ## Notes
 
+- 11.4b approved by your /flow:approve 11.4b on 2026-12-21, with no notes. PR #132 not merged yet. What it built: `PointerTarget::Element` gains `password` (ADR 0023); the hover thread (cv-platform-win `hover/`); cv-tts feeds `PointerEcho`; app spawns, wakes and shuts down the hover thread, Ctrl+Alt+Shift+M, the Mouse echo selector and Hover delay slider; B-002 recorded.
+- Claude's run of the Verify list (2026-12-21, at your request, docked top, debug build, `CV_HOVER_LOG=1 CV_TTS_LOG=1`; utterances by character count, not heard): 1 Notepad words spoken, Line gave 85 characters, blank past a line end `none`, the same word right after was read but not spoken. 2 Brave test page: a paragraph word, a link word, the image as "Blue square picture, image" (26). 3 three taskbar buttons as elements. 4 password field "PIN, password edit" (18) before and after typing "secret"; no typed key spoken (`typing in brave.exe: 0 passed, some dropped`). 5 a rest during "Mouse echo, word" was read and not spoken; the nudge spoke it. 6 a fast sweep read nothing. 7 inside the panel and with the pan showing: Notepad words; the settings panel `own`. 9 M cycled Line, Off (nothing read, saved), Word. 10 speech off: no reads; `--no-default-features`: overlay shown, no `[hover]`, `[tts]` or `[focus]` lines. Not run: 8 (admin Notepad needs a UAC prompt), desktop icons, hearing the voice, the panel's look and the slider.
+- 11.4b stop condition: **passed** (2026-12-21, run by Claude at your request, `probe-11.4b.txt`, untracked). clear-view debug build on, Notepad full-width on the primary monitor, `hover_probe --no-outline`, pointer moved with `SetPhysicalCursorPos`, overlay checked visible with `EnumWindows`. Docked top (23%): 6 rests inside the panel, 5 in the uncovered area with no pan, 5 with the pan window showing (0,331 to 2560,1440). Fullscreen (overlay 0,0 to 2560,1440): 7 rests. In all 23 the `window` and its root were Notepad.exe and the `uia` element was Notepad's Document (pid 14672), `ElementFromPointBuildCache` 2.5 to 7.3 ms (122 ms on the first call). So `WindowFromPhysicalPoint` and `ElementFromPoint` both skip our `WS_EX_LAYERED | WS_EX_TRANSPARENT` overlay and pan window; O2's root check holds. One rest over the settings panel gave root clear-view.exe and a uia Window in clear-view's pid: the `own` case. Words hit as expected (`hit yes` on words, `hit no` past a line's end).
+- Hand tests still owed for 9.6c2, 9.6c3, 9.7, 9.8a and 9.8b2 are in docs/STATUS.md "Needs your run".
 - 11.4a approved by your /flow:approve 11.4a on 2026-12-21, with no notes. PR #131 not merged yet.
 - 11.4a built (2026-12-21, ADR 0022), cv-core only. `CoreEvent::PointerText { at, app, target, key }` with `PointerTarget::Text { unit, text: HiddenText }` or `Element { name, role }` (hand-written `Debug`: unit or role only) and `PointerUnit { Word, Line }`; `describe` gives `pointer word in …` or `pointer element <Role> in …`; the `Tracker` and `utterances_for` ignore it. `wording::pointer_text`: Word and Line trimmed at both ends of spaces, line breaks and U+FFFC; a one-character word named as in typing echo (your approval); Line cut by `cut_at_word` at `CARET_LINE_MAX`; Element through `describe_control` with no states; blank and an empty name give `""` (your approval). `wording::mouse_echo_mode_spoken` ("Mouse echo, word"). `speech::MouseEchoMode` (Off, Word default, Line; `next`, `unit`, `label`), `speech::PointerEcho` (`utterance(event, verbosity, blocked)`, `reset`), `SpeechQueue::pointer_blocked` (now used by `push_batch`). `AppState::tts_mouse_echo`, `tts_mouse_echo_delay_ms` (300, `MOUSE_ECHO_DELAY_MIN`/`MAX` 100 to 2000 in `sanitize`), `mouse_echo_on()`, `Action::CycleMouseEcho` in `apply`.
 - Left for 11.4b on purpose: the M binding in `hotkeys::DEFAULT_BINDINGS` (adding it here would register the chord with nothing in app behind it; update `speech_bindings_are_marked_speech` then), app's `apply_changes` merge list and the panel selector and slider, the main.rs action arm that wakes threads and speaks `mouse_echo_mode_spoken`, and cv-tts calling `PointerEcho::reset` on a mode change or speech turned on.

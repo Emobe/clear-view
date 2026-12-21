@@ -129,7 +129,7 @@ pub(super) fn msaa_nested_dialog(role: u32) -> bool {
 
 /// An opaque key for a dialog that has no window handle: FNV-1a over the bytes. Only compared for
 /// equality, never shown (ADR 0018).
-pub(super) fn key_of(bytes: impl IntoIterator<Item = u8>) -> u64 {
+pub(crate) fn key_of(bytes: impl IntoIterator<Item = u8>) -> u64 {
     bytes.into_iter().fold(0xcbf2_9ce4_8422_2325, |hash, b| (hash ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3))
 }
 
@@ -144,7 +144,7 @@ pub(super) fn name_key(name: &str) -> u64 {
 }
 
 /// A UI Automation control type id (50000 to 50040) as a neutral role.
-pub(super) fn uia_role(control_type: i32) -> Role {
+pub(crate) fn uia_role(control_type: i32) -> Role {
     match control_type {
         50000 => Role::Button,
         50001 => Role::Calendar,
@@ -321,7 +321,7 @@ pub(super) fn cut_value(text: &str) -> String {
 /// Whether a UI Automation failure means the app is not answering. The error is
 /// `UIA_E_TIMEOUT`, or the call took at least twice the lowered timeout (a connection timeout and
 /// a transaction timeout back to back).
-pub(super) fn is_hung(code: i32, elapsed_ms: u64, timeout_ms: u32) -> bool {
+pub(crate) fn is_hung(code: i32, elapsed_ms: u64, timeout_ms: u32) -> bool {
     code == windows::Win32::UI::Accessibility::UIA_E_TIMEOUT as i32
         || elapsed_ms >= 2 * u64::from(timeout_ms)
 }
