@@ -1,6 +1,6 @@
 # 0026: Mouse echo speaks the value of an Edit with no Text pattern
 
-Status: Proposed
+Status: Accepted
 Date: 2026-12-21
 Item: B-005 (docs/BUGS.md)
 Supersedes: in part 0022 (read step 5: "Element mode never reads a value") and 0023 ("Element mode still never reads a value")
