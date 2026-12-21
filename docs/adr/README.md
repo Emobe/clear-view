@@ -60,4 +60,5 @@ What gets easier, what gets harder, what to revisit and when.
 - 0023 What mouse echo says over a password field (Accepted; supersedes in part 0022: "role only" for a password field, and the order of its read steps 1 and 2)
 - 0024 Mouse echo checks the range for password fields (Accepted; supersedes in part 0022 read step 4 and 0023's "0022 step 4 is unchanged")
 - 0025 Mouse echo reads LibreOffice text through IAccessible2 (Accepted; supersedes in part 0022: UI Automation as the only text source in its read order)
+- 0026 Mouse echo speaks the value of an Edit with no Text pattern (Accepted; supersedes in part 0022 read step 5 "Element mode never reads a value" and the same sentence in 0023)
 - 0027 Mouse echo reads LibreOffice words from version 25.2 on (Accepted; supersedes in part 0025: which child counts as the object itself, the order of its steps 5 and 6, and `NoChar` outside a document)

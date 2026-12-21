@@ -23,7 +23,8 @@
 //!   the chain up to the Text element and whether it reached it, the range's children and their
 //!   `IsPassword`, whether a password field was found under a child, allowed or refused, and ms.
 //!   A unit's text is printed only when its guard allows it.
-//! - `value`: the Value pattern's value of the element under the pointer.
+//! - `value`: the Value pattern's value of the element under the pointer, then `value echo yes` or
+//!   `value echo no (...)`: whether the hover thread would speak that value (ADR 0026).
 //! - `msaa`: `AccessibleObjectFromPoint` (name, role, state), for comparison as in 9.1.
 //! - `ia2`: only when the root window's class is LibreOffice's `SALFRAME` (ADR 0025, 0027): the
 //!   hover thread's IAccessible2 read, step by step. `IsHungAppWindow`,
@@ -100,7 +101,8 @@ mod probe {
                     IUIAutomationValuePattern, TextPatternRangeEndpoint_End,
                     TextPatternRangeEndpoint_Start, TextUnit, TextUnit_Character, TextUnit_Line,
                     TextUnit_Word, TreeScope_Descendants, UIA_BoundingRectanglePropertyId,
-                    UIA_ClassNamePropertyId, UIA_ControlTypePropertyId, UIA_FrameworkIdPropertyId,
+                    UIA_ClassNamePropertyId, UIA_ControlTypePropertyId, UIA_EditControlTypeId,
+                    UIA_FrameworkIdPropertyId,
                     UIA_IsPasswordPropertyId, UIA_NamePropertyId, UIA_ProcessIdPropertyId,
                     UIA_RuntimeIdPropertyId, UIA_TextPatternId, UIA_ValuePatternId,
                 },
@@ -480,6 +482,7 @@ mod probe {
             withheld(password, protected).into()
         };
         println!("  value {value}   {}", ms(t.elapsed()));
+        println!("        {}", value_echo_line(&element, holder.is_ok(), password));
         println!("  msaa  {msaa_text}");
         let window = unsafe { WindowFromPhysicalPoint(pt) };
         if !window.is_invalid() {
@@ -1365,6 +1368,23 @@ mod probe {
         }
     }
 
+    /// Whether the hover thread would speak this element's value (ADR 0026, hover/map.rs
+    /// `value_echo_allowed`): no Text element within the walk, an Edit, `IsPassword` false.
+    fn value_echo_line(element: &IUIAutomationElement, has_text: bool, password: Option<bool>) -> String {
+        let id = unsafe { element.CachedControlType() }.map_or(0, |t| t.0);
+        value_echo_text(id, has_text, password)
+    }
+
+    fn value_echo_text(control_type: i32, has_text: bool, password: Option<bool>) -> String {
+        if has_text {
+            return "value echo no (text element found)".into();
+        }
+        if control_type == UIA_EditControlTypeId.0 && password == Some(false) {
+            return "value echo yes".into();
+        }
+        format!("value echo no ({}, IsPassword {})", control_type_name(control_type), yes_no(password))
+    }
+
     /// UI Automation control type ids 50000 to 50040, by name.
     fn control_type_name(id: i32) -> &'static str {
         const NAMES: [&str; 41] = [
@@ -1445,6 +1465,16 @@ mod probe {
         use super::*;
 
         const REST: Duration = Duration::from_millis(300);
+
+        #[test]
+        fn value_echo_only_for_edit_without_text() {
+            let edit = UIA_EditControlTypeId.0;
+            assert_eq!(value_echo_text(edit, false, Some(false)), "value echo yes");
+            assert_eq!(value_echo_text(edit, true, Some(false)), "value echo no (text element found)");
+            assert_eq!(value_echo_text(edit, false, None), "value echo no (Edit, IsPassword ?)");
+            assert_eq!(value_echo_text(edit, false, Some(true)), "value echo no (Edit, IsPassword yes)");
+            assert!(value_echo_text(50033, false, Some(false)).starts_with("value echo no ("));
+        }
 
         #[test]
         fn ia2_child_is_self_follows_adr_0027() {

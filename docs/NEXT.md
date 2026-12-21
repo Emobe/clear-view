@@ -4,18 +4,18 @@ State: ready
 Item: 11.5 (you) App list run with mouse echo on, tester build, feedback into docs/FEEDBACK.md
 Branch: none
 ADR: none
-Last approved: B-004, fix/B-004-libreoffice-mouse-echo, 2026-12-21
+Last approved: B-005, fix/B-005-explorer-cell-value, 2026-12-21
 Stacking: on
 Integration branch: integration/bugs
 
 ## Resume
 
-- B-004 approved 2026-12-21 (ADR 0025 and 0027, PR #138): mouse echo reads words and lines in LibreOffice 25.2 or newer. Claude's test run passed ADR 0027's stop condition; a password box in Writer was not tested (STATUS Works). To merge with /flow:merge 138. fix/B-006a is merged in here, so that also brings in PR #137.
-- PR #139 (B-005) is stacked on this branch: coded, merged in integration/bugs, awaiting your test.
-- B-003, B-001 and B-002 are approved and merged (PRs #133, #135, #136). B-006a is approved.
-- B-008 may not be a leak: windows 0.62.2 gives `VARIANT` a `Drop` (note in its entry). Check before fixing.
+- B-005 approved and merged 2026-12-21 (ADR 0026, PR #139): mouse echo speaks the value of an Edit with no Text pattern, so Explorer's file names and cells are read.
+- B-001, B-002, B-003 and B-004 are approved and merged (PRs #135, #136, #133, #138). B-006a's code is in master through #138; its own PR #137 was closed unmerged by your decision (2026-12-21), so its approval entry is not in STATUS.
+- B-005 was the last fix in the stack: Stacking can go off and integration/bugs can be retired (yours to decide).
 - B-006 and B-007 stay open: during 11.5 run with `CV_HOVER_LOG=1` and `CV_FOCUS_LOG=1` and keep the lines if the first rest after turning the magnifier on says nothing.
-- 11.5 is yours: the app list run with mouse echo on (Word and Line), a tester build, feedback into docs/FEEDBACK.md (named by ROADMAP 1.8; it does not exist yet).
+- B-008 may not be a leak: windows 0.62.2 gives `VARIANT` a `Drop` (note in its entry). Check before fixing.
+- 11.5 is yours: the app list run with mouse echo on (Word and Line), a tester build, feedback into docs/FEEDBACK.md. Record it with /flow:approve 11.5.
 
 ## Verify
 

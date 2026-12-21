@@ -314,7 +314,7 @@ pub(super) fn number_text(value: f64) -> Option<String> {
 }
 
 /// Cuts a value at [`VALUE_MAX`] characters before it leaves the thread.
-pub(super) fn cut_value(text: &str) -> String {
+pub(crate) fn cut_value(text: &str) -> String {
     text.chars().take(VALUE_MAX).collect()
 }
 
