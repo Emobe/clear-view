@@ -1,30 +1,16 @@
 # Next
 
-State: awaiting-approval
-Item: 10.4c cv-platform-win and app: `classify` keeps Ctrl and Shift on navigation keys, `chars_wanted` and `nav_wanted`, the caret text read on the focus thread (same-call `IsPassword`, editable text only, same app, `isActive`), the `[focus]` line without text, the panel checkbox (ADR 0021).
-Branch: step/10.4c-caret-echo-platform
+State: ready
+Item: 10.5 (you) App list run. Tester build, next minor tag. Feedback into docs/FEEDBACK.md.
+Branch: none
 ADR: 0021
-Last approved: 10.4b, step/10.4b-caret-echo-core, 2026-12-21
+Last approved: 10.4c, step/10.4c-caret-echo-platform, 2026-12-21
 Stacking: off
 Integration branch: none
 
 ## Verify
 
-Build with `cargo build` and run `cargo run` (or `$env:CV_FOCUS_LOG=1; cargo run` to see one `[focus] caret <unit> in <exe>: <outcome>, <n> ms` line per read; no line ever has the text). Speech on, "Speak caret moves" ticked (the default), typing echo as you like unless a step says otherwise.
-
-1. Non-elevated Notepad, a few lines of text with an empty line: Left and Right say the character after the caret ("space", "full stop", "blank" at a line end); Home and End say characters; Ctrl+Left and Ctrl+Right say words; Up, Down, Page Up and Page Down say the line (an empty line says "blank").
-2. Hold Down in Notepad: only the line where you let go is spoken (your decision, 2026-12-21; see Notes).
-3. Shift+arrows and Ctrl+Shift+arrows say nothing.
-4. Brave: the address bar and a page's text box behave as in 1. Arrows on a page with no edit box focused say nothing.
-5. Explorer's file list and a list box: arrows give only the focus echo, no caret speech.
-6. Silent: a Brave password field (nothing at all from arrows), Windows Terminal (no-echo list), your admin Notepad (Finding 41).
-7. Checkbox off, typing echo on (Words): no caret speech, and a word typed then an arrow then a space is not spoken (arrows still clear the word).
-8. Typing echo Off, checkbox on: caret speech as in 1, and typing letters speaks nothing.
-9. Down onto a long line, then a lone Ctrl tap: speech stops.
-10. Speech off: the magnifier, caret tracking and docked mode behave as before; nothing is spoken.
-11. `cargo build -p app --no-default-features` then `cargo run -p app --no-default-features`: no speech controls, the magnifier as before.
-
-Hand tests still owed for 9.6c2, 9.6c3, 9.7, 9.8a and 9.8b2 are in docs/STATUS.md "Needs your run".
+Nothing waiting. Hand tests still owed for 9.6c2, 9.6c3, 9.7, 9.8a and 9.8b2 are in docs/STATUS.md "Needs your run".
 
 ## Notes
 
