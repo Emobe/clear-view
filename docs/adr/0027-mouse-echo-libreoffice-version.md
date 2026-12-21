@@ -1,6 +1,6 @@
 # 0027: Mouse echo reads LibreOffice words from version 25.2 on
 
-Status: Proposed
+Status: Accepted
 Date: 2026-12-21
 Item: B-004 (docs/BUGS.md)
 Supersedes: in part 0025 (step 2: only `CHILDID_SELF` counts as the object itself; the order of its steps 5 and 6; `NoChar` meaning blank space outside a document)
