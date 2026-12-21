@@ -1,8 +1,8 @@
 # Next
 
-State: ready
+State: in-progress
 Item: 10.4b cv-core: `NavKey` in `TypedKey::Navigation`, the key-to-unit table, the gate's navigation barrier rule and caret read request (last per poll), `CoreEvent::CaretText` (no text in `Debug` or `describe`), the `Tracker` arm, wording (character names, "blank", word trimming, `CARET_LINE_MAX`), `tts_caret_echo` (default on, saved), `utterances_for` as `Kind::Caret`. Unit tests. No Windows code (ADR 0021).
-Branch: none
+Branch: step/10.4b-caret-echo-core
 ADR: 0021
 Last approved: 10.4a, step/10.4a-caret-text-probe, 2026-12-21
 Stacking: off
