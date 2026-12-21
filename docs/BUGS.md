@@ -50,7 +50,7 @@ Notes: `hover_probe`: under the name text the element is Edit "Name", class "UIP
 Found: 2026-12-21, during 11.5
 Severity: minor
 Repro: Notepad with text, speech on, mouse echo Word. Turn the magnifier on with Ctrl+Alt+Shift+Z, then rest on a word. The rest gives `[hover] none`; the next rests on other words are read and spoken. Seen 2 of 2: docked top ("bird" at (194,152)) and fullscreen ("horse" at (238,792)).
-Notes: Cause unknown.
+Notes: Cause unknown. B-006a (approved 2026-12-21, on fix/B-006a-hover-none-reason) logs why a rest says `none`. In Claude's run of 2026-12-21 it did not reproduce: 12 of 12 rests after turning on read the word. B-006b needs the `[hover]` and `[focus]` lines from a run where it happens.
 
 ### B-007 The focus thread timed out on UIA in Notepad once
 

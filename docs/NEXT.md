@@ -1,29 +1,22 @@
 # Next
 
-State: awaiting-approval
-Item: B-006a The first mouse echo rest after turning the magnifier on gives nothing: log why a rest says none
-Branch: fix/B-006a-hover-none-reason
-ADR: 0022 (mouse echo, its log line); Accepted, unchanged (the line keeps "never text or names")
-Last approved: 11.4b, step/11.4b-mouse-echo-wiring, 2026-12-21
+State: ready
+Item: 11.5 (you) App list run with mouse echo on, tester build, feedback into docs/FEEDBACK.md
+Branch: none
+ADR: none
+Last approved: B-006a, fix/B-006a-hover-none-reason, 2026-12-21
 Stacking: on
 Integration branch: integration/bugs
 
 ## Resume
 
-- Plan approved 2026-12-21: B-006's cause can't be shown from the code, so it is split. B-006a (this branch) adds to the `[hover]` line the point, the reason for `none` (`blank` with the rectangle count, or `unnamed <role>`) and `fg ours` when the foreground window is in our process. No text, no names. B-006b fixes the cause once your run of B-006a's Verify shows it (if `fg ours`: `SW_SHOW` to `SW_SHOWNA` at overlay.rs, with B-007 checked in the same run).
-- Branch cut from master (so the PR against master carries no other fix); merged locally into integration/bugs with `git merge --no-ff` when ready.
+- B-003, B-001, B-002 and B-006a approved 2026-12-21 (PRs #133, #135, #136, #137), each on its own branch; merge all four before the 11.5 tester build.
+- B-004 failed ADR 0025's stop condition: raise it again with /flow:adr B-004. B-005 passed but is stacked on fix/B-004, so PR #139 waits for it. Results in integration/bugs' NEXT.md.
+- B-006 and B-007 stay open: during 11.5 run with `CV_HOVER_LOG=1` and `CV_FOCUS_LOG=1` and keep the lines if the first rest after turning the magnifier on says nothing.
 
 ## Verify
 
-### B-006a
-
-A diagnostic run: send Claude the lines it asks for, then /flow:step B-006b plans the fix from them.
-
-1. Debug build, from a terminal: `$env:CV_HOVER_LOG=1; $env:CV_FOCUS_LOG=1; cargo run`. Speech on, mouse echo Word, Notepad with text, magnifier off. Rest on a word with the magnifier off first: the line reads like `[hover] text (word) in Notepad.exe at 194,152, 9 ms` (the point, no text).
-2. The B-006 repro, docked top: Ctrl+Alt+Shift+Z, then rest on a word. Copy the `[hover]` lines and any `[focus] foreground event` lines from the toggle onward. A `none` now says `blank (N rects)` or `unnamed <Role> (...)`; `fg ours` means our window had the foreground at that rest.
-3. The same in fullscreen. Then toggle off with Ctrl+Alt+Shift+Z and copy the `[focus]` lines that follow (B-007 was seen there).
-4. Speech off: no `[hover]` lines; the magnifier behaves as before.
-5. `cargo run -p app --no-default-features`: the overlay works, no `[hover]`, `[tts]` or `[focus]` lines.
+None.
 
 ## Notes
 
