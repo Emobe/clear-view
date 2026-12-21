@@ -1,9 +1,12 @@
-//! The hover thread's pure rules (ADR 0022, 0023, 0024, 0025): the read plan, the hung root, the
-//! password mark, the range guard, the IAccessible2 rules, the hit test, the keys, the stale check
-//! and the log line. No Windows calls, so all of it is unit-tested.
+//! The hover thread's pure rules (ADR 0022, 0023, 0024, 0025, 0026): the read plan, the hung root,
+//! the password mark, the range guard, the IAccessible2 rules, the value echo rule, the hit test,
+//! the keys, the stale check and the log line. No Windows calls, so all of it is unit-tested.
 
 use cv_core::{PointerUnit, Role, ScreenPoint, ScreenRect, focus::value_allowed, wording::CARET_LINE_MAX};
-use windows::Win32::UI::WindowsAndMessaging::STATE_SYSTEM_PROTECTED;
+use windows::Win32::{
+    System::Variant::{VARIANT, VT_BSTR},
+    UI::WindowsAndMessaging::STATE_SYSTEM_PROTECTED,
+};
 
 use super::ia2_iface::{IA2_TEXT_BOUNDARY_LINE, IA2_TEXT_BOUNDARY_WORD};
 use crate::focus::map::key_of;
@@ -65,6 +68,24 @@ pub(super) fn password_mark(is_password: Option<bool>) -> bool {
 /// pattern both say `IsPassword` false (ADR 0022 step 4). "Can't tell" counts as a password.
 pub(super) fn text_allowed(point: Option<bool>, holder: Option<bool>) -> bool {
     value_allowed(point, holder) && value_allowed(holder, point)
+}
+
+/// With no Text element, the value of the element under the point may be fetched and spoken only
+/// when it is an Edit whose cached `IsPassword` is `false` (ADR 0026 step 1). "Can't tell" counts
+/// as a password.
+pub(super) fn value_echo_allowed(role: Role, point_password: Option<bool>) -> bool {
+    role == Role::Edit && point_password == Some(false)
+}
+
+/// The string in a `UIA_ValueValuePropertyId` variant: `VT_BSTR` gives it, anything else (empty,
+/// the reserved "not supported" value, another type) `None` (ADR 0026 step 3). Reads only; the
+/// caller clears the variant.
+pub(super) fn bstr_value(variant: &VARIANT) -> Option<String> {
+    // SAFETY: the union field read is the one `vt` says is set.
+    unsafe {
+        let inner = &*variant.Anonymous.Anonymous;
+        (inner.vt == VT_BSTR).then(|| inner.Anonymous.bstrVal.to_string())
+    }
 }
 
 /// The most children of a range the guard looks at; more is refused (ADR 0024).
@@ -267,6 +288,8 @@ pub(super) enum NoText {
     BlankText,
     /// No Text element, and the IAccessible2 read gave nothing (ADR 0025).
     Ia2(Ia2Miss),
+    /// No Text element, and the Edit's value was not a string or was blank (ADR 0026 step 4).
+    NoValue,
 }
 
 impl Why {
@@ -279,6 +302,7 @@ impl Why {
                     NoText::Refused => "text refused",
                     NoText::BlankText => "blank text",
                     NoText::Ia2(miss) => miss.describe(),
+                    NoText::NoValue => "no value",
                 };
                 format!("unnamed {role:?} ({text})")
             }
@@ -286,12 +310,22 @@ impl Why {
     }
 }
 
+/// Where published text came from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Via {
+    /// UI Automation's Text pattern (ADR 0022).
+    Uia,
+    /// IAccessible2 under a LibreOffice root (ADR 0025).
+    Ia2,
+    /// The value of an Edit with no Text element (ADR 0026).
+    Value,
+}
+
 /// What one rest came to, for the `[hover]` line.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Outcome {
-    /// The word or line under the pointer was published; `via_ia2` when IAccessible2 gave it
-    /// (ADR 0025).
-    Text { via_ia2: bool },
+    /// The word or line under the pointer was published; `via` says where it came from.
+    Text { via: Via },
     /// The element was published; `ia2` is why IAccessible2 gave no text, when it was tried.
     Element { ia2: Option<Ia2Miss> },
     /// Nothing to say: blank space, or an element with no name.
@@ -328,7 +362,8 @@ pub(super) fn log_line(outcome: Outcome, unit: PointerUnit, exe: &str, at: Scree
     let exe = if exe.is_empty() { "?" } else { exe };
     let why = match outcome {
         Outcome::Nothing(why) => format!(", {}", why.describe()),
-        Outcome::Text { via_ia2: true } => ", via ia2".to_string(),
+        Outcome::Text { via: Via::Ia2 } => ", via ia2".to_string(),
+        Outcome::Text { via: Via::Value } => ", via value".to_string(),
         Outcome::Element { ia2: Some(miss) } => format!(", {}", miss.describe()),
         _ => String::new(),
     };
@@ -545,7 +580,7 @@ mod tests {
     #[test]
     fn the_log_line_has_no_text() {
         assert_eq!(
-            log_line(Outcome::Text { via_ia2: false }, PointerUnit::Word, "Notepad.exe", p(194, 152), false, 12),
+            log_line(Outcome::Text { via: Via::Uia }, PointerUnit::Word, "Notepad.exe", p(194, 152), false, 12),
             "[hover] text (word) in Notepad.exe at 194,152, 12 ms"
         );
         assert_eq!(log_line(Outcome::Own, PointerUnit::Line, "", p(-5, 0), false, 0), "[hover] own (line) in ? at -5,0, 0 ms");
@@ -565,7 +600,12 @@ mod tests {
     #[test]
     fn log_line_none_unnamed() {
         for (text, said) in
-            [(NoText::NoPattern, "no text pattern"), (NoText::Refused, "text refused"), (NoText::BlankText, "blank text")]
+            [
+                (NoText::NoPattern, "no text pattern"),
+                (NoText::Refused, "text refused"),
+                (NoText::BlankText, "blank text"),
+                (NoText::NoValue, "no value"),
+            ]
         {
             let none = Outcome::Nothing(Why::Unnamed { role: Role::Pane, text });
             assert_eq!(
@@ -652,9 +692,60 @@ mod tests {
     #[test]
     fn log_line_text_via_ia2() {
         assert_eq!(
-            log_line(Outcome::Text { via_ia2: true }, PointerUnit::Word, "soffice.bin", p(300, 400), false, 11),
+            log_line(Outcome::Text { via: Via::Ia2 }, PointerUnit::Word, "soffice.bin", p(300, 400), false, 11),
             "[hover] text (word) in soffice.bin at 300,400, via ia2, 11 ms"
         );
+    }
+
+    #[test]
+    fn log_line_via_value() {
+        assert_eq!(
+            log_line(Outcome::Text { via: Via::Value }, PointerUnit::Line, "explorer.exe", p(640, 300), false, 6),
+            "[hover] text (line) in explorer.exe at 640,300, via value, 6 ms"
+        );
+    }
+
+    #[test]
+    fn log_line_none_no_value() {
+        let none = Outcome::Nothing(Why::Unnamed { role: Role::Edit, text: NoText::NoValue });
+        assert_eq!(
+            log_line(none, PointerUnit::Word, "explorer.exe", p(1, 2), false, 3),
+            "[hover] none (word) in explorer.exe at 1,2, unnamed Edit (no value), 3 ms"
+        );
+    }
+
+    #[test]
+    fn value_echo_only_for_edit_not_password() {
+        assert!(value_echo_allowed(Role::Edit, Some(false)));
+        assert!(!value_echo_allowed(Role::Edit, Some(true)));
+        assert!(!value_echo_allowed(Role::Edit, None));
+        for role in [Role::Text, Role::Document, Role::ListItem, Role::Pane] {
+            assert!(!value_echo_allowed(role, Some(false)), "{role:?}");
+        }
+    }
+
+    #[test]
+    fn bstr_value_gives_bstr_only() {
+        use std::mem::ManuallyDrop;
+        use windows::{
+            Win32::System::Variant::{VARIANT_0_0, VT_I4},
+            core::BSTR,
+        };
+
+        let mut variant = VARIANT::default();
+        assert_eq!(bstr_value(&variant), None, "VT_EMPTY");
+
+        let mut inner = VARIANT_0_0 { vt: VT_I4, ..Default::default() };
+        inner.Anonymous.lVal = 7;
+        variant.Anonymous.Anonymous = ManuallyDrop::new(inner);
+        assert_eq!(bstr_value(&variant), None, "VT_I4");
+
+        let mut inner = VARIANT_0_0 { vt: VT_BSTR, ..Default::default() };
+        inner.Anonymous.bstrVal = ManuallyDrop::new(BSTR::from("report.docx"));
+        variant.Anonymous.Anonymous = ManuallyDrop::new(inner);
+        assert_eq!(bstr_value(&variant).as_deref(), Some("report.docx"));
+        // Frees the string.
+        unsafe { ManuallyDrop::drop(&mut (*variant.Anonymous.Anonymous).Anonymous.bstrVal) };
     }
 
     #[test]
