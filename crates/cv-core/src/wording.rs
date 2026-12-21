@@ -650,11 +650,13 @@ fn caret_character(text: &str) -> String {
 ///   typing echo ("full stop").
 /// - Line: trimmed the same way and cut at a word near [`CARET_LINE_MAX`] characters.
 /// - Element: its name and role as a focused control with no states, value or position says them.
+///   One marked password says "<name>, password edit" as focus speech does, and "password edit"
+///   with no name (ADR 0023). Never a value.
 pub fn pointer_text(target: &crate::events::PointerTarget, verbosity: Verbosity) -> String {
     use crate::events::{PointerTarget, PointerUnit};
     match target {
         PointerTarget::Text { unit, text } => {
-            let trimmed = text.as_str().trim_matches(|c: char| c.is_whitespace() || is_blank_char(c));
+            let trimmed = pointer_trim(text.as_str());
             match unit {
                 PointerUnit::Word => {
                     let mut chars = trimmed.chars();
@@ -666,11 +668,32 @@ pub fn pointer_text(target: &crate::events::PointerTarget, verbosity: Verbosity)
                 PointerUnit::Line => cut_at_word(trimmed, CARET_LINE_MAX),
             }
         }
-        PointerTarget::Element { name, .. } if name.trim().is_empty() => String::new(),
-        PointerTarget::Element { name, role } => {
-            describe_control(&Control::new(name.clone(), *role, crate::focus::FocusSource::Uia), verbosity)
+        // An unnamed element says nothing, except a password Edit, which says "password edit"
+        // (ADR 0023).
+        PointerTarget::Element { name, role, password }
+            if name.trim().is_empty() && !(*password && *role == Role::Edit) =>
+        {
+            String::new()
+        }
+        PointerTarget::Element { name, role, password } => {
+            let mut control = Control::new(name.clone(), *role, crate::focus::FocusSource::Uia);
+            if *password {
+                control.states.password = Password::Yes;
+            }
+            describe_control(&control, verbosity)
         }
     }
+}
+
+/// Whether text read under the pointer says nothing once trimmed as [`pointer_text`] trims it:
+/// only spaces, line breaks and object characters (U+FFFC). The hover thread then falls back to
+/// the element (ADR 0022 step 4), so an image in a page says its name.
+pub fn pointer_text_is_blank(text: &str) -> bool {
+    pointer_trim(text).is_empty()
+}
+
+fn pointer_trim(text: &str) -> &str {
+    text.trim_matches(|c: char| c.is_whitespace() || is_blank_char(c))
 }
 
 #[cfg(test)]
@@ -687,7 +710,54 @@ mod tests {
     }
 
     fn element(name: &str, role: Role, v: Verbosity) -> String {
-        pointer_text(&PointerTarget::Element { name: name.into(), role }, v)
+        pointer_text(&PointerTarget::Element { name: name.into(), role, password: false }, v)
+    }
+
+    fn password_element(name: &str, role: Role, v: Verbosity) -> String {
+        pointer_text(&PointerTarget::Element { name: name.into(), role, password: true }, v)
+    }
+
+    #[test]
+    fn a_password_edit_says_its_name_and_password_edit_at_every_verbosity() {
+        for v in Verbosity::ALL {
+            assert_eq!(password_element("PIN", Role::Edit, v), "PIN, password edit", "{v:?}");
+        }
+    }
+
+    #[test]
+    fn an_unnamed_password_edit_says_password_edit() {
+        for v in Verbosity::ALL {
+            assert_eq!(password_element("", Role::Edit, v), "password edit", "{v:?}");
+            assert_eq!(password_element("  ", Role::Edit, v), "password edit", "{v:?}");
+        }
+    }
+
+    #[test]
+    fn an_unnamed_password_element_that_is_not_an_edit_says_nothing() {
+        for v in Verbosity::ALL {
+            assert_eq!(password_element("", Role::Button, v), "", "{v:?}");
+            assert_eq!(password_element("", Role::Document, v), "", "{v:?}");
+        }
+    }
+
+    #[test]
+    fn a_named_element_not_marked_password_is_unchanged() {
+        for v in Verbosity::ALL {
+            let c = Control::new("PIN", Role::Edit, FocusSource::Uia);
+            assert_eq!(element("PIN", Role::Edit, v), describe_control(&c, v), "{v:?}");
+            assert!(!element("PIN", Role::Edit, v).contains("password"), "{v:?}");
+        }
+    }
+
+    #[test]
+    fn pointer_text_is_blank_matches_pointer_text() {
+        for text in ["", " ", "\r", "\r\n", "\u{FFFC}", " \t \u{FFFC}\n", "a", " word ", "\u{FFFC}x"] {
+            for unit in [PointerUnit::Word, PointerUnit::Line] {
+                assert_eq!(pointer_text_is_blank(text), pointer(unit, text).is_empty(), "{unit:?} {text:?}");
+            }
+        }
+        assert!(pointer_text_is_blank("\r\n"));
+        assert!(!pointer_text_is_blank(" word "));
     }
 
     #[test]
