@@ -56,3 +56,4 @@ What gets easier, what gets harder, what to revisit and when.
 - 0019 Read the whole active window or dialog (Accepted; extends 0004, 0015 and 0016, supersedes nothing)
 - 0020 Typing echo (Accepted; extends 0004, 0014 and 0015, supersedes only 0014's "reads the virtual key and the up/down flag ..., throws the rest away")
 - 0021 What moving the caret speaks (Accepted; extends 0004, 0015 and 0020, supersedes only 0020's content of `TypedKey::Navigation`, Ctrl+navigation as `Shortcut`, rule 3 for navigation after navigation, and the single "wanted" flag)
+- 0022 Mouse echo (Accepted; extends 0004, 0013 and 0014, supersedes nothing)
