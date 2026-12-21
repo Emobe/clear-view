@@ -4,16 +4,6 @@ Recorded with /flow:bug, or by /flow:step when found outside the item being buil
 
 ## Open
 
-### B-002 The inner dialog read leaks each runtime id array
-
-Found: 2026-12-21, during 11.4b
-Severity: minor
-Area: cv-platform-win `focus/inner.rs` `runtime_id` (ADR 0018)
-
-`runtime_id` takes the cached `UIA_RuntimeIdPropertyId` `VARIANT` from `GetCachedPropertyValue` and copies the integers out, but never calls `VariantClear`. In windows 0.62.2 the Win32 `VARIANT` has no `Drop`, so the `SAFEARRAY` it owns is never freed. It runs once per inner dialog read that has no window handle (XAML content), so the leak is a few bytes per focus change there, growing over a long session. The hover thread's copy of this read (11.4b, `hover/read.rs`) clears the variant.
-
-Repro (by reading): crates/cv-platform-win/src/focus/inner.rs `runtime_id`: the `VARIANT` returned by `GetCachedPropertyValue` goes out of scope with no `VariantClear`; compare `hover/read.rs` `runtime_id`. By hand: with speech on, move focus repeatedly inside a XAML prompt (for example Settings) for several minutes and watch the private bytes of clear-view.exe grow slowly.
-
 ### B-004 Mouse echo says no words in LibreOffice Writer
 
 Found: 2026-12-21, during 11.5
@@ -42,6 +32,16 @@ Severity: minor
 Repro: not given (not reproduced). Seen once at the end of the fullscreen run: release build, mouse echo and speech on, magnifier toggled with Ctrl+Alt+Shift+Z.
 Notes: The log line was `[focus] uia timed out in 14672; skipped until the foreground changes`.
 
+### B-008 The MSAA dialog read never releases the child objects from AccessibleChildren
+
+Found: 2026-12-21, during B-002
+Severity: minor
+Area: cv-platform-win `focus/dialog.rs` `MsaaSource::children` (ADR 0018)
+
+`children` fills a `Vec<VARIANT>` with `AccessibleChildren` and lets it drop. Each `VT_DISPATCH` child holds an `IDispatch` reference that the caller must release (Microsoft: "Clients must call the IUnknown::Release method for any IDispatch interfaces retrieved by this function"). The comment says "Dropping the VARIANTs releases the IDispatch pointers", but the Win32 `VARIANT` in windows 0.62.2 has no `Drop` (its fields are `ManuallyDrop`), so nothing is released. One COM reference leaks per child object on every MSAA dialog read, which keeps those objects alive in the target process too.
+
+Repro (by reading): crates/cv-platform-win/src/focus/dialog.rs, `MsaaSource::children`: no `VariantClear` on the `children` vector after the loop. By hand: with speech on, open and close a Win32 dialog (for example Notepad's Save changes prompt) many times and watch the handle and private byte counts of clear-view.exe grow.
+
 ## Fixed
 
 ### B-003 Mouse echo reads text inside a password field in Brave
@@ -62,3 +62,14 @@ Area: cv-core `typing::TypingGate` (ADR 0020 rule 3)
 `TypingGate::stroke` replaces the open barrier with each new barrier key. Strokes between the two keys then wait only for the newer barrier, which they come before, so they are not held at all. Rule 3 says no stroke passes while a barrier opened by an earlier stroke is open. A character typed just after Enter or Tab can pass before that key's focus event has been read. Rule 2 (drop on a later-stamped WinEvent) still catches a focus event that arrives within `HOLD`, so only a late focus event leaks.
 
 Repro (unit test): reading of a text field at 0 ms; strokes Enter at 10 ms, "a" at 20 ms, Down at 30 ms, no WinEvent; `poll` at 140 ms publishes Enter and "a". Expected: Enter only, "a" held until Enter's focus event is read or `BARRIER` has passed and a forced read answered. The same happens with Tab, "a", Tab. By hand: type Tab then a letter then an arrow quickly in a form whose next field is slow to report focus.
+
+### B-002 The inner dialog read leaks each runtime id array
+
+Found: 2026-12-21, during 11.4b
+Fixed: 2026-12-21, on fix/B-002-inner-runtime-id-leak
+Severity: minor
+Area: cv-platform-win `focus/inner.rs` `runtime_id` (ADR 0018)
+
+`runtime_id` takes the cached `UIA_RuntimeIdPropertyId` `VARIANT` from `GetCachedPropertyValue` and copies the integers out, but never calls `VariantClear`. In windows 0.62.2 the Win32 `VARIANT` has no `Drop`, so the `SAFEARRAY` it owns is never freed. It runs once per inner dialog read that has no window handle (XAML content), so the leak is a few bytes per focus change there, growing over a long session. The hover thread's copy of this read (11.4b, `hover/read.rs`) clears the variant.
+
+Repro (by reading): crates/cv-platform-win/src/focus/inner.rs `runtime_id`: the `VARIANT` returned by `GetCachedPropertyValue` goes out of scope with no `VariantClear`; compare `hover/read.rs` `runtime_id`. By hand: with speech on, move focus repeatedly inside a XAML prompt (for example Settings) for several minutes and watch the private bytes of clear-view.exe grow slowly.
