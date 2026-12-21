@@ -14,7 +14,7 @@ pub use focus::{
     Reading, Role, States, Value, WindowInfo,
 };
 pub use speech::{
-    FocusMemory, Kind, Level, ReadCommand, SpeechOp, SpeechQueue, SpeechSettings, Utterance, utterances_for,
+    FocusMemory, Kind, Level, MouseEchoMode, ReadCommand, SpeechOp, SpeechQueue, SpeechSettings, Utterance, utterances_for,
 };
 pub use tracking::{Following, Tracker};
 pub use typing::{
@@ -115,6 +115,9 @@ pub const POINTER_SIZE_MAX: f32 = 6.0;
 /// Widest pointer outline in output pixels. The shader's `MAX_OUTLINE` is the same number
 /// (a test in cv-magnifier checks).
 pub const POINTER_OUTLINE_MAX: f32 = 8.0;
+/// The shortest and longest pointer rest before mouse echo reads, in ms (ADR 0022).
+pub const MOUSE_ECHO_DELAY_MIN: u32 = 100;
+pub const MOUSE_ECHO_DELAY_MAX: u32 = 2000;
 
 /// Persisted to settings.json except `enabled`, which always starts false.
 /// `#[serde(default)]` lets a file written by an older version load: missing fields take defaults.
@@ -178,6 +181,12 @@ pub struct AppState {
     /// is on (ADR 0021). On by default, a placeholder until 8.3; speech itself is off by default.
     /// Old files load it on.
     pub tts_caret_echo: bool,
+    /// Which mouse echo is on when speech is on (ADR 0022). Old files load `Word`, a placeholder
+    /// until 8.3.
+    pub tts_mouse_echo: MouseEchoMode,
+    /// How long the pointer rests before mouse echo reads, in ms
+    /// (`MOUSE_ECHO_DELAY_MIN`–`MOUSE_ECHO_DELAY_MAX`; ADR 0022). Old files load 300.
+    pub tts_mouse_echo_delay_ms: u32,
 }
 
 impl Default for AppState {
@@ -205,6 +214,8 @@ impl Default for AppState {
             follow_focus: false,
             tts_typing_echo: TypingEchoMode::default(),
             tts_caret_echo: true,
+            tts_mouse_echo: MouseEchoMode::default(),
+            tts_mouse_echo_delay_ms: 300,
         }
     }
 }
@@ -228,6 +239,12 @@ impl AppState {
         self.caret_echo_on() || self.typing_echo_on()
     }
 
+    /// Whether the pointer is read when it rests and what is under it spoken (ADR 0022): speech
+    /// on and a mouse echo mode other than Off.
+    pub fn mouse_echo_on(&self) -> bool {
+        self.tts_enabled && self.tts_mouse_echo != MouseEchoMode::Off
+    }
+
     /// Repair values loaded from disk: clamp to the documented ranges and
     /// replace non-finite floats with the default.
     pub fn sanitize(&mut self) {
@@ -245,6 +262,8 @@ impl AppState {
         self.pointer_outline = self.pointer_outline.clamp(0.0, POINTER_OUTLINE_MAX);
         self.tts_volume = self.tts_volume.min(100);
         self.tts_rate_neutral = self.tts_rate_neutral.min(NEUTRAL_MAX);
+        self.tts_mouse_echo_delay_ms =
+            self.tts_mouse_echo_delay_ms.clamp(MOUSE_ECHO_DELAY_MIN, MOUSE_ECHO_DELAY_MAX);
     }
 
     /// Moves zoom one step in (`direction` > 0) or out (< 0), clamped to the zoom range
@@ -288,6 +307,9 @@ pub enum Action {
     /// The next typing echo mode: Off, Characters, Words, Both (roadmap 10.3, ADR 0014 and 0020:
     /// Ctrl+Alt+Shift+K). The caller announces the new mode.
     CycleTypingEcho,
+    /// The next mouse echo mode: Off, Word, Line (ADR 0014 and 0022: Ctrl+Alt+Shift+M, bound in
+    /// roadmap 11.4b). The caller announces the new mode.
+    CycleMouseEcho,
 }
 
 impl Action {
@@ -311,6 +333,7 @@ impl AppState {
             Action::ToggleSpeech => self.tts_enabled = !self.tts_enabled,
             Action::ReadTitle | Action::RepeatFocus | Action::ReadWindow => {}
             Action::CycleTypingEcho => self.tts_typing_echo = self.tts_typing_echo.next(),
+            Action::CycleMouseEcho => self.tts_mouse_echo = self.tts_mouse_echo.next(),
         }
     }
 }
@@ -445,6 +468,8 @@ mod tests {
             follow_focus: true,
             tts_typing_echo: TypingEchoMode::Both,
             tts_caret_echo: false,
+            tts_mouse_echo: MouseEchoMode::Off,
+            tts_mouse_echo_delay_ms: 900,
         }
     }
 
@@ -762,6 +787,65 @@ mod tests {
             s.apply(Action::CycleTypingEcho);
         }
         assert_eq!(s.tts_typing_echo, TypingEchoMode::Characters);
+    }
+
+    #[test]
+    fn cycle_mouse_echo_action() {
+        let before = AppState::default();
+        let mut s = before.clone();
+        s.apply(Action::CycleMouseEcho);
+        assert_eq!(s.tts_mouse_echo, MouseEchoMode::Line);
+        assert_eq!(AppState { tts_mouse_echo: before.tts_mouse_echo, ..s.clone() }, before);
+        s.apply(Action::CycleMouseEcho);
+        assert_eq!(s.tts_mouse_echo, MouseEchoMode::Off);
+        s.apply(Action::CycleMouseEcho);
+        assert_eq!(s.tts_mouse_echo, MouseEchoMode::Word);
+    }
+
+    #[test]
+    fn mouse_echo_defaults_and_old_files_load() {
+        let d = AppState::default();
+        assert_eq!(d.tts_mouse_echo, MouseEchoMode::Word);
+        assert_eq!(d.tts_mouse_echo_delay_ms, 300);
+        let s: AppState = serde_json::from_str(r#"{"zoom": 3.0}"#).unwrap();
+        assert_eq!(s.tts_mouse_echo, MouseEchoMode::Word);
+        assert_eq!(s.tts_mouse_echo_delay_ms, 300);
+        let s: AppState =
+            serde_json::from_str(r#"{"tts_mouse_echo": "Line", "tts_mouse_echo_delay_ms": 800}"#).unwrap();
+        assert_eq!(s.tts_mouse_echo, MouseEchoMode::Line);
+        assert_eq!(s.tts_mouse_echo_delay_ms, 800);
+        for mode in MouseEchoMode::ALL {
+            let json = serde_json::to_string(&mode).unwrap();
+            assert_eq!(serde_json::from_str::<MouseEchoMode>(&json).unwrap(), mode);
+        }
+    }
+
+    #[test]
+    fn mouse_echo_on_needs_speech_and_a_mode() {
+        let mut s = AppState::default();
+        assert!(!s.mouse_echo_on(), "speech is off by default");
+        s.tts_enabled = true;
+        assert!(s.mouse_echo_on());
+        s.tts_mouse_echo = MouseEchoMode::Line;
+        assert!(s.mouse_echo_on());
+        s.tts_mouse_echo = MouseEchoMode::Off;
+        assert!(!s.mouse_echo_on());
+        s.tts_enabled = false;
+        s.tts_mouse_echo = MouseEchoMode::Word;
+        assert!(!s.mouse_echo_on());
+    }
+
+    #[test]
+    fn sanitize_clamps_the_mouse_echo_delay() {
+        let mut s = AppState { tts_mouse_echo_delay_ms: 50, ..AppState::default() };
+        s.sanitize();
+        assert_eq!(s.tts_mouse_echo_delay_ms, MOUSE_ECHO_DELAY_MIN);
+        s.tts_mouse_echo_delay_ms = 10_000;
+        s.sanitize();
+        assert_eq!(s.tts_mouse_echo_delay_ms, MOUSE_ECHO_DELAY_MAX);
+        s.tts_mouse_echo_delay_ms = 750;
+        s.sanitize();
+        assert_eq!(s.tts_mouse_echo_delay_ms, 750);
     }
 
     #[test]

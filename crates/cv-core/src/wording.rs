@@ -538,6 +538,11 @@ pub fn typing_echo_mode_spoken(mode: crate::TypingEchoMode) -> String {
     format!("Typing echo, {}", mode.label().to_lowercase())
 }
 
+/// Said when Ctrl+Alt+Shift+M picks a mouse echo mode (ADR 0022), for example "Mouse echo, line".
+pub fn mouse_echo_mode_spoken(mode: crate::speech::MouseEchoMode) -> String {
+    format!("Mouse echo, {}", mode.label().to_lowercase())
+}
+
 /// The UK English name a typed character is spoken by: space, punctuation, symbols and the spacing
 /// accents a dead key writes. `None` for letters, digits and anything else, which are spoken as
 /// typed.
@@ -730,6 +735,14 @@ mod tests {
         }
         assert_eq!(element("Save", Role::Button, Verbosity::Normal), "Save, button");
         assert_eq!(element("Recycle Bin", Role::ListItem, Verbosity::Normal), "Recycle Bin");
+    }
+
+    #[test]
+    fn mouse_echo_mode_spoken_names_the_mode() {
+        use crate::speech::MouseEchoMode;
+        assert_eq!(mouse_echo_mode_spoken(MouseEchoMode::Off), "Mouse echo, off");
+        assert_eq!(mouse_echo_mode_spoken(MouseEchoMode::Word), "Mouse echo, word");
+        assert_eq!(mouse_echo_mode_spoken(MouseEchoMode::Line), "Mouse echo, line");
     }
 
     #[test]

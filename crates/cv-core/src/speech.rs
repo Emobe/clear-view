@@ -14,7 +14,9 @@
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
-use crate::events::CoreEvent;
+use serde::{Deserialize, Serialize};
+
+use crate::events::{CoreEvent, PointerUnit};
 use crate::focus::{Control, WindowInfo};
 use crate::wording::{Verbosity, focus_utterances, read_command_utterances, window_read_utterances};
 
@@ -287,6 +289,48 @@ pub fn utterances_for(event: &CoreEvent, settings: &SpeechSettings) -> Vec<Utter
     }
 }
 
+/// Which mouse echo is on (ADR 0022). Saved as `tts_mouse_echo`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum MouseEchoMode {
+    Off,
+    /// The word under the pointer. A placeholder default until the tester's own use is known (8.3).
+    #[default]
+    Word,
+    /// The line under the pointer.
+    Line,
+}
+
+impl MouseEchoMode {
+    pub const ALL: [MouseEchoMode; 3] = [Self::Off, Self::Word, Self::Line];
+
+    /// The panel's label.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Off => "Off",
+            Self::Word => "Word",
+            Self::Line => "Line",
+        }
+    }
+
+    /// The mode after this one, for the Ctrl+Alt+Shift+M cycle: Off, Word, Line, Off.
+    pub fn next(self) -> Self {
+        match self {
+            Self::Off => Self::Word,
+            Self::Word => Self::Line,
+            Self::Line => Self::Off,
+        }
+    }
+
+    /// The text unit the hover thread reads, `None` when off.
+    pub fn unit(self) -> Option<PointerUnit> {
+        match self {
+            Self::Off => None,
+            Self::Word => Some(PointerUnit::Word),
+            Self::Line => Some(PointerUnit::Line),
+        }
+    }
+}
+
 /// A reading command on a hotkey (roadmap 9.8, ADR 0014).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ReadCommand {
@@ -344,6 +388,18 @@ mod tests {
     fn t0() -> Instant {
         // One fixed base per test; offsets are added to it.
         Instant::now()
+    }
+
+    #[test]
+    fn mouse_echo_mode_cycles() {
+        assert_eq!(MouseEchoMode::default(), MouseEchoMode::Word);
+        assert_eq!(MouseEchoMode::Off.next(), MouseEchoMode::Word);
+        assert_eq!(MouseEchoMode::Word.next(), MouseEchoMode::Line);
+        assert_eq!(MouseEchoMode::Line.next(), MouseEchoMode::Off);
+        assert_eq!(MouseEchoMode::Off.unit(), None);
+        assert_eq!(MouseEchoMode::Word.unit(), Some(PointerUnit::Word));
+        assert_eq!(MouseEchoMode::Line.unit(), Some(PointerUnit::Line));
+        assert_eq!(MouseEchoMode::ALL.map(MouseEchoMode::label), ["Off", "Word", "Line"]);
     }
 
     fn ms(base: Instant, n: u64) -> Instant {
