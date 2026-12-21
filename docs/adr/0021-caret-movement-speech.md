@@ -1,6 +1,6 @@
 # 0021: What moving the caret speaks
 
-Status: Proposed
+Status: Accepted
 Date: 2026-12-20
 
 ## Context
