@@ -1,6 +1,6 @@
 # Next
 
-State: in-progress
+State: awaiting-approval
 Item: 10.4c cv-platform-win and app: `classify` keeps Ctrl and Shift on navigation keys, `chars_wanted` and `nav_wanted`, the caret text read on the focus thread (same-call `IsPassword`, editable text only, same app, `isActive`), the `[focus]` line without text, the panel checkbox (ADR 0021).
 Branch: step/10.4c-caret-echo-platform
 ADR: 0021
@@ -10,10 +10,25 @@ Integration branch: none
 
 ## Verify
 
-Nothing waiting. Hand tests still owed for 9.6c2, 9.6c3, 9.7, 9.8a and 9.8b2 are in docs/STATUS.md "Needs your run".
+Build with `cargo build` and run `cargo run` (or `$env:CV_FOCUS_LOG=1; cargo run` to see one `[focus] caret <unit> in <exe>: <outcome>, <n> ms` line per read; no line ever has the text). Speech on, "Speak caret moves" ticked (the default), typing echo as you like unless a step says otherwise.
+
+1. Non-elevated Notepad, a few lines of text with an empty line: Left and Right say the character after the caret ("space", "full stop", "blank" at a line end); Home and End say characters; Ctrl+Left and Ctrl+Right say words; Up, Down, Page Up and Page Down say the line (an empty line says "blank").
+2. Hold Down in Notepad: each line is spoken in turn, with no half-second gaps.
+3. Shift+arrows and Ctrl+Shift+arrows say nothing.
+4. Brave: the address bar and a page's text box behave as in 1. Arrows on a page with no edit box focused say nothing.
+5. Explorer's file list and a list box: arrows give only the focus echo, no caret speech.
+6. Silent: a Brave password field (nothing at all from arrows), Windows Terminal (no-echo list), your admin Notepad (Finding 41).
+7. Checkbox off, typing echo on (Words): no caret speech, and a word typed then an arrow then a space is not spoken (arrows still clear the word).
+8. Typing echo Off, checkbox on: caret speech as in 1, and typing letters speaks nothing.
+9. Down onto a long line, then a lone Ctrl tap: speech stops.
+10. Speech off: the magnifier, caret tracking and docked mode behave as before; nothing is spoken.
+11. `cargo build -p app --no-default-features` then `cargo run -p app --no-default-features`: no speech controls, the magnifier as before.
+
+Hand tests still owed for 9.6c2, 9.6c3, 9.7, 9.8a and 9.8b2 are in docs/STATUS.md "Needs your run".
 
 ## Notes
 
+- 10.4c built (2026-12-21, ADR 0021): keys.rs `classify` takes `WantedKeys { chars, nav }` and builds `NavKey { key, ctrl, shift }` (`Mods` gains `shift`); Alt, the Windows key and AltGr with a navigation key stay `Shortcut`. With characters not wanted, every stroke that needs no translation (navigation, Tab, Enter, Escape, Backspace, Delete, shortcuts) is still forwarded so the gate keeps its barriers, and nothing is translated (your approval of reading 1). app's `KeyFlags` replaces `typing_wanted`. The focus thread runs the gate while `nav_keys_wanted()`, resets it when (chars, nav) changes, calls `set_caret_reads(caret_echo_on())`, and on `GateStep::caret` runs focus/caret_text.rs (one cached read; `IsPassword` false in the same call, Edit or a Document with `ValueIsReadOnly` false, unknown read-only counts as read-only (reading 2), same pid, `isActive` where TextPattern2 answers; `GetText` capped at `CARET_LINE_MAX` + 1). A timeout marks the window hung. cv-tts's event path passes `tts_caret_echo` (approved). Panel checkbox "Speak caret moves" under Typing echo.
 - 10.4b built (2026-12-21), cv-core only (ADR 0021): `NavKey { key: NavKeyName, ctrl, shift }` in `StrokeKey::Navigation` and `TypedKey::Navigation`; `NavKey::unit()` gives `CaretUnit` by ADR 0021's table (Shift and Ctrl+Shift nothing; Ctrl+Page Up and Ctrl+Page Down nothing, your decision at plan review). The gate keeps a second barrier, `hard` (the newest opened by a non-navigation key), which alone holds navigation strokes; `TypingGate::set_caret_reads` (off by default, kept across `reset`) makes a passed navigation stroke with a unit set `GateStep::caret` to a `CaretRead { at, app, unit }`, the last per poll. `CoreEvent::CaretText { at, app, unit, text: HiddenText }` (no text in `Debug` or `describe`); the `Tracker` ignores it. `wording::caret_text`, `CARET_LINE_MAX` 300, `BLANK`. `AppState::tts_caret_echo` (default true, saved), `caret_echo_on()`, `nav_keys_wanted()`. `SpeechSettings::caret_echo`; `utterances_for` speaks `CaretText` as `Kind::Caret`.
 - Left for 10.4c, by your approval of the plan: keys.rs builds `NavKey::new(key)` with Ctrl and Shift false (`Mods` has no Shift; Ctrl still makes a `Shortcut`), and cv-tts passes `caret_echo: false` in its three `SpeechSettings` literals. 10.4c: `classify` keeps Ctrl and Shift, `chars_wanted`/`nav_wanted` from `typing_echo_on()`/`nav_keys_wanted()`, the focus thread calls `set_caret_reads(caret_echo_on())` and makes the read on `GateStep::caret`, cv-tts passes `tts_caret_echo` (the event path at crates/cv-tts/src/speech.rs about line 343), the panel checkbox.
 - B-001 recorded (docs/BUGS.md, major): a later barrier key replaces the open barrier, so strokes between the two are not held (Enter, "a", Down quickly lets "a" through before Enter's focus event is read). Pre-existing since 10.2b1; not fixed in 10.4b.
