@@ -55,7 +55,7 @@ const fn letter(c: char) -> Chord {
 
 // The Win key is avoided: the shell owns those combinations (Win+= is Windows Magnifier).
 // Silence is not here: it is a lone Ctrl, not a chord (`SilenceKey`).
-pub const DEFAULT_BINDINGS: [Binding; 7] = [
+pub const DEFAULT_BINDINGS: [Binding; 8] = [
     Binding { chord: letter('Z'), action: Action::Toggle, label: "Ctrl+Alt+Shift+Z", speech: false },
     Binding {
         chord: Chord { key: Key::Up },
@@ -76,6 +76,13 @@ pub const DEFAULT_BINDINGS: [Binding; 7] = [
     Binding { chord: letter('T'), action: Action::ReadTitle, label: "Ctrl+Alt+Shift+T", speech: true },
     Binding { chord: letter('F'), action: Action::RepeatFocus, label: "Ctrl+Alt+Shift+F", speech: true },
     Binding { chord: letter('W'), action: Action::ReadWindow, label: "Ctrl+Alt+Shift+W", speech: true },
+    // Cycle typing echo (roadmap 10.3): ADR 0014's K, ZoomText's keyboard echo key.
+    Binding {
+        chord: letter('K'),
+        action: Action::CycleTypingEcho,
+        label: "Ctrl+Alt+Shift+K",
+        speech: true,
+    },
 ];
 
 /// The magnifier on/off binding, for the settings panel.
@@ -153,6 +160,7 @@ mod tests {
                     | Action::ReadTitle
                     | Action::RepeatFocus
                     | Action::ReadWindow
+                    | Action::CycleTypingEcho
             );
             assert_eq!(b.speech, is_speech, "{}", b.label);
         }
@@ -250,6 +258,7 @@ mod tests {
         assert_eq!(by_action(Action::ReadTitle), Some(("Ctrl+Alt+Shift+T", true)));
         assert_eq!(by_action(Action::RepeatFocus), Some(("Ctrl+Alt+Shift+F", true)));
         assert_eq!(by_action(Action::ReadWindow), Some(("Ctrl+Alt+Shift+W", true)));
+        assert_eq!(by_action(Action::CycleTypingEcho), Some(("Ctrl+Alt+Shift+K", true)));
     }
 
     #[test]
@@ -265,6 +274,7 @@ mod tests {
             Action::Silence,
             Action::ToggleSpeech,
             Action::ReadWindow,
+            Action::CycleTypingEcho,
         ] {
             assert_eq!(a.read_command(), None);
         }

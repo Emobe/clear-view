@@ -451,7 +451,8 @@ fn run_loop(hub: &EventHub, state: &SharedState, uia: Option<(&IUIAutomation, &R
 
         // After the pump, so the gate has every WinEvent received so far (ADR 0020, rule 1).
         let forced = typing && release(&mut session, hub, own_pid);
-        if wanted && (forced || session.filter.due(Instant::now())) {
+        let due = session.filter.due(Instant::now());
+        if wanted && (forced || due) {
             let started = Instant::now();
             session.filter.begin_read();
             let newest = session.newest.take();
@@ -465,7 +466,14 @@ fn run_loop(hub: &EventHub, state: &SharedState, uia: Option<(&IUIAutomation, &R
             if typing {
                 feed_gate(&mut session, started, &reading, class);
             }
-            if let Some(event) = session.filter.finish_read(Instant::now(), reading) {
+            // A read only the gate asked for does not announce the same control again because
+            // its text changed as the user typed (roadmap 10.3).
+            let event = if due {
+                session.filter.finish_read(Instant::now(), reading)
+            } else {
+                session.filter.finish_forced_read(Instant::now(), reading)
+            };
+            if let Some(event) = event {
                 log_event(&event);
                 hub.publish(event);
             }

@@ -586,6 +586,19 @@ impl FocusFilter {
 
     /// The read is over. Returns the event to publish, if any.
     pub fn finish_read(&mut self, now: Instant, reading: Reading) -> Option<CoreEvent> {
+        self.finish(now, reading, false)
+    }
+
+    /// A read the typing gate forced with no WinEvent waiting (ADR 0020) is over. As
+    /// [`finish_read`](Self::finish_read), except that the same control in the same window and
+    /// dialog is remembered and not published, even if its value, states or the window title
+    /// changed: those change as the user types, and announcing the control again would talk over
+    /// the typing and end the word being typed. Another control, window or dialog is published.
+    pub fn finish_forced_read(&mut self, now: Instant, reading: Reading) -> Option<CoreEvent> {
+        self.finish(now, reading, true)
+    }
+
+    fn finish(&mut self, now: Instant, reading: Reading, forced: bool) -> Option<CoreEvent> {
         self.reading = false;
         // A reading that started before a newer event is dropped and the newer burst gets its
         // own read; one drop at most in a row, so a stream of events can't starve the reads.
@@ -611,6 +624,21 @@ impl FocusFilter {
         let dialog_changed = !window_changed
             && dialog_key.is_some()
             && self.last.as_ref().is_none_or(|l| l.dialog_key != dialog_key);
+        if forced
+            && !window_changed
+            && !dialog_changed
+            && let Some(last) = &mut self.last
+            && last.app == app
+            && last.window_key == window_key
+            && last.dialog_key == dialog_key
+            && let (Some(was), Some(now_control)) = (&last.control, &control)
+            && was.role == now_control.role
+            && same_control(was, now_control)
+        {
+            last.window = window;
+            last.control = control;
+            return None;
+        }
         if !window_changed
             && let Some(last) = &self.last
             && last.app == app
@@ -1241,6 +1269,64 @@ mod tests {
             panic!("not a focus event")
         };
         (*window_changed, control.as_ref())
+    }
+
+    // ── Reads forced by the typing gate (ADR 0020, roadmap 10.3) ──
+
+    fn forced(f: &mut FocusFilter, at: Instant, r: Reading) -> Option<CoreEvent> {
+        f.begin_read();
+        f.finish_forced_read(at, r)
+    }
+
+    fn editor(value: &str) -> Control {
+        let mut c = uia("Text editor", Role::Document);
+        c.value = Value::Text(value.into());
+        c
+    }
+
+    #[test]
+    fn a_forced_read_of_the_same_control_with_new_text_is_not_published() {
+        let t = base();
+        let mut f = FocusFilter::new();
+        assert!(read(&mut f, t, keyed("Untitled", editor(""), 1, None)).is_some());
+        // Typing changed the value and the title ("*Untitled"): nothing is announced.
+        assert_eq!(forced(&mut f, ms(t, 2000), keyed("*Untitled", editor("hello"), 1, None)), None);
+        // It was remembered: a focus event on the same control with that text is a duplicate.
+        assert_eq!(read(&mut f, ms(t, 2100), keyed("*Untitled", editor("hello"), 1, None)), None);
+    }
+
+    #[test]
+    fn a_normal_read_of_the_same_control_with_new_text_is_still_published() {
+        let t = base();
+        let mut f = FocusFilter::new();
+        assert!(read(&mut f, t, keyed("Untitled", editor(""), 1, None)).is_some());
+        assert!(read(&mut f, ms(t, 2000), keyed("Untitled", editor("hello"), 1, None)).is_some());
+    }
+
+    #[test]
+    fn a_forced_read_that_finds_another_control_window_or_dialog_is_published() {
+        let t = base();
+        let mut f = FocusFilter::new();
+        assert!(read(&mut f, t, keyed("Untitled", editor(""), 1, None)).is_some());
+        let other = keyed("Untitled", uia("Search", Role::Edit), 1, None);
+        assert!(forced(&mut f, ms(t, 100), other).is_some());
+        let mut f = FocusFilter::new();
+        assert!(read(&mut f, t, keyed("Untitled", editor(""), 1, None)).is_some());
+        let e = forced(&mut f, ms(t, 100), keyed("Other", editor(""), 2, None)).expect("new window");
+        assert_eq!(flags(&e), (true, false));
+        let mut f = FocusFilter::new();
+        assert!(read(&mut f, t, keyed("Untitled", editor(""), 1, None)).is_some());
+        let e = forced(&mut f, ms(t, 100), keyed("Untitled", editor(""), 1, Some(7))).expect("new dialog");
+        assert_eq!(flags(&e), (false, true));
+    }
+
+    #[test]
+    fn a_forced_read_after_a_foreground_event_is_published() {
+        let t = base();
+        let mut f = FocusFilter::new();
+        assert!(read(&mut f, t, keyed("Untitled", editor(""), 1, None)).is_some());
+        f.winevent(ms(t, 50), true);
+        assert!(forced(&mut f, ms(t, 200), keyed("Untitled", editor("x"), 1, None)).is_some());
     }
 
     #[test]
