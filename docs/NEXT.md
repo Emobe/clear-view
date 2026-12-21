@@ -1,8 +1,8 @@
 # Next
 
-State: ready
+State: in-progress
 Item: 12.2c The reader thread in cv-platform-win, cv-tts reporting started, finished and cut off, app wiring, Ctrl+Alt+Shift+R to start, pause and resume.
-Branch: none
+Branch: step/12.2c-reader-thread
 ADR: 0028 (Accepted 2026-12-21)
 Last approved: 12.2b, step/12.2b-reading-core, 2026-12-21
 Stacking: off
@@ -10,6 +10,7 @@ Integration branch: none
 
 ## Resume
 
+- 12.2c plan approved 2026-12-21 with seven readings of ADR 0028: guard walk limit 32; anything on the way up not saying `IsPassword` false is "Password field"; the sentence start is read from the paragraph (else 8 lines back, else the line start when Characters do not match); a resume that does not match goes on from the chunk start; a fourth event `ReadingStop { at, session }` stops the voice without a silence; a UIA error or a position that does not advance stops with a log line only; no retry for the first press in a new browser window (12.6). B-010 is not fixed here: test with a OneCore voice, or fix it first.
 - 12.2b approved by your /flow:approve 12.2b on 2026-12-21, with no notes (PR #142). Before 12.2c, B-010 (major, open) is worth fixing: SAPI's early "finished" would make `ReadingState::Finished` come too soon. It is not marked blocks, so /flow:next names 12.2c; run /flow:step B-010 yourself to take it first.
 - 12.2b built (2026-12-21, ADR 0028), cv-core only; nothing publishes or handles the new events yet, so nothing is audible until 12.2c. events: `ReadingText`, `ReadingState` (`ReadProgress`), `ReadingNote` (`ReadNote`), no text in `Debug` or `describe`. reading.rs: `clean`, `sentences`, `sentence_start`, `Session` (`press`, `silence`, `pause`, `stop`, `open`, `resume`, `chunk`, `gap`, `skipped`, `end`, `progress`, `step`). Queue: `push_reading`, `push_reading_note`, `take_reading_states`. `wording::reading_note`, `Action::ReadToggle`.
 - Readings of ADR 0028 you approved with the plan (2026-12-21): a sentence cut by a chunk's end is held and joined to the next chunk; a sentence is handed out only once it is known whether another follows (one more chunk read), so `last` is right before trailing blank lines; "Part not read" and "End of text" queue in order and never cut reading off, also just before sentence 0; a silence pauses `Session` itself, not only `CutOff`; a pause between two sentences resumes at the next; nothing after the start point says "End of text"; abbreviations match whole words as written, closing quotes after a CJK mark stay with it, 400 is UTF-16 units.
