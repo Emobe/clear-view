@@ -1,16 +1,17 @@
 # Next
 
-State: ready
-Item: 11.5 (you) App list run with mouse echo. Tester build. Feedback into docs/FEEDBACK.md.
-Branch: none
-ADR: none
+State: blocked-on-adr
+Item: B-005 Mouse echo over a file name in File Explorer says "Name, edit"
+Branch: fix/B-005-explorer-cell-value
+ADR: 0026
 Last approved: 11.4b, step/11.4b-mouse-echo-wiring, 2026-12-21
 Stacking: on
 Integration branch: integration/bugs
 
 ## Resume
 
-- Merge step/11.4b-mouse-echo-wiring (PR #132) with /flow:merge 132, then /clear and /flow:next.
+- B-005: ADR 0026 "Mouse echo speaks the value of an Edit with no Text pattern" proposed on 2026-12-21. It recommends option 1: when UIA finds no Text element and the element under the point is an Edit whose cached `IsPassword` is `false`, the hover thread fetches its value (one `GetCurrentPropertyValue(UIA_ValueValuePropertyId)`, only after that check) and speaks it as the text, cut at `VALUE_MAX`; logged `via value`. Explorer's Details cells (Edit "Name", "Date modified", ... with the cell as Value) then say what is in them. Options 2 (only class `UIProperty`), 3 (speak the row's ListItem: the file name on every column, no value read) and 4 (leave it) are listed. Accept with /flow:approve 0026 or set Status: Rejected. Once accepted, /flow:step B-005; its first step is the stop condition (`hover_probe` over Explorer Details cells). The code needs fix/B-004 (PR #138) merged in first: it changes `Outcome::Text { via_ia2 }` and adds to `NoText`.
+- Stacking: B-005 is the last in the planned order (integration/bugs' NEXT.md) except B-006b, with B-007, which waits on your B-006a diagnostic run in the full test. B-008 is not in the order yet.
 - 11.5 is yours: the app list run with mouse echo on (Word and Line), a tester build, feedback into docs/FEEDBACK.md (named by ROADMAP 1.8; it does not exist yet). Record it with /flow:approve 11.5.
 - Open from 11.4b's test: an admin Notepad, desktop icons, the voice heard, and the panel's selector and slider were not checked.
 
