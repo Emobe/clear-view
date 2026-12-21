@@ -336,11 +336,11 @@ impl Speaker {
             }
         }
         if self.engines.is_some() {
-            let (verbosity, echo_mode) = {
+            let (verbosity, echo_mode, caret_echo) = {
                 let s = self.state.read();
-                (s.tts_verbosity, s.tts_typing_echo)
+                (s.tts_verbosity, s.tts_typing_echo, s.tts_caret_echo)
             };
-            let settings = SpeechSettings { enabled: true, verbosity, caret_echo: false };
+            let settings = SpeechSettings { enabled: true, verbosity, caret_echo };
             for event in &events {
                 // Every event reaches the echo, also a late one: a late focus change still ends
                 // the word. Only what the queue accepts is spoken.
