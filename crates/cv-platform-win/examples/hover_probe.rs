@@ -17,6 +17,12 @@
 //!   collapsed to its start, one capped `GetText` each). Each unit says `hit yes` only when one of
 //!   its bounding rectangles contains the pointer: over blank space `RangeFromPoint` still gives
 //!   the nearest text.
+//! - `guard`: the range guard of ADR 0024, run on each unit's range as the hover thread runs it
+//!   on the word or line: the enclosing element's control type and `IsPassword`
+//!   (`IUIAutomationTextRange3::GetEnclosingElementBuildCache`), `IsPassword` of each element of
+//!   the chain up to the Text element and whether it reached it, the range's children and their
+//!   `IsPassword`, whether a password field was found under a child, allowed or refused, and ms.
+//!   A unit's text is printed only when its guard allows it.
 //! - `value`: the Value pattern's value of the element under the pointer.
 //! - `msaa`: `AccessibleObjectFromPoint` (name, role, state), for comparison as in 9.1.
 //! - `same`: whether the element and the word are the ones of the previous block.
@@ -68,20 +74,20 @@ mod probe {
                     OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
                     QueryFullProcessImageNameW,
                 },
-                Variant::{VARIANT, VT_I4, VariantClear},
+                Variant::{VARENUM, VARIANT, VT_ARRAY, VT_I4, VariantClear},
             },
             UI::{
                 Accessibility::{
                     AccessibleObjectFromPoint, CUIAutomation8, GetRoleTextW, GetStateTextW,
                     IAccessible, IUIAutomation, IUIAutomation2, IUIAutomationCacheRequest,
-                    IUIAutomationElement, IUIAutomationTextPattern, IUIAutomationTextRange,
-                    IUIAutomationTreeWalker, IUIAutomationValuePattern,
-                    TextPatternRangeEndpoint_End, TextPatternRangeEndpoint_Start, TextUnit,
-                    TextUnit_Character, TextUnit_Line, TextUnit_Word,
-                    UIA_BoundingRectanglePropertyId, UIA_ClassNamePropertyId,
-                    UIA_ControlTypePropertyId, UIA_FrameworkIdPropertyId, UIA_IsPasswordPropertyId,
-                    UIA_NamePropertyId, UIA_ProcessIdPropertyId, UIA_TextPatternId,
-                    UIA_ValuePatternId,
+                    IUIAutomationCondition, IUIAutomationElement, IUIAutomationTextPattern,
+                    IUIAutomationTextRange, IUIAutomationTextRange3, IUIAutomationTreeWalker,
+                    IUIAutomationValuePattern, TextPatternRangeEndpoint_End,
+                    TextPatternRangeEndpoint_Start, TextUnit, TextUnit_Character, TextUnit_Line,
+                    TextUnit_Word, TreeScope_Descendants, UIA_BoundingRectanglePropertyId,
+                    UIA_ClassNamePropertyId, UIA_ControlTypePropertyId, UIA_FrameworkIdPropertyId,
+                    UIA_IsPasswordPropertyId, UIA_NamePropertyId, UIA_ProcessIdPropertyId,
+                    UIA_RuntimeIdPropertyId, UIA_TextPatternId, UIA_ValuePatternId,
                 },
                 WindowsAndMessaging::{
                     CHILDID_SELF, GA_ROOT, GetAncestor, GetClassNameW, GetCursorPos,
@@ -90,7 +96,7 @@ mod probe {
                 },
             },
         },
-        core::{BSTR, Error, PWSTR, Result},
+        core::{BSTR, Error, Interface, PWSTR, Result},
     };
 
     /// How often the pointer is read.
@@ -99,8 +105,11 @@ mod probe {
     const REST_DEFAULT: Duration = Duration::from_millis(300);
     /// Movement up to this many pixels on either axis still counts as resting.
     const RADIUS: i32 = 3;
-    /// The most control-view steps up from the element to find a Text pattern.
+    /// The most control-view steps up from the element to find a Text pattern, and up from the
+    /// range's enclosing element to the Text element (ADR 0024).
     const WALK_MAX: usize = 8;
+    /// The most children of a range the guard looks at (ADR 0024).
+    const RANGE_CHILDREN_MAX: usize = 16;
     /// UI Automation's timeouts, as on the caret and focus threads.
     const UIA_TIMEOUT_MS: u32 = 500;
     /// Longest name, value or title printed; the rest is cut.
@@ -300,11 +309,13 @@ mod probe {
 
     // ── UI Automation ────────────────────────────────────────────────────────────
 
-    /// The UIA object, the one cache request every element read uses, and the control-view walker.
+    /// The UIA object, the one cache request every element read uses, the control-view walker and
+    /// the `IsPassword == true` condition of the range guard.
     struct Reader {
         uia: IUIAutomation,
         request: IUIAutomationCacheRequest,
         walker: IUIAutomationTreeWalker,
+        password_condition: IUIAutomationCondition,
     }
 
     impl Reader {
@@ -318,6 +329,7 @@ mod probe {
                 UIA_ProcessIdPropertyId,
                 UIA_BoundingRectanglePropertyId,
                 UIA_IsPasswordPropertyId,
+                UIA_RuntimeIdPropertyId,
             ] {
                 unsafe { request.AddProperty(property) }?;
             }
@@ -325,10 +337,13 @@ mod probe {
                 unsafe { request.AddPattern(pattern) }?;
             }
             let walker = unsafe { uia.ControlViewWalker() }?;
+            let password_condition =
+                unsafe { uia.CreatePropertyCondition(UIA_IsPasswordPropertyId, &true.into()) }?;
             Ok(Self {
                 uia,
                 request,
                 walker,
+                password_condition,
             })
         }
     }
@@ -347,6 +362,10 @@ mod probe {
         /// Control-view steps up from the element under the pointer; 0 is the element itself.
         steps: usize,
         password: Option<bool>,
+        id: Option<Vec<i32>>,
+        /// The elements walked through, the element under the pointer first, the holder not
+        /// included, each with its runtime id.
+        path: Vec<(Option<Vec<i32>>, IUIAutomationElement)>,
     }
 
     /// Prints one block. Gives the outline rectangles (element, word, line) and what the next
@@ -424,11 +443,15 @@ mod probe {
                     )
                 };
                 println!("  text  {place}   {found}");
-                let (line, word_range, unit_rects) = text_line(h, point, password, protected);
+                let (line, guard, word_range, unit_rects) =
+                    text_line(reader, h, point, password, protected);
                 word = word_range;
                 rects[2] = unit_rects[0];
                 rects[3] = unit_rects[1];
                 println!("        {line}");
+                if let Some(guard) = guard {
+                    println!("  guard {guard}");
+                }
             }
         }
 
@@ -472,20 +495,25 @@ mod probe {
     ) -> std::result::Result<Holder, String> {
         let mut current = element.clone();
         let mut current_password = password;
+        let mut path = Vec::new();
         for steps in 0..=WALK_MAX {
             if let Ok(pattern) =
                 unsafe { current.GetCachedPatternAs::<IUIAutomationTextPattern>(UIA_TextPatternId) }
             {
+                let id = runtime_id(&current);
                 return Ok(Holder {
                     element: current,
                     pattern,
                     steps,
                     password: current_password,
+                    id,
+                    path,
                 });
             }
             if steps == WALK_MAX {
                 break;
             }
+            path.push((runtime_id(&current), current.clone()));
             current = match unsafe {
                 reader
                     .walker
@@ -512,14 +540,17 @@ mod probe {
     }
 
     /// The range line: the enclosing element, then each unit with its hit, or why there is no
-    /// text. Gives the word range, and the word and line rectangles for the outlines.
+    /// text; and the guard line, one part per unit. Gives the word range, and the word and line
+    /// rectangles for the outlines.
     fn text_line(
+        reader: &Reader,
         holder: &Holder,
         point: ScreenPoint,
         password: Option<bool>,
         protected: Option<bool>,
     ) -> (
         String,
+        Option<String>,
         Option<IUIAutomationTextRange>,
         [Option<ScreenRect>; 2],
     ) {
@@ -533,6 +564,7 @@ mod probe {
             Err(e) => {
                 return (
                     format!("{} (RangeFromPoint)   {}", describe(&e), ms(t.elapsed())),
+                    None,
                     None,
                     [None; 2],
                 );
@@ -560,16 +592,34 @@ mod probe {
             return (
                 format!("{enclosing}  {reason}   {}", ms(t.elapsed())),
                 None,
+                None,
                 [None; 2],
             );
         }
         let mut parts = enclosing;
+        let mut guards = Vec::new();
         let mut word = None;
         let mut outline = [None; 2];
         for unit in Unit::ALL {
             let u = Instant::now();
             match unit_read(&range, unit) {
-                Ok((text, unit_range, unit_rects)) => {
+                Ok((unit_range, unit_rects)) => {
+                    let g = Instant::now();
+                    let (seen, allowed) = match guard(reader, &unit_range, holder) {
+                        Ok(seen) => {
+                            let allowed = range_allowed(&seen.facts);
+                            (seen.describe(allowed), allowed)
+                        }
+                        Err(msg) => (format!("{msg} -> refused"), false),
+                    };
+                    guards.push(format!("{} {seen} ({})", unit.name(), ms(g.elapsed())));
+                    let text = if allowed {
+                        unsafe { unit_range.GetText(unit.cap() as i32 + 1) }
+                            .map(|text| quote(&text.to_string(), unit.cap()))
+                            .unwrap_or_else(|e| format!("{} (GetText)", describe(&e)))
+                    } else {
+                        "<withheld: range guard>".into()
+                    };
                     let hit = hit(&unit_rects, point);
                     parts.push_str(&format!(
                         "  {} {text} hit {}",
@@ -600,15 +650,20 @@ mod probe {
             }
             parts.push_str(&format!(" ({})", ms(u.elapsed())));
         }
-        (format!("{parts}   {}", ms(t.elapsed())), word, outline)
+        (
+            format!("{parts}   {}", ms(t.elapsed())),
+            Some(guards.join("  |  ")),
+            word,
+            outline,
+        )
     }
 
-    /// The unit at the point: a copy collapsed to its start, expanded, read with a cap, and its
-    /// bounding rectangles.
+    /// The unit at the point: a copy collapsed to its start, expanded, and its bounding
+    /// rectangles. Its text is read only after the guard allows it.
     fn unit_read(
         at: &IUIAutomationTextRange,
         unit: Unit,
-    ) -> std::result::Result<(String, IUIAutomationTextRange, Vec<ScreenRect>), String> {
+    ) -> std::result::Result<(IUIAutomationTextRange, Vec<ScreenRect>), String> {
         let range = unsafe { at.Clone() }.map_err(|e| format!("{} (Clone)", describe(&e)))?;
         unsafe {
             range.MoveEndpointByRange(
@@ -620,10 +675,159 @@ mod probe {
         .map_err(|e| format!("{} (collapse)", describe(&e)))?;
         unsafe { range.ExpandToEnclosingUnit(unit.uia()) }
             .map_err(|e| format!("{} (ExpandToEnclosingUnit)", describe(&e)))?;
-        let text = unsafe { range.GetText(unit.cap() as i32 + 1) }
-            .map_err(|e| format!("{} (GetText)", describe(&e)))?;
         let rects = bounding_rects(&range).unwrap_or_default();
-        Ok((quote(&text.to_string(), unit.cap()), range, rects))
+        Ok((range, rects))
+    }
+
+    /// What the range guard saw on one unit's range.
+    #[derive(Default)]
+    struct GuardSeen {
+        /// The range is an `IUIAutomationTextRange3`.
+        cast: bool,
+        /// The enclosing element's control type and `IsPassword`.
+        enclosing: Option<(String, Option<bool>)>,
+        /// How many chain elements came from `find_holder`'s path.
+        joined: usize,
+        child_count: usize,
+        facts: RangeFacts,
+    }
+
+    impl GuardSeen {
+        fn describe(&self, allowed: bool) -> String {
+            let verdict = if allowed { "allowed" } else { "refused" };
+            if !self.cast {
+                return format!("no IUIAutomationTextRange3 -> {verdict}");
+            }
+            let Some((kind, password)) = &self.enclosing else {
+                return format!("no enclosing element -> {verdict}");
+            };
+            let values = |v: &[Option<bool>]| {
+                v.iter().map(|p| yes_no(*p)).collect::<Vec<_>>().join(",")
+            };
+            let children = if self.facts.too_many {
+                format!("{} (over {RANGE_CHILDREN_MAX})", self.child_count)
+            } else {
+                format!("{} [{}]", self.child_count, values(&self.facts.children))
+            };
+            format!(
+                "in {kind} pw {}, chain [{}] joined {} reached {}, children {children}, found {} -> {verdict}",
+                yes_no(*password),
+                values(&self.facts.chain),
+                self.joined,
+                if self.facts.reached { "yes" } else { "no" },
+                if self.facts.found_inside { "yes" } else { "no" },
+            )
+        }
+    }
+
+    /// The range guard of ADR 0024, as the hover thread runs it (crates/cv-platform-win/src/hover
+    /// read.rs `guard`): the enclosing element and its control-view parents up to the Text element
+    /// (or joined to `find_holder`'s path), then the range's children and a search under each for
+    /// `IsPassword` true.
+    fn guard(
+        reader: &Reader,
+        range: &IUIAutomationTextRange,
+        holder: &Holder,
+    ) -> std::result::Result<GuardSeen, String> {
+        let mut seen = GuardSeen::default();
+        let Ok(range) = range.cast::<IUIAutomationTextRange3>() else {
+            return Ok(seen);
+        };
+        seen.cast = true;
+        let mut current = match unsafe { range.GetEnclosingElementBuildCache(&reader.request) } {
+            Ok(e) => e,
+            Err(e) if e.code().is_ok() => return Ok(seen),
+            Err(e) => return Err(format!("{} (GetEnclosingElementBuildCache)", describe(&e))),
+        };
+        seen.enclosing = Some((cached_type(&current), cached_password(&current)));
+        for step in 0..=WALK_MAX {
+            let Some(id) = runtime_id(&current) else {
+                return Ok(seen);
+            };
+            if holder.id.as_deref() == Some(id.as_slice()) {
+                break;
+            }
+            if let Some(i) = holder.path.iter().position(|(p, _)| p.as_deref() == Some(id.as_slice())) {
+                for (_, element) in &holder.path[i..] {
+                    seen.facts.chain.push(cached_password(element));
+                }
+                seen.joined = holder.path.len() - i;
+                break;
+            }
+            seen.facts.chain.push(cached_password(&current));
+            if step == WALK_MAX {
+                return Ok(seen);
+            }
+            current = match unsafe {
+                reader
+                    .walker
+                    .GetParentElementBuildCache(&current, &reader.request)
+            } {
+                Ok(parent) => parent,
+                Err(e) if e.code().is_ok() => return Ok(seen),
+                Err(e) => return Err(format!("{} (chain GetParentElementBuildCache)", describe(&e))),
+            };
+        }
+        seen.facts.reached = true;
+
+        let children = match unsafe { range.GetChildrenBuildCache(&reader.request) } {
+            Ok(children) => children,
+            Err(e) if e.code().is_ok() => return Ok(seen),
+            Err(e) => return Err(format!("{} (GetChildrenBuildCache)", describe(&e))),
+        };
+        let count = unsafe { children.Length() }
+            .map_err(|e| format!("{} (children Length)", describe(&e)))?
+            .max(0) as usize;
+        seen.child_count = count;
+        if count > RANGE_CHILDREN_MAX {
+            seen.facts.too_many = true;
+            return Ok(seen);
+        }
+        for i in 0..count {
+            let child = unsafe { children.GetElement(i as i32) }
+                .map_err(|e| format!("{} (children GetElement)", describe(&e)))?;
+            seen.facts.children.push(cached_password(&child));
+            match unsafe {
+                child.FindFirstBuildCache(
+                    TreeScope_Descendants,
+                    &reader.password_condition,
+                    &reader.request,
+                )
+            } {
+                Ok(_) => seen.facts.found_inside = true,
+                Err(e) if e.code().is_ok() => {}
+                Err(e) => return Err(format!("{} (FindFirstBuildCache)", describe(&e))),
+            }
+        }
+        Ok(seen)
+    }
+
+    /// The cached runtime id, a `SAFEARRAY` of `i32`; the variant is cleared after.
+    fn runtime_id(element: &IUIAutomationElement) -> Option<Vec<i32>> {
+        let mut variant =
+            unsafe { element.GetCachedPropertyValue(UIA_RuntimeIdPropertyId) }.ok()?;
+        // SAFETY: the union field reads are the ones `vt` says are set.
+        let (vt, array): (VARENUM, *mut SAFEARRAY) = unsafe {
+            let inner = &*variant.Anonymous.Anonymous;
+            (inner.vt, inner.Anonymous.parray)
+        };
+        let mut id = None;
+        if vt == VARENUM(VT_ARRAY.0 | VT_I4.0) && !array.is_null() {
+            id = (|| {
+                let low = unsafe { SafeArrayGetLBound(array, 1) }.ok()?;
+                let high = unsafe { SafeArrayGetUBound(array, 1) }.ok()?;
+                let mut out = Vec::new();
+                for i in low..=high {
+                    let mut value = 0i32;
+                    unsafe { SafeArrayGetElement(array, &i, (&mut value as *mut i32).cast()) }
+                        .ok()?;
+                    out.push(value);
+                }
+                Some(out)
+            })();
+        }
+        let _ = unsafe { VariantClear(&mut variant) };
+        id
     }
 
     /// The Value pattern's value. Only called when `value_allowed` allowed it.
@@ -915,6 +1119,29 @@ mod probe {
         cv_core::focus::value_allowed(point, msaa) && cv_core::focus::value_allowed(holder, msaa)
     }
 
+    /// What the range guard decides on (a copy of the hover thread's `map::RangeFacts`).
+    #[derive(Debug, Clone, Default, PartialEq, Eq)]
+    struct RangeFacts {
+        chain: Vec<Option<bool>>,
+        reached: bool,
+        children: Vec<Option<bool>>,
+        too_many: bool,
+        found_inside: bool,
+    }
+
+    /// The hover thread's `map::range_allowed` (ADR 0024): every chain element and child says
+    /// `IsPassword` false, the walk reached the Text element, not too many children, nothing found.
+    fn range_allowed(facts: &RangeFacts) -> bool {
+        facts.reached
+            && !facts.too_many
+            && !facts.found_inside
+            && facts
+                .chain
+                .iter()
+                .chain(&facts.children)
+                .all(|p| *p == Some(false))
+    }
+
     /// What to print in place of text or a value that may not be shown.
     fn withheld(own: Option<bool>, other: Option<bool>) -> &'static str {
         if own == Some(true) || other == Some(true) {
@@ -1126,6 +1353,44 @@ mod probe {
             assert!(!text_allowed(Some(true), Some(false), None));
             assert!(!text_allowed(Some(false), Some(true), None));
             assert!(!text_allowed(Some(false), Some(false), Some(true)));
+        }
+
+        #[test]
+        fn guard_refuses_like_the_app() {
+            let ok = RangeFacts {
+                chain: vec![Some(false)],
+                reached: true,
+                children: vec![Some(false)],
+                ..RangeFacts::default()
+            };
+            assert!(range_allowed(&ok));
+            assert!(range_allowed(&RangeFacts {
+                reached: true,
+                ..RangeFacts::default()
+            }));
+            assert!(!range_allowed(&RangeFacts::default()), "nothing known");
+            for bad in [Some(true), None] {
+                assert!(!range_allowed(&RangeFacts {
+                    chain: vec![Some(false), bad],
+                    ..ok.clone()
+                }));
+                assert!(!range_allowed(&RangeFacts {
+                    children: vec![bad],
+                    ..ok.clone()
+                }));
+            }
+            assert!(!range_allowed(&RangeFacts {
+                too_many: true,
+                ..ok.clone()
+            }));
+            assert!(!range_allowed(&RangeFacts {
+                found_inside: true,
+                ..ok.clone()
+            }));
+            assert!(!range_allowed(&RangeFacts {
+                reached: false,
+                ..ok
+            }));
         }
 
         #[test]

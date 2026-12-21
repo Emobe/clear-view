@@ -1,22 +1,22 @@
 # Next
 
 State: ready
-Item: 11.5 (you) App list run with mouse echo. Tester build. Feedback into docs/FEEDBACK.md.
+Item: 11.5 (you) App list run with mouse echo on, tester build, feedback into docs/FEEDBACK.md
 Branch: none
 ADR: none
-Last approved: 11.4b, step/11.4b-mouse-echo-wiring, 2026-12-21
+Last approved: B-003, fix/B-003-hover-password-range, 2026-12-21
 Stacking: on
 Integration branch: integration/bugs
 
 ## Resume
 
-- Merge step/11.4b-mouse-echo-wiring (PR #132) with /flow:merge 132, then /clear and /flow:next.
-- 11.5 is yours: the app list run with mouse echo on (Word and Line), a tester build, feedback into docs/FEEDBACK.md (named by ROADMAP 1.8; it does not exist yet). Record it with /flow:approve 11.5.
-- Open from 11.4b's test: an admin Notepad, desktop icons, the voice heard, and the panel's selector and slider were not checked.
+- B-003, B-001, B-002 and B-006a approved 2026-12-21. Merged: PR #133. Still to merge before the 11.5 tester build: #135, #136, #137.
+- B-004 failed ADR 0025's stop condition: raise it again with /flow:adr B-004. B-005 passed but is stacked on fix/B-004, so PR #139 waits for it. Results in integration/bugs' NEXT.md.
+- B-006 and B-007 stay open: during 11.5 run with `CV_HOVER_LOG=1` and `CV_FOCUS_LOG=1` and keep the lines if the first rest after turning the magnifier on says nothing.
 
 ## Verify
 
-Nothing waiting.
+None.
 
 ## Notes
 
