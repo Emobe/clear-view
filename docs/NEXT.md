@@ -27,6 +27,8 @@ Integration branch: none
 
 ## Verify
 
+Run by Claude at your request on 2026-12-21, debug builds, own test window (WinForms), settings.json restored: all 3 as expected. 1: docked and fullscreen, on and off, zoom 7.7 to 8.7 and back, exit code 0, no window left, system cursor shown. 2: focus, word echo ("hello"), mouse echo and Ctrl (stopped the title in the middle), a password box ("value withheld", nothing typed there was spoken), speech off; Ctrl+Alt+Shift+R logged only its own Ctrl, and the chord was still free for another program; the log has the same lines as a run of master's build. 3: the same as 1 docked, no speech, focus or hover lines. Not checked: the picture, the panel's look, hearing the voice; caret move speech said nothing in the test window (no Text pattern), on master too. Found B-010 (not from this branch).
+
 Nothing new can be heard yet; this checks that nothing changed.
 
 1. Speech off: `cargo run`, then the magnifier on and off, zoom, and docked mode. Everything is as before.
