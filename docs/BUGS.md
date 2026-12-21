@@ -45,6 +45,13 @@ Severity: minor
 Repro: File Explorer in Details view, speech on, mouse echo Word, rest on a file's name. Every file says "Name, edit".
 Notes: `hover_probe`: under the name text the element is Edit "Name", class "UIProperty" (DirectUI), whose value is the file name; elsewhere on the row the ListItem with the file name is read and spoken correctly.
 
+### B-006 The first mouse echo rest after turning the magnifier on gives nothing
+
+Found: 2026-12-21, during 11.5
+Severity: minor
+Repro: Notepad with text, speech on, mouse echo Word. Turn the magnifier on with Ctrl+Alt+Shift+Z, then rest on a word. The rest gives `[hover] none`; the next rests on other words are read and spoken. Seen 2 of 2: docked top ("bird" at (194,152)) and fullscreen ("horse" at (238,792)).
+Notes: Cause unknown.
+
 ## Fixed
 
 None yet.
