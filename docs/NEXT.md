@@ -10,7 +10,7 @@ Integration branch: integration/bugs
 
 ## Resume
 
-- B-003, B-001, B-002 and B-006a approved 2026-12-21 (PRs #133, #135, #136, #137), each on its own branch; merge all four before the 11.5 tester build.
+- B-003, B-001, B-002 and B-006a approved 2026-12-21. Merged: PRs #133, #135. Still to merge before the 11.5 tester build: #136, #137.
 - B-004 failed ADR 0025's stop condition: raise it again with /flow:adr B-004. B-005 passed but is stacked on fix/B-004, so PR #139 waits for it. Results in integration/bugs' NEXT.md.
 - B-006 and B-007 stay open: during 11.5 run with `CV_HOVER_LOG=1` and `CV_FOCUS_LOG=1` and keep the lines if the first rest after turning the magnifier on says nothing.
 
