@@ -3,7 +3,7 @@
 State: blocked-on-adr
 Item: 11.4b cv-platform-win, cv-tts and app mouse echo: first the `hover_probe` run with clear-view on (stop condition), then the hover thread, app spawn, wake and shutdown, Ctrl+Alt+Shift+M, the panel selector and delay slider, cv-tts feeding `PointerEcho` (ADR 0022).
 Branch: step/11.4b-mouse-echo-wiring
-ADR: 0022 (Accepted 2026-12-21), 0023 (Proposed 2026-12-21)
+ADR: 0022 (Accepted 2026-12-21), 0023 (Accepted 2026-12-21 by your /flow:approve 0023)
 Last approved: 11.4a, step/11.4a-mouse-echo-core, 2026-12-21
 Stacking: off
 Integration branch: none

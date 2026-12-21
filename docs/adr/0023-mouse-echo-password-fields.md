@@ -1,6 +1,6 @@
 # 0023: What mouse echo says over a password field
 
-Status: Proposed
+Status: Accepted
 Date: 2026-12-21
 Item: 11.4b
 Supersedes: in part 0022 (its "role only" for a password field, and the read order's first two steps)
