@@ -36,6 +36,70 @@ const EVENTS_MAX: usize = 64;
 
 // ── Keys ─────────────────────────────────────────────────────────────────────────────────────
 
+/// The eight navigation keys (ADR 0021). The numpad's with Num Lock off count as the same keys.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NavKeyName {
+    Left,
+    Right,
+    Up,
+    Down,
+    Home,
+    End,
+    PageUp,
+    PageDown,
+}
+
+/// A navigation key with the Ctrl and Shift it was pressed with (ADR 0021). With Alt or the
+/// Windows key it is a `Shortcut` instead.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NavKey {
+    pub key: NavKeyName,
+    pub ctrl: bool,
+    pub shift: bool,
+}
+
+/// What a caret move speaks: UI Automation's text unit of the same name (ADR 0021).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CaretUnit {
+    Character,
+    Word,
+    Line,
+}
+
+impl CaretUnit {
+    /// For logs.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Character => "character",
+            Self::Word => "word",
+            Self::Line => "line",
+        }
+    }
+}
+
+impl NavKey {
+    pub fn new(key: NavKeyName) -> Self {
+        Self { key, ctrl: false, shift: false }
+    }
+
+    /// What moving the caret with this key speaks (ADR 0021's table): `None` for nothing. Shift
+    /// variants select, and selection speech is not in 10.4. Ctrl+Page Up and Ctrl+Page Down are
+    /// not in the table (browsers switch tabs with them) and speak nothing.
+    pub fn unit(self) -> Option<CaretUnit> {
+        use NavKeyName::*;
+        if self.shift {
+            return None;
+        }
+        match (self.ctrl, self.key) {
+            (false, Left | Right | Home | End) => Some(CaretUnit::Character),
+            (false, Up | Down | PageUp | PageDown) => Some(CaretUnit::Line),
+            (true, Left | Right) => Some(CaretUnit::Word),
+            (true, Up | Down | Home | End) => Some(CaretUnit::Line),
+            (true, PageUp | PageDown) => None,
+        }
+    }
+}
+
 /// One key down, as the platform translated it. Shift, Ctrl, Alt, the Windows key and the locking
 /// keys pressed alone make no stroke.
 #[derive(Clone, PartialEq, Eq)]
@@ -49,8 +113,8 @@ pub enum StrokeKey {
     Enter,
     Tab,
     Escape,
-    /// Arrows, Home, End, Page Up, Page Down.
-    Navigation,
+    /// Arrows, Home, End, Page Up, Page Down, alone or with Ctrl and Shift (ADR 0021).
+    Navigation(NavKey),
     /// A key with the Windows key, Alt or Ctrl down (not AltGr), or an AltGr key that typed nothing.
     Shortcut,
     /// Function keys, Print Screen, Pause, the Application key.
@@ -73,7 +137,7 @@ impl StrokeKey {
             Self::Enter => TypedKey::Enter,
             Self::Tab => TypedKey::Tab,
             Self::Escape => TypedKey::Escape,
-            Self::Navigation => TypedKey::Navigation,
+            Self::Navigation(k) => TypedKey::Navigation(k),
             Self::Shortcut | Self::Other => TypedKey::Break,
         }
     }
@@ -90,7 +154,7 @@ impl fmt::Debug for StrokeKey {
             Self::Enter => "Enter",
             Self::Tab => "Tab",
             Self::Escape => "Escape",
-            Self::Navigation => "Navigation",
+            Self::Navigation(_) => "Navigation",
             Self::Shortcut => "Shortcut",
             Self::Other => "Other",
         })
@@ -118,7 +182,8 @@ pub enum TypedKey {
     Enter,
     Tab,
     Escape,
-    Navigation,
+    /// A navigation key: clears the word, and its caret move may be spoken (ADR 0021).
+    Navigation(NavKey),
     /// A shortcut or another non-text key, or a run of dropped strokes: ends the word.
     Break,
 }
@@ -134,7 +199,7 @@ impl TypedKey {
             Self::Enter => "enter",
             Self::Tab => "tab",
             Self::Escape => "escape",
-            Self::Navigation => "navigation",
+            Self::Navigation(_) => "navigation",
             Self::Break => "break",
         }
     }
@@ -151,7 +216,7 @@ impl fmt::Debug for TypedKey {
             Self::Enter => "Enter",
             Self::Tab => "Tab",
             Self::Escape => "Escape",
-            Self::Navigation => "Navigation",
+            Self::Navigation(_) => "Navigation",
             Self::Break => "Break",
         })
     }
@@ -660,7 +725,7 @@ impl TypingEcho {
                 Part { spoken: Some(wording::ENTER.to_string()), word: self.finish() }.say(mode)
             }
             TypedKey::Tab => Part { spoken: None, word: self.finish() }.say(mode),
-            TypedKey::Escape | TypedKey::Navigation | TypedKey::Break => {
+            TypedKey::Escape | TypedKey::Navigation(_) | TypedKey::Break => {
                 self.word.clear();
                 None
             }
@@ -784,6 +849,10 @@ mod tests {
 
     fn typed(s: &str) -> TypedKey {
         TypedKey::Char(s.into())
+    }
+
+    fn down() -> NavKey {
+        NavKey::new(NavKeyName::Down)
     }
 
     // ── The gate ──
@@ -1107,12 +1176,58 @@ mod tests {
             StrokeKey::Enter,
             StrokeKey::Tab,
             StrokeKey::Escape,
-            StrokeKey::Navigation,
+            StrokeKey::Navigation(down()),
             StrokeKey::Shortcut,
             StrokeKey::Other,
         ] {
             assert!(k.is_barrier(), "{k:?}");
         }
+    }
+
+    // ── The unit table (ADR 0021) ──
+
+    fn nav(key: NavKeyName, ctrl: bool, shift: bool) -> NavKey {
+        NavKey { key, ctrl, shift }
+    }
+
+    #[test]
+    fn nav_unit_table_every_row() {
+        use CaretUnit::*;
+        use NavKeyName::*;
+        let rows = [
+            (Left, false, Some(Character)),
+            (Right, false, Some(Character)),
+            (Home, false, Some(Character)),
+            (End, false, Some(Character)),
+            (Up, false, Some(Line)),
+            (Down, false, Some(Line)),
+            (PageUp, false, Some(Line)),
+            (PageDown, false, Some(Line)),
+            (Left, true, Some(Word)),
+            (Right, true, Some(Word)),
+            (Up, true, Some(Line)),
+            (Down, true, Some(Line)),
+            (Home, true, Some(Line)),
+            (End, true, Some(Line)),
+        ];
+        for (key, ctrl, unit) in rows {
+            assert_eq!(nav(key, ctrl, false).unit(), unit, "{key:?} ctrl {ctrl}");
+        }
+    }
+
+    #[test]
+    fn shift_and_ctrl_shift_speak_nothing() {
+        use NavKeyName::*;
+        for key in [Left, Right, Up, Down, Home, End, PageUp, PageDown] {
+            assert_eq!(nav(key, false, true).unit(), None, "Shift+{key:?}");
+            assert_eq!(nav(key, true, true).unit(), None, "Ctrl+Shift+{key:?}");
+        }
+    }
+
+    #[test]
+    fn ctrl_page_up_down_speak_nothing() {
+        assert_eq!(nav(NavKeyName::PageUp, true, false).unit(), None);
+        assert_eq!(nav(NavKeyName::PageDown, true, false).unit(), None);
     }
 
     // ── What gets spoken ──
@@ -1180,7 +1295,7 @@ mod tests {
         keys.push(TypedKey::Backspace);
         assert_eq!(say(&mut e, &keys)[2], "backspace");
         let mut keys = chars("a");
-        keys.extend([TypedKey::Navigation, TypedKey::Backspace]);
+        keys.extend([TypedKey::Navigation(down()), TypedKey::Backspace]);
         assert_eq!(say(&mut e, &keys), ["a", "", "backspace"]);
     }
 
@@ -1211,7 +1326,7 @@ mod tests {
                     TypedKey::Enter,
                     TypedKey::Tab,
                     TypedKey::Escape,
-                    TypedKey::Navigation,
+                    TypedKey::Navigation(down()),
                     TypedKey::Break,
                 ]
             ),
@@ -1335,7 +1450,7 @@ mod tests {
 
     #[test]
     fn escape_navigation_and_breaks_clear_the_word_unsaid() {
-        for k in [TypedKey::Escape, TypedKey::Navigation, TypedKey::Break] {
+        for k in [TypedKey::Escape, TypedKey::Navigation(down()), TypedKey::Break] {
             let mut e = TypingEcho::new();
             let mut keys = chars("ab");
             keys.push(k.clone());

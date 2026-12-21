@@ -18,7 +18,8 @@ pub use speech::{
 };
 pub use tracking::{Following, Tracker};
 pub use typing::{
-    GateReading, GateStep, KeyStroke, StrokeKey, TypedKey, TypingEcho, TypingEchoMode, TypingGate,
+    CaretUnit, GateReading, GateStep, KeyStroke, NavKey, NavKeyName, StrokeKey, TypedKey, TypingEcho,
+    TypingEchoMode, TypingGate,
 };
 pub use voice::{Engine, SpeechState, SpeechStatus, VoiceChoice, VoiceId, VoiceInfo};
 pub use wording::Verbosity;
