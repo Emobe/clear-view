@@ -81,6 +81,49 @@ pub enum CoreEvent {
         /// (`speech::PointerEcho`).
         key: u64,
     },
+    /// One sentence of a document being read aloud (ADR 0028), from the reader thread. Its `Debug`
+    /// and [`describe`](Self::describe) never show the text.
+    ReadingText {
+        /// When the key that started or resumed reading was pressed, so a later silence drops it.
+        at: Instant,
+        app: AppId,
+        session: u32,
+        /// Counts the session's sentences from 0.
+        index: u32,
+        text: HiddenText,
+        /// No sentence follows this one.
+        last: bool,
+    },
+    /// What became of a sentence, from the speech thread to the reader thread (ADR 0028).
+    ReadingState { at: Instant, session: u32, state: ReadProgress },
+    /// Something reading has to say that is not text of the document (ADR 0028).
+    ReadingNote { at: Instant, note: ReadNote },
+}
+
+/// How far speech has got in a reading session (ADR 0028). The numbers are sentence indexes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReadProgress {
+    Started(u32),
+    Finished(u32),
+    /// Foreground speech, a silence or a new session ended it. Sent once per cut session.
+    CutOff,
+}
+
+/// What reading says about itself (ADR 0028). The words are `wording::reading_note`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReadNote {
+    /// No text to read at the focus, or 200 blank chunks in a row.
+    Nothing,
+    /// Our own window is in front.
+    OwnWindow,
+    /// The focused control is a password field, or can't be told from one.
+    Password,
+    /// The program did not answer in time.
+    Hung,
+    /// A part was not read because it may hold a password.
+    Skipped,
+    /// The end of the document was reached.
+    End,
 }
 
 /// Which text unit mouse echo reads (ADR 0022).
@@ -160,7 +203,10 @@ impl CoreEvent {
             | Self::WindowRead { at, .. }
             | Self::KeyTyped { at, .. }
             | Self::CaretText { at, .. }
-            | Self::PointerText { at, .. } => *at,
+            | Self::PointerText { at, .. }
+            | Self::ReadingText { at, .. }
+            | Self::ReadingState { at, .. }
+            | Self::ReadingNote { at, .. } => *at,
         }
     }
 
@@ -203,6 +249,13 @@ impl CoreEvent {
             Self::KeyTyped { app, key, .. } => format!("typed {} in {}", key.name(), app.exe),
             Self::CaretText { app, unit, .. } => format!("caret {} in {}", unit.name(), app.exe),
             Self::PointerText { app, target, .. } => format!("pointer {} in {}", target.kind(), app.exe),
+            Self::ReadingText { app, session, index, last, .. } => format!(
+                "reading session {session} sentence {index}{} in {}",
+                if *last { " (last)" } else { "" },
+                app.exe
+            ),
+            Self::ReadingState { session, state, .. } => format!("reading session {session} {state:?}"),
+            Self::ReadingNote { note, .. } => format!("reading note {note:?}"),
         }
     }
 }
@@ -564,5 +617,29 @@ mod tests {
             control: Some(c),
         };
         assert_eq!(e.describe(), "focus ListItem (uia) item 3 of 7 in notepad.exe");
+    }
+
+    #[test]
+    fn reading_events_never_show_text() {
+        let at = Instant::now();
+        let text = CoreEvent::ReadingText {
+            at,
+            app: app(),
+            session: 4,
+            index: 2,
+            text: HiddenText("Secret sentence.".into()),
+            last: true,
+        };
+        assert_eq!(text.at(), at);
+        assert_eq!(text.describe(), "reading session 4 sentence 2 (last) in notepad.exe");
+        assert!(!format!("{text:?}").contains("Secret"), "{text:?}");
+
+        let state = CoreEvent::ReadingState { at, session: 4, state: ReadProgress::Started(2) };
+        assert_eq!(state.at(), at);
+        assert_eq!(state.describe(), "reading session 4 Started(2)");
+
+        let note = CoreEvent::ReadingNote { at, note: ReadNote::Skipped };
+        assert_eq!(note.at(), at);
+        assert_eq!(note.describe(), "reading note Skipped");
     }
 }

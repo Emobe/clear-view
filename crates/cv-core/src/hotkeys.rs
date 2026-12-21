@@ -169,6 +169,7 @@ mod tests {
                     | Action::ReadWindow
                     | Action::CycleTypingEcho
                     | Action::CycleMouseEcho
+                    | Action::ReadToggle
             );
             assert_eq!(b.speech, is_speech, "{}", b.label);
         }
@@ -283,6 +284,9 @@ mod tests {
             Action::ToggleSpeech,
             Action::ReadWindow,
             Action::CycleTypingEcho,
+            Action::CycleMouseEcho,
+            // Answered by the reader thread (ADR 0028).
+            Action::ReadToggle,
         ] {
             assert_eq!(a.read_command(), None);
         }

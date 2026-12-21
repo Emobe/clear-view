@@ -7,7 +7,9 @@
 //!   an id, and reports the id when it has finished. A report for any other id is ignored, so a
 //!   late report for an utterance that was cut off cannot disturb the one that replaced it.
 //! - A batch is a list that queues in order behind its first item, which decides what it cuts off.
-//! - No resume. A cut-off utterance is gone (ADR 0013; continuous reading decides in 12.1).
+//! - No resume. A cut-off utterance is gone (ADR 0013). Reading a document (ADR 0028) gives the
+//!   queue one sentence at a time as a session, and the queue reports how far it got, so
+//!   `reading::Session` can pause and resume.
 //!
 //! The numbers ([`QUEUE_MAX`], [`POINTER_EXPIRY`]) are starting values from ADR 0013.
 
@@ -16,9 +18,11 @@ use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
-use crate::events::{CoreEvent, PointerUnit};
+use crate::events::{CoreEvent, PointerUnit, ReadNote, ReadProgress};
 use crate::focus::{Control, WindowInfo};
-use crate::wording::{Verbosity, focus_utterances, read_command_utterances, window_read_utterances};
+use crate::wording::{
+    Verbosity, focus_utterances, read_command_utterances, reading_note, window_read_utterances,
+};
 
 /// The queue holds at most this many waiting utterances; the oldest are dropped first.
 pub const QUEUE_MAX: usize = 32;
@@ -87,10 +91,29 @@ pub enum SpeechOp {
     Stop,
 }
 
+/// Where an utterance belongs in reading a document (ADR 0028).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Part {
+    /// Not part of it.
+    None,
+    /// "Part not read" or "End of text".
+    Note,
+    Sentence { session: u32, index: u32, last: bool },
+}
+
 struct Waiting {
     text: String,
     kind: Kind,
+    part: Part,
     queued_at: Instant,
+}
+
+/// The utterance the backend is speaking.
+#[derive(Clone, Copy)]
+struct Current {
+    id: u32,
+    kind: Kind,
+    part: Part,
 }
 
 impl Waiting {
@@ -103,10 +126,15 @@ impl Waiting {
 /// The queue. Every input takes `now` so tests control time; none of them blocks or sleeps.
 #[derive(Default)]
 pub struct SpeechQueue {
-    current: Option<(u32, Kind)>,
+    current: Option<Current>,
     waiting: VecDeque<Waiting>,
     next_id: u32,
     silenced_at: Option<Instant>,
+    /// The open reading session (ADR 0028). It stays open between sentences, until its last one
+    /// finishes or it is cut off.
+    session: Option<u32>,
+    /// Reports not yet taken by [`take_reading_states`](Self::take_reading_states).
+    reading_states: Vec<(u32, ReadProgress)>,
 }
 
 impl SpeechQueue {
@@ -135,34 +163,83 @@ impl SpeechQueue {
                 if self.pointer_blocked() {
                     return ops;
                 }
-                self.cut_off(&mut ops, |k| k == Kind::Pointer);
+                self.cut_off(&mut ops, |k, _| k == Kind::Pointer);
             }
             Kind::Reading => {
-                if self.foreground_active() {
-                    // Never interrupt foreground speech: older background speech goes, the new
-                    // reading waits its turn.
-                    self.waiting.retain(|w| w.kind.level() == Level::Foreground);
-                } else {
-                    self.cut_off(&mut ops, |_| true);
-                }
+                self.close_session();
+                self.make_way_for_reading(&mut ops, false);
             }
-            _ => self.cut_off(&mut ops, |_| true),
+            _ => {
+                self.close_session();
+                self.cut_off(&mut ops, |_, _| true);
+            }
         }
 
         for u in items {
-            self.waiting.push_back(Waiting { text: u.text, kind: u.kind, queued_at: now });
-        }
-        while self.waiting.len() > QUEUE_MAX {
-            self.waiting.pop_front();
+            self.enqueue(now, u.text, u.kind, Part::None);
         }
         ops.extend(self.start_next(now));
         ops
+    }
+
+    /// One sentence of a document (ADR 0028). Index 0 opens the session: it cuts off older reading
+    /// and waits behind foreground speech. A later index is queued if its session is still open and
+    /// dropped if not. How each sentence fares is in
+    /// [`take_reading_states`](Self::take_reading_states).
+    pub fn push_reading(
+        &mut self,
+        now: Instant,
+        session: u32,
+        index: u32,
+        text: impl Into<String>,
+        last: bool,
+    ) -> Vec<SpeechOp> {
+        let mut ops = Vec::new();
+        if index == 0 {
+            // A note queued with no session open belongs to the one that opens now ("Part not
+            // read" before the first sentence), so it is kept. An older session's notes go with it.
+            let keep_notes = self.session.is_none();
+            self.close_session();
+            self.make_way_for_reading(&mut ops, keep_notes);
+            self.session = Some(session);
+        } else if self.session != Some(session) {
+            return ops;
+        }
+        self.enqueue(now, text.into(), Kind::Reading, Part::Sentence { session, index, last });
+        ops.extend(self.start_next(now));
+        ops
+    }
+
+    /// What reading says about itself (ADR 0028). [`ReadNote::Skipped`] and [`ReadNote::End`] are
+    /// `Kind::Reading`, and queue in order behind the sentences and notes already there instead of
+    /// cutting them off. The others answer a key press: `Kind::Command`, by its rule.
+    pub fn push_reading_note(&mut self, now: Instant, note: ReadNote) -> Vec<SpeechOp> {
+        let text = reading_note(note);
+        match note {
+            ReadNote::Skipped | ReadNote::End => {
+                let mut ops = Vec::new();
+                self.cut_off(&mut ops, |k, _| k == Kind::Pointer);
+                self.enqueue(now, text.into(), Kind::Reading, Part::Note);
+                ops.extend(self.start_next(now));
+                ops
+            }
+            ReadNote::Nothing | ReadNote::OwnWindow | ReadNote::Password | ReadNote::Hung => {
+                self.push(now, Utterance::new(Kind::Command, text))
+            }
+        }
+    }
+
+    /// What has happened to reading since the last call, oldest first, with the session each report
+    /// is about. The speech thread publishes them as `CoreEvent::ReadingState` (ADR 0028).
+    pub fn take_reading_states(&mut self) -> Vec<(u32, ReadProgress)> {
+        std::mem::take(&mut self.reading_states)
     }
 
     /// Stop speaking and clear the queue, whatever is in it. Events older than this are refused
     /// by [`accepts_event`](Self::accepts_event) from now on.
     pub fn silence(&mut self, now: Instant) -> Vec<SpeechOp> {
         self.silenced_at = Some(now);
+        self.close_session();
         self.waiting.clear();
         match self.current.take() {
             Some(_) => vec![SpeechOp::Stop],
@@ -174,8 +251,14 @@ impl SpeechQueue {
     /// not the one speaking now (cut off, or never given out) is ignored.
     pub fn finished(&mut self, now: Instant, id: u32) -> Vec<SpeechOp> {
         match self.current {
-            Some((current, _)) if current == id => {
+            Some(current) if current.id == id => {
                 self.current = None;
+                if let Part::Sentence { session, index, last } = current.part {
+                    self.reading_states.push((session, ReadProgress::Finished(index)));
+                    if last {
+                        self.session = None;
+                    }
+                }
                 self.start_next(now).into_iter().collect()
             }
             _ => Vec::new(),
@@ -222,20 +305,46 @@ impl SpeechQueue {
     }
 
     fn foreground_active(&self) -> bool {
-        self.current.is_some_and(|(_, k)| k.level() == Level::Foreground)
+        self.current.is_some_and(|c| c.kind.level() == Level::Foreground)
             || self.waiting.iter().any(|w| w.kind.level() == Level::Foreground)
     }
 
     fn reading_active(&self) -> bool {
-        self.current.is_some_and(|(_, k)| k == Kind::Reading)
+        self.session.is_some()
+            || self.current.is_some_and(|c| c.kind == Kind::Reading)
             || self.waiting.iter().any(|w| w.kind == Kind::Reading)
+    }
+
+    /// Ends the open reading session, if there is one, and reports that it was cut off. The caller
+    /// removes its utterances.
+    fn close_session(&mut self) {
+        if let Some(session) = self.session.take() {
+            self.reading_states.push((session, ReadProgress::CutOff));
+        }
+    }
+
+    /// New reading never interrupts foreground speech: it waits its turn, and older background
+    /// speech goes, except notes when `keep_notes` is set.
+    fn make_way_for_reading(&mut self, ops: &mut Vec<SpeechOp>, keep_notes: bool) {
+        let foreground = self.foreground_active();
+        self.cut_off(ops, |kind, part| {
+            let kept = foreground && kind.level() == Level::Foreground || keep_notes && part == Part::Note;
+            !kept
+        });
+    }
+
+    fn enqueue(&mut self, now: Instant, text: String, kind: Kind, part: Part) {
+        self.waiting.push_back(Waiting { text, kind, part, queued_at: now });
+        while self.waiting.len() > QUEUE_MAX {
+            self.waiting.pop_front();
+        }
     }
 
     /// Removes the queued utterances `cuts` selects, and stops the one speaking if it is
     /// selected.
-    fn cut_off(&mut self, ops: &mut Vec<SpeechOp>, cuts: impl Fn(Kind) -> bool) {
-        self.waiting.retain(|w| !cuts(w.kind));
-        if self.current.is_some_and(|(_, k)| cuts(k)) {
+    fn cut_off(&mut self, ops: &mut Vec<SpeechOp>, cuts: impl Fn(Kind, Part) -> bool) {
+        self.waiting.retain(|w| !cuts(w.kind, w.part));
+        if self.current.is_some_and(|c| cuts(c.kind, c.part)) {
             self.current = None;
             ops.push(SpeechOp::Stop);
         }
@@ -251,7 +360,10 @@ impl SpeechQueue {
                 continue;
             }
             self.next_id = self.next_id.wrapping_add(1);
-            self.current = Some((self.next_id, w.kind));
+            self.current = Some(Current { id: self.next_id, kind: w.kind, part: w.part });
+            if let Part::Sentence { session, index, .. } = w.part {
+                self.reading_states.push((session, ReadProgress::Started(index)));
+            }
             return Some(SpeechOp::Speak { id: self.next_id, text: w.text });
         }
         None
@@ -293,6 +405,11 @@ pub fn utterances_for(event: &CoreEvent, settings: &SpeechSettings) -> Vec<Utter
         // Mouse echo skips repeats by what was spoken, so the speech thread passes these to
         // `PointerEcho` with the queue's `pointer_blocked` (ADR 0022).
         CoreEvent::PointerText { .. } => Vec::new(),
+        // Reading a document is a session in the queue, so the speech thread passes these to
+        // `push_reading` and `push_reading_note` (ADR 0028). The states are for the reader thread.
+        CoreEvent::ReadingText { .. } | CoreEvent::ReadingState { .. } | CoreEvent::ReadingNote { .. } => {
+            Vec::new()
+        }
     }
 }
 
@@ -813,6 +930,212 @@ mod tests {
         q.push(b, u(Kind::Reading, "new"));
         assert_eq!(q.waiting(), 1);
         assert_eq!(q.finished(b, 1), vec![speak(2, "new")]);
+    }
+
+    // --- Reading a document (ADR 0028) ---
+
+    use ReadProgress::{CutOff, Finished, Started};
+
+    /// A queue in session 7 with sentence 0 speaking as utterance 1; its report is taken.
+    fn in_session(b: Instant) -> SpeechQueue {
+        let mut q = SpeechQueue::new();
+        assert_eq!(q.push_reading(b, 7, 0, "One.", false), vec![speak(1, "One.")]);
+        assert_eq!(q.take_reading_states(), vec![(7, Started(0))]);
+        q
+    }
+
+    #[test]
+    fn reading_appends_to_its_open_session() {
+        let b = t0();
+        let mut q = in_session(b);
+        assert_eq!(q.push_reading(b, 7, 1, "Two.", false), vec![]);
+        assert_eq!(q.finished(b, 1), vec![speak(2, "Two.")]);
+        assert_eq!(q.take_reading_states(), vec![(7, Finished(0)), (7, Started(1))]);
+        // A sentence that comes after the last one finished starts at once.
+        assert_eq!(q.finished(b, 2), vec![]);
+        assert_eq!(q.push_reading(b, 7, 2, "Three.", true), vec![speak(3, "Three.")]);
+        assert_eq!(q.take_reading_states(), vec![(7, Finished(1)), (7, Started(2))]);
+        assert!(q.take_reading_states().is_empty(), "taken once");
+    }
+
+    #[test]
+    fn a_session_opens_behind_foreground_speech() {
+        let b = t0();
+        let mut q = SpeechQueue::new();
+        q.push(b, u(Kind::Focus, "Document"));
+        assert_eq!(q.push_reading(b, 7, 0, "One.", false), vec![]);
+        assert!(q.take_reading_states().is_empty(), "not started yet");
+        assert_eq!(q.finished(b, 1), vec![speak(2, "One.")]);
+        assert_eq!(q.take_reading_states(), vec![(7, Started(0))]);
+    }
+
+    #[test]
+    fn a_session_cut_off_while_it_waits_is_reported() {
+        let b = t0();
+        let mut q = SpeechQueue::new();
+        q.push(b, u(Kind::Focus, "Document"));
+        q.push_reading(b, 7, 0, "One.", false);
+        assert_eq!(q.push(b, u(Kind::Typing, "a")), vec![SpeechOp::Stop, speak(2, "a")]);
+        assert_eq!(q.take_reading_states(), vec![(7, CutOff)]);
+        assert_eq!(q.finished(b, 2), vec![]);
+    }
+
+    #[test]
+    fn a_late_index_after_a_cut_is_dropped() {
+        let b = t0();
+        let mut q = in_session(b);
+        q.push(b, u(Kind::Focus, "OK, button"));
+        assert_eq!(q.push_reading(b, 7, 1, "Two.", false), vec![]);
+        assert_eq!(q.waiting(), 0);
+        assert_eq!(q.finished(b, 2), vec![]);
+        // Nor does another session's sentence join an open one.
+        let mut q = in_session(b);
+        assert_eq!(q.push_reading(b, 6, 1, "Old.", false), vec![]);
+        assert_eq!(q.waiting(), 0);
+    }
+
+    #[test]
+    fn the_gap_between_sentences_blocks_the_pointer() {
+        let b = t0();
+        let mut q = in_session(b);
+        q.finished(b, 1);
+        assert!(!q.is_speaking());
+        assert!(q.pointer_blocked());
+        assert!(q.push(b, u(Kind::Pointer, "link")).is_empty());
+        assert_eq!(q.push_reading(b, 7, 1, "Two.", false), vec![speak(2, "Two.")]);
+    }
+
+    #[test]
+    fn the_last_sentence_closes_the_session() {
+        let b = t0();
+        let mut q = in_session(b);
+        q.push_reading(b, 7, 1, "Two.", true);
+        q.finished(b, 1);
+        assert!(q.pointer_blocked());
+        q.finished(b, 2);
+        assert!(!q.pointer_blocked());
+        assert_eq!(q.take_reading_states(), vec![(7, Finished(0)), (7, Started(1)), (7, Finished(1))]);
+        // It ended by itself, so nothing is cut off later.
+        q.silence(b);
+        q.push(b, u(Kind::Focus, "OK"));
+        assert!(q.take_reading_states().is_empty());
+    }
+
+    #[test]
+    fn cut_off_comes_once() {
+        let b = t0();
+        for kind in [Kind::Command, Kind::Focus, Kind::Typing, Kind::Caret, Kind::Test] {
+            let mut q = in_session(b);
+            q.push_reading(b, 7, 1, "Two.", false);
+            assert_eq!(q.push(b, u(kind, "x")), vec![SpeechOp::Stop, speak(2, "x")], "{kind:?}");
+            q.silence(b);
+            q.push(b, u(kind, "y"));
+            // The cut sentence's own late report adds nothing.
+            q.finished(b, 1);
+            assert_eq!(q.take_reading_states(), vec![(7, CutOff)], "{kind:?}");
+        }
+        // Text with nothing to say cuts nothing off.
+        let mut q = in_session(b);
+        q.push(b, u(Kind::Focus, " "));
+        assert!(q.take_reading_states().is_empty());
+    }
+
+    #[test]
+    fn silence_in_the_gap_cuts_off() {
+        let b = t0();
+        let mut q = in_session(b);
+        q.finished(b, 1);
+        assert_eq!(q.silence(b), vec![], "nothing was speaking");
+        assert_eq!(q.take_reading_states(), vec![(7, Finished(0)), (7, CutOff)]);
+        assert!(!q.pointer_blocked());
+    }
+
+    #[test]
+    fn a_new_session_cuts_off_the_old_one() {
+        let b = t0();
+        let mut q = in_session(b);
+        q.push_reading(b, 7, 1, "Two.", false);
+        q.push_reading_note(b, ReadNote::Skipped);
+        assert_eq!(q.push_reading(b, 8, 0, "New.", false), vec![SpeechOp::Stop, speak(2, "New.")]);
+        assert_eq!(q.waiting(), 0, "the old session's note goes with it");
+        assert_eq!(q.take_reading_states(), vec![(7, CutOff), (8, Started(0))]);
+    }
+
+    #[test]
+    fn a_note_does_not_cut_off_reading() {
+        let b = t0();
+        let mut q = in_session(b);
+        assert_eq!(q.push_reading_note(b, ReadNote::Skipped), vec![]);
+        q.push_reading(b, 7, 1, "Two.", true);
+        assert_eq!(q.finished(b, 1), vec![speak(2, "Part not read")]);
+        assert_eq!(q.finished(b, 2), vec![speak(3, "Two.")]);
+        // A note after the last sentence, then the end: both are spoken.
+        q.push_reading_note(b, ReadNote::Skipped);
+        assert_eq!(q.finished(b, 3), vec![speak(4, "Part not read")]);
+        assert_eq!(q.push_reading_note(b, ReadNote::End), vec![]);
+        assert_eq!(q.finished(b, 4), vec![speak(5, "End of text")]);
+        assert_eq!(
+            q.take_reading_states(),
+            vec![(7, Finished(0)), (7, Started(1)), (7, Finished(1))],
+            "notes are not reported"
+        );
+    }
+
+    #[test]
+    fn a_note_before_the_first_sentence_is_kept() {
+        let b = t0();
+        let mut q = SpeechQueue::new();
+        assert_eq!(q.push_reading_note(b, ReadNote::Skipped), vec![speak(1, "Part not read")]);
+        assert_eq!(q.push_reading(b, 7, 0, "One.", false), vec![]);
+        assert_eq!(q.finished(b, 1), vec![speak(2, "One.")]);
+        // The same behind foreground speech.
+        let mut q = SpeechQueue::new();
+        q.push(b, u(Kind::Focus, "Document"));
+        q.push_reading_note(b, ReadNote::Skipped);
+        q.push_reading(b, 7, 0, "One.", false);
+        assert_eq!(q.finished(b, 1), vec![speak(2, "Part not read")]);
+        assert_eq!(q.finished(b, 2), vec![speak(3, "One.")]);
+    }
+
+    #[test]
+    fn a_note_that_answers_the_key_is_a_command() {
+        let b = t0();
+        for note in [ReadNote::Nothing, ReadNote::OwnWindow, ReadNote::Password, ReadNote::Hung] {
+            let mut q = in_session(b);
+            assert_eq!(q.push_reading_note(b, note), vec![SpeechOp::Stop, speak(2, reading_note(note))]);
+            assert_eq!(q.take_reading_states(), vec![(7, CutOff)], "{note:?}");
+        }
+    }
+
+    #[test]
+    fn a_note_cuts_off_pointer_speech_and_waits_behind_foreground() {
+        let b = t0();
+        let mut q = SpeechQueue::new();
+        q.push(b, u(Kind::Pointer, "link"));
+        assert_eq!(q.push_reading_note(b, ReadNote::End), vec![SpeechOp::Stop, speak(2, "End of text")]);
+        assert_eq!(q.push(b, u(Kind::Typing, "a")), vec![SpeechOp::Stop, speak(3, "a")]);
+        assert_eq!(q.push_reading_note(b, ReadNote::End), vec![]);
+        assert_eq!(q.finished(b, 3), vec![speak(4, "End of text")]);
+    }
+
+    #[test]
+    fn reading_events_have_no_utterance() {
+        let at = Instant::now();
+        let settings = SpeechSettings { enabled: true, verbosity: Verbosity::Normal, caret_echo: true };
+        for event in [
+            CoreEvent::ReadingText {
+                at,
+                app: AppId { pid: 1, exe: "notepad.exe".into() },
+                session: 1,
+                index: 0,
+                text: crate::events::HiddenText("One.".into()),
+                last: true,
+            },
+            CoreEvent::ReadingState { at, session: 1, state: CutOff },
+            CoreEvent::ReadingNote { at, note: ReadNote::End },
+        ] {
+            assert!(utterances_for(&event, &settings).is_empty(), "{event:?}");
+        }
     }
 
     #[test]

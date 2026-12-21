@@ -2,13 +2,16 @@ pub mod events;
 pub mod focus;
 pub mod geometry;
 pub mod hotkeys;
+pub mod reading;
 pub mod speech;
 pub mod tracking;
 pub mod typing;
 pub mod voice;
 pub mod wording;
 
-pub use events::{AppId, CaretSource, CoreEvent, EventHub, HiddenText, PointerTarget, PointerUnit};
+pub use events::{
+    AppId, CaretSource, CoreEvent, EventHub, HiddenText, PointerTarget, PointerUnit, ReadNote, ReadProgress,
+};
 pub use focus::{
     Checked, Control, DialogNode, FocusFilter, FocusSource, Password, Position, ReadOutcome,
     Reading, Role, States, Value, WindowInfo,
@@ -310,6 +313,9 @@ pub enum Action {
     /// The next mouse echo mode: Off, Word, Line (ADR 0014 and 0022: Ctrl+Alt+Shift+M, bound in
     /// roadmap 11.4b). The caller announces the new mode.
     CycleMouseEcho,
+    /// Start, pause or resume reading the document (ADR 0014 and 0028: Ctrl+Alt+Shift+R, bound in
+    /// roadmap 12.2c). Changes no `AppState` field: the caller sends it to the reader thread.
+    ReadToggle,
 }
 
 impl Action {
@@ -331,7 +337,7 @@ impl AppState {
             Action::ZoomOut => self.step_zoom(-1),
             Action::Silence => {}
             Action::ToggleSpeech => self.tts_enabled = !self.tts_enabled,
-            Action::ReadTitle | Action::RepeatFocus | Action::ReadWindow => {}
+            Action::ReadTitle | Action::RepeatFocus | Action::ReadWindow | Action::ReadToggle => {}
             Action::CycleTypingEcho => self.tts_typing_echo = self.tts_typing_echo.next(),
             Action::CycleMouseEcho => self.tts_mouse_echo = self.tts_mouse_echo.next(),
         }
@@ -898,6 +904,14 @@ mod tests {
         s.apply(Action::ToggleSpeech);
         assert_eq!(s, AppState { tts_enabled: !before.tts_enabled, ..before.clone() });
         s.apply(Action::ToggleSpeech);
+        assert_eq!(s, before);
+    }
+
+    #[test]
+    fn read_toggle_changes_no_state() {
+        let before = non_default();
+        let mut s = before.clone();
+        s.apply(Action::ReadToggle);
         assert_eq!(s, before);
     }
 
