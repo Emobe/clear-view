@@ -1,6 +1,6 @@
 # Next
 
-State: in-progress
+State: awaiting-approval
 Item: 11.4b cv-platform-win, cv-tts and app mouse echo: first the `hover_probe` run with clear-view on (stop condition), then the hover thread, app spawn, wake and shutdown, Ctrl+Alt+Shift+M, the panel selector and delay slider, cv-tts feeding `PointerEcho` (ADR 0022).
 Branch: step/11.4b-mouse-echo-wiring
 ADR: 0022 (Accepted 2026-12-21), 0023 (Accepted 2026-12-21 by your /flow:approve 0023)
@@ -8,20 +8,36 @@ Last approved: 11.4a, step/11.4a-mouse-echo-core, 2026-12-21
 Stacking: off
 Integration branch: none
 
-## Plan (approved 2026-12-21)
+## Built (2026-12-21)
 
-- Step 0, the stop condition: **passed** (2026-12-21, run by Claude at your request, `probe-11.4b.txt`, untracked). clear-view debug build on, Notepad full-width on the primary monitor, `hover_probe --no-outline`, pointer moved with `SetPhysicalCursorPos`, overlay checked visible with `EnumWindows`. Docked top (23%): 6 rests inside the panel, 5 in the uncovered area with no pan, 5 with the pan window showing (0,331 to 2560,1440). Fullscreen (overlay 0,0 to 2560,1440): 7 rests. In all 23 the `window` and its root were Notepad.exe and the `uia` element was Notepad's Document (pid 14672), `ElementFromPointBuildCache` 2.5 to 7.3 ms (122 ms on the first call). So `WindowFromPhysicalPoint` and `ElementFromPoint` both skip our `WS_EX_LAYERED | WS_EX_TRANSPARENT` overlay and pan window; O2's root check holds. One rest over the settings panel gave root clear-view.exe and a uia Window in clear-view's pid: the `own` case. Words hit as expected (`hit yes` on words, `hit no` past a line's end).
-- Then, in order: cv-core (`Element.password`, `pointer_text`, `pointer_text_is_blank`, the M binding), `hover/` (mod.rs, rest.rs, read.rs, map.rs; focus/map.rs helpers to `pub(crate)`), cv-tts `PointerEcho` and `pointer_items`, app (spawn, wake, M arm, shutdown order overlay, caret, focus, hover, speech; panel selector, slider, merge list), docs (ROADMAP 0023 Accepted, CLAUDE.md hover thread).
+- Stop condition passed first (details below under Notes).
+- cv-core: `PointerTarget::Element` gains `password` (ADR 0023); `wording::pointer_text` says "<name>, password edit" and "password edit" unnamed; `wording::pointer_text_is_blank`; Ctrl+Alt+Shift+M in `DEFAULT_BINDINGS` (now 9).
+- cv-platform-win `hover/` (ADR 0022, 0023): thread (mod.rs), rest detector (rest.rs), read (read.rs), pure rules (map.rs). `focus::map` is `pub(crate)` for `uia_role`, `key_of`, `is_hung`. `CV_HOVER_LOG=1`.
+- cv-tts: `PointerEcho` fed with `pointer_blocked` after the pass's other pushes; nothing while mouse echo is off; reset on a mode change and when speech goes on.
+- app: `HoverGuard`, spawn, wake (panel, S, K, M), shutdown overlay, caret, focus, hover, speech; M says the mode; panel "Mouse echo" selector and "Hover delay" slider; `SpeechParts` bundles the panel's speech handles (clippy's argument limit).
+- B-002 recorded (focus/inner.rs leaks the runtime id array), not fixed.
+- Not followed to the letter, said in the PR: the cache request leaves out `IsTextPatternAvailable` (the cached Text pattern answers it); the thread wakes on a thread message, not an event object, as the focus thread does.
+- Smoke run with speech on (stopped early at your request): `text` in Windows Terminal, `own` over the settings panel, `stale` when the pointer moved mid-read, `element` over a game window.
 
 ## Resume
 
-- Stop condition passed; next is the code, in the order above.
-- This branch already has `style: restore LF line endings` (speech.rs, wording.rs, NEXT.md), the fix your 2026-12-21 decision put on 11.4b's branch. Mention it in the PR.
-- Not pushed and no PR yet: the PR comes at the end of the step, with the code.
+- Test on this branch, then /flow:approve 11.4b, or /flow:step 11.4b followed by what is wrong.
+- This branch has `style: restore LF line endings` (speech.rs, wording.rs, NEXT.md), the fix your 2026-12-21 decision put on 11.4b's branch. Said in the PR.
 
 ## Verify
 
-Nothing waiting. Hand tests still owed for 9.6c2, 9.6c3, 9.7, 9.8a and 9.8b2 are in docs/STATUS.md "Needs your run".
+`cargo run` with speech on, Mouse echo Word (panel). Add `CV_HOVER_LOG=1` to see one `[hover]` line per rest.
+
+1. Rest over Notepad text: the word is spoken. Switch to Line: the line is spoken. Rest on blank space past a line's end: silent (`none`).
+2. A Brave page: a word in a paragraph, a word in a link, an image says its name.
+3. Taskbar buttons and desktop icons say their names.
+4. A password field (a login page): it says "<label>, password edit"; type in it and rest again: what you typed is never spoken.
+5. Rest during focus speech (Alt+Tab, then rest at once): the focus speech is not cut off. Then move the pointer off and back: the word is spoken.
+6. Move the pointer fast across text without stopping: nothing is spoken.
+7. Docked: rest with the pointer inside the panel and with the pan showing: what lies under the real pointer is spoken. Rest over the settings panel: silent (`own`).
+8. An admin Notepad (run as administrator): nothing, or the window's element only; clear-view does not hang.
+9. Ctrl+Alt+Shift+M cycles: "Mouse echo, off", "word", "line"; the panel's selector follows. The Hover delay slider changes how long a rest takes.
+10. Speech off: no `[hover]` lines, the magnifier as before. `cargo build -p app --no-default-features` and run it: no speech controls, the magnifier as before.
 
 ## Notes
 
