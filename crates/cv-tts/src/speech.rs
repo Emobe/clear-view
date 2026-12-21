@@ -323,7 +323,7 @@ impl Speaker {
                 Command::Read(command) => {
                     if self.engines.is_some() {
                         let settings =
-                            SpeechSettings { enabled: true, verbosity: self.state.read().tts_verbosity };
+                            SpeechSettings { enabled: true, verbosity: self.state.read().tts_verbosity, caret_echo: false };
                         let items = self.memory.utterances(command, &settings);
                         self.log.line(format_args!("read command {command:?}"));
                         let ops = self.queue.push_batch(now, items);
@@ -340,7 +340,7 @@ impl Speaker {
                 let s = self.state.read();
                 (s.tts_verbosity, s.tts_typing_echo)
             };
-            let settings = SpeechSettings { enabled: true, verbosity };
+            let settings = SpeechSettings { enabled: true, verbosity, caret_echo: false };
             for event in &events {
                 // Every event reaches the echo, also a late one: a late focus change still ends
                 // the word. Only what the queue accepts is spoken.
@@ -608,7 +608,7 @@ mod tests {
     }
 
     fn settings() -> SpeechSettings {
-        SpeechSettings { enabled: true, verbosity: cv_core::Verbosity::default() }
+        SpeechSettings { enabled: true, verbosity: cv_core::Verbosity::default(), caret_echo: false }
     }
 
     fn texts(items: &[Utterance]) -> Vec<(cv_core::Kind, &str)> {

@@ -1753,8 +1753,8 @@ mod window_read_tests {
             nodes: vec![focusable("OK", Role::Button, 0)],
             outcome: ReadOutcome::Complete,
         };
-        let on = SpeechSettings { enabled: true, verbosity: Verbosity::Normal };
-        let off = SpeechSettings { enabled: false, verbosity: Verbosity::Normal };
+        let on = SpeechSettings { enabled: true, verbosity: Verbosity::Normal, caret_echo: false };
+        let off = SpeechSettings { enabled: false, verbosity: Verbosity::Normal, caret_echo: false };
         assert_eq!(utterances_for(&e, &on), [Utterance::new(Kind::Command, "Notepad. OK, button")]);
         assert!(utterances_for(&e, &off).is_empty());
     }

@@ -249,17 +249,19 @@ impl SpeechQueue {
     }
 }
 
-/// The speech fields the rules need. Later steps add the echo switches.
+/// The speech fields the rules need. Typing echo's mode is passed to `TypingEcho` on its own.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct SpeechSettings {
     pub enabled: bool,
     pub verbosity: Verbosity,
+    /// `tts_caret_echo`: caret moves speak (ADR 0021).
+    pub caret_echo: bool,
 }
 
 /// What a core event says. A focus event speaks the window title when the window changed and
-/// then its control, as one batch (9.5, 9.6a, `wording`); a dialog's text is 9.6b. Caret moves
-/// speak nothing until 10.4 (ADR 0013, ADR 0015). Events carry the text they need, so this stays
-/// pure.
+/// then its control, as one batch (9.5, 9.6a, `wording`); a dialog's text is 9.6b. The text at the
+/// caret after a navigation key is one `Kind::Caret` utterance while caret echo is on (ADR 0021);
+/// a caret rectangle says nothing. Events carry the text they need, so this stays pure.
 pub fn utterances_for(event: &CoreEvent, settings: &SpeechSettings) -> Vec<Utterance> {
     if !settings.enabled {
         return Vec::new();
@@ -275,6 +277,9 @@ pub fn utterances_for(event: &CoreEvent, settings: &SpeechSettings) -> Vec<Utter
         // Typing echo keeps state (the word, a dead key), so the speech thread passes these to
         // `typing::TypingEcho` (ADR 0020).
         CoreEvent::KeyTyped { .. } => Vec::new(),
+        CoreEvent::CaretText { unit, text, .. } if settings.caret_echo => {
+            vec![Utterance::new(Kind::Caret, crate::wording::caret_text(*unit, text.as_str()))]
+        }
         CoreEvent::CaretText { .. } => Vec::new(),
     }
 }
@@ -690,12 +695,50 @@ mod tests {
         assert_eq!(q.push(b, u(Kind::Focus, "b")), vec![SpeechOp::Stop, speak(1, "b")]);
     }
 
+    fn caret_text(unit: crate::typing::CaretUnit, text: &str) -> CoreEvent {
+        CoreEvent::CaretText {
+            at: t0(),
+            app: AppId { pid: 1, exe: "notepad.exe".into() },
+            unit,
+            text: crate::events::HiddenText(text.into()),
+        }
+    }
+
     #[test]
-    fn caret_events_say_nothing_yet() {
+    fn caret_text_speaks_as_kind_caret() {
+        use crate::typing::CaretUnit;
+        let settings = SpeechSettings { enabled: true, caret_echo: true, ..SpeechSettings::default() };
+        assert_eq!(
+            utterances_for(&caret_text(CaretUnit::Line, "The cat sat.\r"), &settings),
+            [Utterance::new(Kind::Caret, "The cat sat.")]
+        );
+        assert_eq!(
+            utterances_for(&caret_text(CaretUnit::Character, " "), &settings),
+            [Utterance::new(Kind::Caret, "space")]
+        );
+        assert_eq!(
+            utterances_for(&caret_text(CaretUnit::Word, "hello "), &settings),
+            [Utterance::new(Kind::Caret, "hello")]
+        );
+        assert_eq!(Kind::Caret.level(), Level::Foreground);
+    }
+
+    #[test]
+    fn caret_text_silent_when_caret_echo_off_or_speech_off() {
+        use crate::typing::CaretUnit;
+        let e = caret_text(CaretUnit::Line, "a line");
+        let echo_off = SpeechSettings { enabled: true, caret_echo: false, ..SpeechSettings::default() };
+        assert!(utterances_for(&e, &echo_off).is_empty());
+        let speech_off = SpeechSettings { enabled: false, caret_echo: true, ..SpeechSettings::default() };
+        assert!(utterances_for(&e, &speech_off).is_empty());
+    }
+
+    #[test]
+    fn caret_rectangles_and_typed_keys_say_nothing() {
         let at = t0();
         let app = AppId { pid: 1, exe: "notepad.exe".into() };
         let rect = ScreenRect { left: 1, top: 2, width: 3, height: 4 };
-        let settings = SpeechSettings { enabled: true, ..SpeechSettings::default() };
+        let settings = SpeechSettings { enabled: true, caret_echo: true, ..SpeechSettings::default() };
         for event in [
             CoreEvent::CaretMoved { at, rect, source: CaretSource::Msaa, app: app.clone() },
             CoreEvent::CaretLost { at, app: app.clone() },
@@ -724,7 +767,7 @@ mod tests {
     }
 
     fn on(verbosity: Verbosity) -> SpeechSettings {
-        SpeechSettings { enabled: true, verbosity }
+        SpeechSettings { enabled: true, verbosity, caret_echo: false }
     }
 
     fn save_button() -> Control {
