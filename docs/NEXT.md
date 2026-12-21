@@ -5,8 +5,8 @@ Item: B-003 Mouse echo reads text inside a password field in Brave
 Branch: fix/B-003-hover-password-range
 ADR: 0024 (Accepted 2026-12-21 by your /flow:approve 0024; supersedes in part 0022 step 4 and 0023's "0022 step 4 is unchanged")
 Last approved: 11.4b, step/11.4b-mouse-echo-wiring, 2026-12-21 (PR #132 merged)
-Stacking: off
-Integration branch: none
+Stacking: on
+Integration branch: integration/bugs
 
 ## Built
 
