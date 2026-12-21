@@ -1,8 +1,8 @@
 # Next
 
-State: ready
+State: in-progress
 Item: 12.2b cv-core: the reading events, `reading` (sentences, clean text, `Session`), the queue's reading session, wording, `Action::ReadToggle`. Unit tests, no Windows code.
-Branch: none
+Branch: step/12.2b-reading-core
 ADR: 0028 (Accepted 2026-12-21)
 Last approved: 12.2a, step/12.2a-read-probe, 2026-12-21
 Stacking: off
