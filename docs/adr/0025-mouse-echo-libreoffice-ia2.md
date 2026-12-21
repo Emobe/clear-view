@@ -1,6 +1,6 @@
 # 0025: Mouse echo reads LibreOffice text through IAccessible2
 
-Status: Proposed
+Status: Accepted
 Date: 2026-12-21
 Item: B-004 (docs/BUGS.md)
 Supersedes: in part 0022 (its read order: UI Automation is the only text source, step 3 then step 5)
