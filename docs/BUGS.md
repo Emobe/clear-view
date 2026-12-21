@@ -30,6 +30,13 @@ Repro (by reading): crates/cv-platform-win/src/focus/dialog.rs, `MsaaSource::chi
 
 Note (2026-12-21, during B-004, by reading; not fixed or closed here): this may not be a leak. windows 0.62.2 has `impl Drop for VARIANT` calling `VariantClear` in `src/extensions/Win32/System/Variant.rs`, compiled when `Win32_System_Variant`, `Win32_System_Com` and `Win32_System_Ole` are all on, and the workspace Cargo.toml turns all three on. If so, dropping the vector does release the children, as the code's comment says. Check by a run or a unit test before fixing. The same applies to what B-002's entry says about `Drop`; its extra `VariantClear` is harmless.
 
+### B-009 The unit test bstr_value_gives_bstr_only frees the same string twice
+
+Found: 2026-12-21, during 11.5
+Severity: normal
+Repro: not given (found by reading; the test passes today but could crash at random).
+Notes: In crates/cv-platform-win/src/hover/map.rs the test looks like it frees the string by hand, then windows 0.62.2 frees it again when the `VARIANT` is dropped. The app's own code isn't affected, because it clears the value properly. The same automatic cleanup suggests B-008 isn't a real leak.
+
 ## Fixed
 
 ### B-003 Mouse echo reads text inside a password field in Brave
