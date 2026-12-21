@@ -1,6 +1,6 @@
 # Next
 
-State: in-progress
+State: awaiting-approval
 Item: 11.1 Pointer probe: log what UIA returns for the word, line and element under the pointer. Reuse the 9.1 probe.
 Branch: step/11.1-hover-probe
 ADR: none (dev-only probe; plan approved 2026-12-21)
@@ -10,9 +10,25 @@ Integration branch: none
 
 ## Verify
 
-Nothing waiting. Hand tests still owed for 9.6c2, 9.6c3, 9.7, 9.8a and 9.8b2 are in docs/STATUS.md "Needs your run".
+Run `cargo run -p cv-platform-win --example hover_probe > probe-11.1.txt` (use test text; keep the log out of git), then rest the pointer on each and read the block:
+
+1. A word in Notepad: `word` and `line` are the ones under the pointer, `hit yes`, the word outlined blue, the line yellow, the element green.
+2. Empty space to the right of a short line in Notepad: the word says `hit no` (RangeFromPoint gives the nearest text).
+3. A paragraph and a link on a Brave page: `text via ancestor N up: Document …`; on the link the range is `in Hyperlink …`.
+4. An Explorer file item, a taskbar button, Start: element name only, `text none (no Text pattern …)`.
+5. A Brave login form's password field with test text typed: `<withheld: password>` or `<withheld: can't tell>`, no text or value.
+6. Your admin Notepad: record what comes back; no call takes more than about 500 ms.
+7. clear-view running docked: pointer over the panel, then over the pan area: record the element (and whether it says `own window`; it should not, that is the probe's own outline).
+8. On a monitor at 125% or more, if you have one: the right word, and no `dpi GetCursorPos differs` line.
+9. Move the pointer quickly across text: no block until it rests; resting twice on the same word says `same element yes  word yes`.
+10. Ctrl+C: the probe exits and the outlines go.
+11. Speech off: `cargo run`, the magnifier behaves as before (the app is unchanged). `cargo build -p app --no-default-features` builds.
+
+Hand tests still owed for 9.6c2, 9.6c3, 9.7, 9.8a and 9.8b2 are in docs/STATUS.md "Needs your run".
 
 ## Notes
+
+- 11.1 built (2026-12-21): new dev-only example `crates/cv-platform-win/examples/hover_probe.rs` (`test = true`, 10 unit tests: rest detection, the two-element password rule, hit, caps, control type names, empty rects). No app, crate or dependency change. Smoke-run here over a full-screen SDL window: element and MSAA lines print, `text none (no Text pattern up to the root)`, `ElementFromPointBuildCache` 45 to 90 ms there. Text over Notepad and Brave needs your run. Results go in docs/prototypes/pointer-text.md at 11.2 (not created yet).
 
 - 10.5 (you) recorded done on 2026-12-21 by your /flow:approve 10.5, with no notes: no feedback written down, and no tag after v0.1.0 found locally or on GitHub. 11.1 is a dev-only probe (Phase 11, mouse echo); 11.3 is the ADR for mouse echo.
 - Holding an arrow key (your test of 10.4c, 2026-12-21): only the line where you let go is spoken. Key repeat sends a stroke about every 33 ms, each passes the gate and is read, and each `Kind::Caret` utterance cuts off the last (ADR 0013, 0021) before the voice has started. Your decision: keep it. Possible later feature, as a setting: a caret utterance is not cut by another caret move until it has played a short time (about 300 ms), so holding a key gives the start of each line (option 2), or a speaking caret line is never cut and only the newest move waits (option 3). Either changes ADR 0021's "each move cuts off the last" and needs a new ADR; not planned.
