@@ -1,9 +1,9 @@
 # Next
 
-State: ready
+State: in-progress
 Item: 11.1 Pointer probe: log what UIA returns for the word, line and element under the pointer. Reuse the 9.1 probe.
-Branch: none
-ADR: none
+Branch: step/11.1-hover-probe
+ADR: none (dev-only probe; plan approved 2026-12-21)
 Last approved: 10.4c, step/10.4c-caret-echo-platform, 2026-12-21
 Stacking: off
 Integration branch: none
