@@ -1,25 +1,25 @@
 # Next
 
-State: awaiting-approval
-Item: B-005 Mouse echo over a file name in File Explorer says "Name, edit"
-Branch: fix/B-005-explorer-cell-value
-ADR: 0026
-Last approved: 11.4b, step/11.4b-mouse-echo-wiring, 2026-12-21
+State: ready
+Item: 11.5 (you) App list run with mouse echo on, tester build, feedback into docs/FEEDBACK.md
+Branch: none
+ADR: none
+Last approved: B-005, fix/B-005-explorer-cell-value, 2026-12-21
 Stacking: on
 Integration branch: integration/bugs
 
 ## Resume
 
-- B-005 coded (2026-12-21, ADR 0026 option 1), stacked on fix/B-004 (merged in, with B-003 and B-006a) and merged into integration/bugs. With no Text element and an Edit under the point whose cached `IsPassword` is false (`map::value_echo_allowed`), the hover thread fetches `UIA_ValueValuePropertyId` once (`edit_value`, `map::bstr_value`: `VT_BSTR` only, variant cleared), cuts it at `VALUE_MAX` (`focus::map::cut_value`, now `pub(crate)`) and publishes it as `PointerTarget::Text`; blank or not a string falls to the element, logged `unnamed Edit (no value)` when unnamed. `Outcome::Text { via: Via }` (`Uia`, `Ia2`, `Value`); log suffix `, via value`. hover_probe prints `value echo yes` or `value echo no (...)` under the value. Verify step 1 is ADR 0026's stop condition: if it fails, ADR 0026 is raised again and B-005 comes out of integration/bugs.
-- 11.5 is yours: the app list run with mouse echo on, a tester build, feedback into docs/FEEDBACK.md. Record it with /flow:approve 11.5.
+- B-005 approved 2026-12-21 (ADR 0026, PR #139): mouse echo speaks the value of an Edit with no Text pattern, so Explorer's file names and cells are read. To merge with /flow:merge 139. It conflicts with master in `hover/map.rs`, `hover_probe.rs`, CLAUDE.md, docs/NEXT.md and docs/adr/README.md; integration/bugs has both code files resolved.
+- B-001, B-002, B-003 and B-004 are approved and merged (PRs #135, #136, #133, #138). B-006a's code is in master through #138; its own PR #137 was closed unmerged by your decision (2026-12-21), so its approval entry is not in STATUS.
+- B-005 was the last fix in the stack. After #139 is merged, Stacking can go off and integration/bugs can be retired (yours to decide).
+- B-006 and B-007 stay open: during 11.5 run with `CV_HOVER_LOG=1` and `CV_FOCUS_LOG=1` and keep the lines if the first rest after turning the magnifier on says nothing.
+- B-008 may not be a leak: windows 0.62.2 gives `VARIANT` a `Drop` (note in its entry on master). Check before fixing.
+- 11.5 is yours: the app list run with mouse echo on (Word and Line), a tester build, feedback into docs/FEEDBACK.md. Record it with /flow:approve 11.5.
 
 ## Verify
 
-1. Stop condition (ADR 0026): `cargo run -p cv-platform-win --example hover_probe`, File Explorer in Details view, rest on a file's Name, Date modified, Type and Size cells. Each gives `uia` Edit, `IsPassword` no, `text none (...)`, and `value echo yes`. If the name cell is not an Edit, says `IsPassword` other than no, or has a Text element within the walk: stop, ADR 0026 is raised again.
-2. Repro: speech on, Mouse echo Word, run with `CV_HOVER_LOG=1 CV_TTS_LOG=1`. Rest on a file's name: you hear the file name, and `[hover] text (word) in explorer.exe at …, via value`. Rest on Date modified and on Size: you hear the date and the size. Rest on the row's empty part: the file name (the ListItem, `element`), as before.
-3. Mouse echo Line (Ctrl+Alt+Shift+M) on the same cells: the same values.
-4. Unchanged: Notepad words (`text`, no `via`); a Brave password field still says "PIN, password edit"; taskbar buttons as elements.
-5. Speech off: no `[hover]` lines. `cargo build -p app --no-default-features` and run: overlay shown, no `[hover]`, `[tts]` or `[focus]` lines.
+None.
 
 ## Notes
 

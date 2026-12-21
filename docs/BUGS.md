@@ -38,13 +38,6 @@ Severity: major
 Repro: LibreOffice Writer with a document open, speech on, mouse echo Word, rest on the text. Every rest gives `[hover] element` and only the window name is spoken once (42 characters), then nothing (same element key).
 Notes: UIA shows the document as a bare Window "SALFRAME" with no Text pattern. LibreOffice exposes text through IAccessible2/MSAA, not UIA. Major because Writer stands in for Word on the tester's machine.
 
-### B-005 Mouse echo over a file name in File Explorer says "Name, edit"
-
-Found: 2026-12-21, during 11.5
-Severity: minor
-Repro: File Explorer in Details view, speech on, mouse echo Word, rest on a file's name. Every file says "Name, edit".
-Notes: `hover_probe`: under the name text the element is Edit "Name", class "UIProperty" (DirectUI), whose value is the file name; elsewhere on the row the ListItem with the file name is read and spoken correctly.
-
 ### B-006 The first mouse echo rest after turning the magnifier on gives nothing
 
 Found: 2026-12-21, during 11.5
@@ -62,3 +55,12 @@ Notes: The log line was `[focus] uia timed out in 14672; skipped until the foreg
 ## Fixed
 
 None yet.
+
+### B-005 Mouse echo over a file name in File Explorer says "Name, edit"
+
+Found: 2026-12-21, during 11.5
+Fixed: 2026-12-21, on fix/B-005-explorer-cell-value
+Severity: minor
+Repro: File Explorer in Details view, speech on, mouse echo Word, rest on a file's name. Every file says "Name, edit".
+Notes: `hover_probe`: under the name text the element is Edit "Name", class "UIProperty" (DirectUI), whose value is the file name; elsewhere on the row the ListItem with the file name is read and spoken correctly.
+Fix: ADR 0026. An Edit with no Text pattern whose `IsPassword` is false is spoken by its value.
