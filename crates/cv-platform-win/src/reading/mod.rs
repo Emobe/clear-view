@@ -1,0 +1,504 @@
+//! The reader thread (ADR 0028, roadmap 12.2c): reads the focused document aloud. It reads the
+//! text a chunk at a time and publishes it a sentence at a time as `CoreEvent::ReadingText`; the
+//! speech thread speaks it and answers with `CoreEvent::ReadingState`.
+//!
+//! - MTA COM first; it owns no window, hooks nothing and adds no UI Automation event handlers. It
+//!   has its own `CUIAutomation8` with the caret thread's 500 ms timeouts, so a hung document
+//!   delays only reading. No COM object leaves the thread.
+//! - It sleeps (`thread::park`) until a command or a core event wakes it, and makes no UI
+//!   Automation call unless the read key was pressed. What happens when is cv-core's
+//!   `reading::Session`; the calls are in read.rs, the other rules in map.rs.
+//! - Commands go before core events that arrived with them, and one chunk is read per pass, so a
+//!   silence is seen between two chunks.
+//! - The foreground window is compared before every chunk; another one pauses reading. A timeout or
+//!   any other failed call ends it.
+//! - `CV_READ_LOG=1` gives `[read]` lines: session, sentence, character count, guard and ms. Never
+//!   text.
+//! - It changes nothing system-wide, and never moves the app's caret.
+
+mod map;
+mod read;
+
+use std::{
+    collections::VecDeque,
+    fmt,
+    sync::{
+        Arc, OnceLock,
+        mpsc::{self, Receiver, Sender},
+    },
+    thread::{self, JoinHandle, Thread},
+    time::{Duration, Instant},
+};
+
+use cv_core::{
+    AppId, CoreEvent, EventHub, ReadNote, SharedState,
+    reading::{Place, Press, Sentence, Session, Step, Unchanged},
+};
+use windows::Win32::{
+    System::{
+        Com::{COINIT_MULTITHREADED, CoInitializeEx, CoUninitialize},
+        Threading::GetCurrentProcessId,
+    },
+    UI::{Accessibility::IUIAutomationTextRange, WindowsAndMessaging::GetForegroundWindow},
+};
+
+use crate::{
+    caret::{create_uia, exe_name, foreground},
+    hover::read::Failed,
+};
+use read::{Found, Holder, Position, Reader};
+
+/// How long `shutdown` waits for the thread. A call blocked in a hung app can take up to about
+/// twice the UI Automation timeout; after this the thread is left to end with the process.
+const SHUTDOWN_WAIT: Duration = Duration::from_secs(1);
+
+/// A `[read]` line when `CV_READ_LOG=1`. Only counts, names of steps and programs go in.
+fn log(line: impl FnOnce() -> String) {
+    static ON: OnceLock<bool> = OnceLock::new();
+    if *ON.get_or_init(|| std::env::var("CV_READ_LOG").is_ok_and(|v| v == "1")) {
+        eprintln!("{}", line());
+    }
+}
+
+/// What a key asks of the reader thread.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReaderCommand {
+    /// `Action::ReadToggle`: start, pause or resume.
+    Toggle,
+    /// Speech is being silenced. Send it before the speech thread is told (ADR 0028), so a press
+    /// of the read key can tell its own Ctrl from a silence before it.
+    Silence,
+}
+
+enum Message {
+    Command(ReaderCommand, Instant),
+    /// The speech settings changed.
+    Wake,
+    Shutdown,
+}
+
+/// Sends commands to the reader thread. Cheap to clone; no call blocks, and after the thread has
+/// ended they do nothing.
+#[derive(Clone)]
+pub struct ReaderWaker {
+    tx: Sender<Message>,
+    thread: Thread,
+}
+
+impl ReaderWaker {
+    /// `at` is when the key was pressed; a silence after it drops what the press made.
+    pub fn command(&self, command: ReaderCommand, at: Instant) {
+        self.send(Message::Command(command, at));
+    }
+
+    /// Speech was turned on or off: turning it off ends reading.
+    pub fn wake(&self) {
+        self.send(Message::Wake);
+    }
+
+    fn send(&self, message: Message) {
+        if self.tx.send(message).is_ok() {
+            self.thread.unpark();
+        }
+    }
+}
+
+/// Handle to the reader thread started by [`spawn_reader`].
+pub struct ReaderHandle {
+    thread: JoinHandle<()>,
+    waker: ReaderWaker,
+}
+
+impl ReaderHandle {
+    pub fn waker(&self) -> ReaderWaker {
+        self.waker.clone()
+    }
+
+    /// Asks the thread to exit, then waits up to `SHUTDOWN_WAIT` for it.
+    pub fn shutdown(self) {
+        self.waker.send(Message::Shutdown);
+        let deadline = Instant::now() + SHUTDOWN_WAIT;
+        while !self.thread.is_finished() && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(10));
+        }
+        if self.thread.is_finished() {
+            let _ = self.thread.join();
+        } else {
+            eprintln!("[read] thread did not stop in time; it ends with the process");
+        }
+    }
+}
+
+/// Starts the reader thread. A command sent before it is ready waits for it.
+pub fn spawn_reader(hub: Arc<EventHub>, state: SharedState) -> ReaderHandle {
+    let (tx, commands) = mpsc::channel();
+    let thread = thread::spawn(move || run(hub, state, commands));
+    let waker = ReaderWaker { tx, thread: thread.thread().clone() };
+    ReaderHandle { thread, waker }
+}
+
+fn run(hub: Arc<EventHub>, state: SharedState, commands: Receiver<Message>) {
+    let com = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.ok();
+    if let Err(e) = &com {
+        eprintln!("[read] CoInitializeEx failed: {e}; uia may not answer");
+    }
+    let reader = create_uia("read", "documents are not read").and_then(|uia| match Reader::new(uia) {
+        Ok(reader) => Some(reader),
+        Err(e) => {
+            eprintln!("[read] cache request failed: {e}; documents are not read");
+            None
+        }
+    });
+
+    let me = thread::current();
+    let events = hub.subscribe_with_wake(move || me.unpark());
+    // Dropped, with every COM object in it, before CoUninitialize.
+    ReaderThread {
+        hub,
+        state,
+        reader,
+        own_pid: unsafe { GetCurrentProcessId() },
+        session: Session::new(),
+        open: None,
+    }
+    .run(&commands, &events);
+
+    if com.is_ok() {
+        unsafe { CoUninitialize() };
+    }
+}
+
+/// The document being read, or paused.
+struct Open {
+    /// When the key that started or resumed it was pressed.
+    at: Instant,
+    app: AppId,
+    window: isize,
+    holder: Holder,
+    position: Position,
+    /// The chunks that a sentence not yet finished may start in.
+    chunks: VecDeque<Kept>,
+    /// The chunk the last sentence handed out starts in.
+    last_said: Option<u32>,
+    /// The app's caret when reading paused. `None`: not paused, or it could not be read.
+    paused_caret: Option<Option<IUIAutomationTextRange>>,
+}
+
+/// A chunk's place in the document, to resume from. No `Debug`: it holds text.
+struct Kept {
+    number: u32,
+    start: IUIAutomationTextRange,
+    text: String,
+}
+
+impl Open {
+    fn new(at: Instant, front: &Front, holder: Holder, start: IUIAutomationTextRange) -> Self {
+        let app = AppId { pid: holder.pid, exe: exe_name(holder.pid) };
+        Self {
+            at,
+            app,
+            window: front.window,
+            holder,
+            position: Position::new(start),
+            chunks: VecDeque::new(),
+            last_said: None,
+            paused_caret: None,
+        }
+    }
+
+    /// Forgets the chunks before the one the sentence speaking now starts in: the last sentence
+    /// handed out before this one.
+    fn said(&mut self, place: Place) {
+        if let Some(speaking) = self.last_said.replace(place.chunk)
+            && let Some(i) = self.chunks.iter().position(|c| c.number == speaking)
+        {
+            self.chunks.drain(..i);
+        }
+    }
+}
+
+/// The foreground window with a document in it.
+struct Front {
+    window: isize,
+}
+
+fn foreground_window() -> isize {
+    unsafe { GetForegroundWindow() }.0 as isize
+}
+
+struct ReaderThread {
+    hub: Arc<EventHub>,
+    state: SharedState,
+    /// `None`: no UI Automation, so there is nothing to read.
+    reader: Option<Reader>,
+    own_pid: u32,
+    session: Session,
+    open: Option<Open>,
+}
+
+impl ReaderThread {
+    fn run(&mut self, commands: &Receiver<Message>, events: &Receiver<CoreEvent>) {
+        loop {
+            // Taken before the commands and handled after them. A silence is sent here before
+            // speech is told, so a `CutOff` it caused never arrives without it.
+            let events: Vec<CoreEvent> = events.try_iter().collect();
+            for message in commands.try_iter() {
+                match message {
+                    Message::Shutdown => return,
+                    Message::Wake => {}
+                    Message::Command(command, at) => self.command(command, at),
+                }
+            }
+            if self.open.is_some() && !self.speech_on() {
+                log(|| "[read] speech is off: ended".into());
+                self.session.stop();
+                self.open = None;
+            }
+            for event in events {
+                if let CoreEvent::ReadingState { session, state, .. } = event {
+                    self.pausing(|s| s.progress(session, state));
+                }
+            }
+            match self.session.step() {
+                Step::Say(sentence) => self.say(sentence),
+                Step::Note(note) => {
+                    // Taken as the session gives it: the press it belongs to is still open.
+                    let at = self.open.as_ref().map_or_else(Instant::now, |o| o.at);
+                    if !self.session.is_reading() {
+                        self.open = None;
+                    }
+                    self.note(at, note);
+                }
+                Step::NeedChunk => self.read_chunk(),
+                // An unpark since the queues were read makes this return at once.
+                Step::Wait => thread::park(),
+            }
+        }
+    }
+
+    fn speech_on(&self) -> bool {
+        self.state.read().tts_enabled
+    }
+
+    fn command(&mut self, command: ReaderCommand, at: Instant) {
+        match command {
+            ReaderCommand::Silence => self.pausing(Session::silence),
+            ReaderCommand::Toggle if !self.speech_on() => {}
+            ReaderCommand::Toggle => {
+                let press = self.pausing(Session::press);
+                log(|| format!("[read] key: {}", press_name(press)));
+                match press {
+                    Press::Start => self.start(at),
+                    Press::Pause => self.stop_voice(),
+                    Press::Stay => {}
+                    Press::Resume(place) => self.resume(at, place),
+                }
+            }
+        }
+    }
+
+    /// Runs `change`, and remembers the app's caret when it paused reading.
+    fn pausing<T>(&mut self, change: impl FnOnce(&mut Session) -> T) -> T {
+        let was_reading = self.session.is_reading();
+        let result = change(&mut self.session);
+        if was_reading
+            && !self.session.is_reading()
+            && let Some(open) = &mut self.open
+        {
+            open.paused_caret = read::caret(&open.holder).ok();
+            log(|| format!("[read] session {} paused", self.session.id()));
+        }
+        result
+    }
+
+    /// Reading stopped with no silence: the speech thread drops what it still has of the session.
+    fn stop_voice(&self) {
+        self.hub.publish(CoreEvent::ReadingStop { at: Instant::now(), session: self.session.id() });
+    }
+
+    fn note(&self, at: Instant, note: ReadNote) {
+        log(|| format!("[read] note {note:?}"));
+        self.hub.publish(CoreEvent::ReadingNote { at, note });
+    }
+
+    /// Finds the focused document, or the note that says why there is none.
+    fn find(&self) -> Result<(Front, Holder), ReadNote> {
+        let front = foreground().ok_or(ReadNote::Nothing)?;
+        // Before any UI Automation call: our own window is never asked.
+        if front.pid == self.own_pid {
+            return Err(ReadNote::OwnWindow);
+        }
+        let reader = self.reader.as_ref().ok_or(ReadNote::Nothing)?;
+        match reader.find() {
+            Ok(Found::Holder(holder)) if holder.pid == self.own_pid => Err(ReadNote::OwnWindow),
+            Ok(Found::Holder(holder)) => Ok((Front { window: front.hwnd.0 as isize }, holder)),
+            Ok(Found::Nothing) => Err(ReadNote::Nothing),
+            Ok(Found::Password) => Err(ReadNote::Password),
+            Err(failed) => Err(failed_note(failed)),
+        }
+    }
+
+    fn start(&mut self, at: Instant) {
+        let began = Instant::now();
+        self.open = None;
+        match self.find() {
+            Ok((front, holder)) => self.start_in(at, began, front, holder),
+            Err(note) => self.note(at, note),
+        }
+    }
+
+    fn start_in(&mut self, at: Instant, began: Instant, front: Front, holder: Holder) {
+        let Some(reader) = &self.reader else { return };
+        match reader.start(&holder) {
+            Ok((from, start)) => {
+                let session = self.session.open();
+                let open = Open::new(at, &front, holder, start);
+                log(|| {
+                    let ms = began.elapsed().as_millis();
+                    format!("[read] session {session} starts at {from:?} in {}, {ms} ms", open.app.exe)
+                });
+                self.open = Some(open);
+            }
+            Err(failed) => self.note(at, failed_note(failed)),
+        }
+    }
+
+    /// Goes on at the sentence that was speaking when everything is as it was, else starts afresh.
+    fn resume(&mut self, at: Instant, place: Place) {
+        let began = Instant::now();
+        let found = self.find();
+        let old = self.open.take();
+        let unchanged = match (&old, &found) {
+            (Some(old), Ok((front, holder))) => Unchanged {
+                window: front.window == old.window,
+                element: holder.same(&old.holder),
+                caret: caret_unmoved(old, holder),
+            },
+            _ => Unchanged { window: false, element: false, caret: false },
+        };
+        // The old document is asked for nothing when it is not the one in front.
+        let as_it_was = unchanged.window && unchanged.element && unchanged.caret;
+        let start = old
+            .as_ref()
+            .filter(|_| as_it_was)
+            .zip(self.reader.as_ref())
+            .and_then(|(old, reader)| resume_at(reader, old, place));
+        let (front, holder) = match found {
+            Ok(found) => found,
+            Err(note) => {
+                self.session.stop();
+                return self.note(at, note);
+            }
+        };
+        match start {
+            Some(start) if self.session.resume(unchanged).is_some() => {
+                self.open = Some(Open::new(at, &front, holder, start));
+                log(|| format!("[read] session {} resumes, {} ms", self.session.id(), began.elapsed().as_millis()));
+            }
+            _ => {
+                log(|| format!("[read] not as it was: {unchanged:?}"));
+                self.session.stop();
+                self.start_in(at, began, front, holder);
+            }
+        }
+    }
+
+    fn say(&mut self, sentence: Sentence) {
+        let Sentence { session, index, text, last, place } = sentence;
+        let Some(open) = &mut self.open else { return };
+        open.said(place);
+        log(|| map::sentence_line(session, index, text.as_str().chars().count(), last));
+        let app = open.app.clone();
+        self.hub.publish(CoreEvent::ReadingText { at: open.at, app, session, index, text, last });
+    }
+
+    fn read_chunk(&mut self) {
+        let (Some(reader), Some(open)) = (&self.reader, &mut self.open) else {
+            // A session is open only with both; end it rather than ask for the chunk for ever.
+            return self.session.stop();
+        };
+        if foreground_window() != open.window {
+            log(|| "[read] another window is in front".into());
+            self.pausing(Session::pause);
+            return self.stop_voice();
+        }
+        let began = Instant::now();
+        match reader.chunk(&open.holder, &mut open.position) {
+            Ok(Some(chunk)) => {
+                let units = chunk.text.as_deref().map(map::utf16_len);
+                log(|| map::chunk_line(self.session.id(), chunk.how, units, chunk.seen, began.elapsed()));
+                let start = std::mem::replace(&mut open.position.at, chunk.next);
+                match chunk.text {
+                    Some(text) => {
+                        let number = self.session.chunk(&text, chunk.end);
+                        open.chunks.push_back(Kept { number, start, text });
+                        if chunk.gap {
+                            self.session.gap();
+                        }
+                    }
+                    None => {
+                        self.session.skipped();
+                        if chunk.end == cv_core::reading::ChunkEnd::Document {
+                            self.session.end();
+                        }
+                    }
+                }
+            }
+            Ok(None) => self.session.end(),
+            Err(Failed { hung }) => {
+                log(|| format!("[read] session {} ended: a call {}", self.session.id(), Failure(hung)));
+                let at = open.at;
+                self.stop_voice();
+                self.session.stop();
+                self.open = None;
+                if hung {
+                    self.note(at, ReadNote::Hung);
+                }
+            }
+        }
+    }
+}
+
+/// How a failed call is named in the log.
+struct Failure(bool);
+
+impl fmt::Display for Failure {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        f.write_str(if self.0 { "timed out" } else { "failed or did not advance" })
+    }
+}
+
+/// What a press says when a call failed before reading began.
+fn failed_note(failed: Failed) -> ReadNote {
+    if failed.hung { ReadNote::Hung } else { ReadNote::Nothing }
+}
+
+fn press_name(press: Press) -> &'static str {
+    match press {
+        Press::Start => "start",
+        Press::Pause => "pause",
+        Press::Stay => "pause (its own Ctrl did it)",
+        Press::Resume(_) => "resume",
+    }
+}
+
+/// The caret is where it was at the pause, or there was none and still is none.
+fn caret_unmoved(old: &Open, holder: &Holder) -> bool {
+    match (&old.paused_caret, read::caret(holder).ok()) {
+        (Some(Some(before)), Some(Some(now))) => read::same_place(before, &now),
+        (Some(None), Some(None)) => true,
+        _ => false,
+    }
+}
+
+/// Where the sentence at `place` starts now, or its chunk when Characters and the text do not
+/// match. `None` when the chunk is not kept or a call timed out.
+fn resume_at(reader: &Reader, old: &Open, place: Place) -> Option<IUIAutomationTextRange> {
+    let chunk = old.chunks.iter().find(|c| c.number == place.chunk)?;
+    let before = map::utf16_head(&chunk.text, place.offset);
+    match reader.forward(&old.holder, &chunk.start, before) {
+        Ok(Some(start)) => Some(start),
+        Ok(None) | Err(Failed { hung: false }) => Some(chunk.start.clone()),
+        Err(Failed { hung: true }) => None,
+    }
+}

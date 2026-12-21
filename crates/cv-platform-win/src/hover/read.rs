@@ -101,19 +101,19 @@ impl Read {
 }
 
 /// A call failed. `hung`: it timed out (ADR 0022 marks the root hung).
-struct Failed {
-    hung: bool,
+pub(crate) struct Failed {
+    pub(crate) hung: bool,
 }
 
 /// Runs one UI Automation call and classifies its failure.
-fn timed<T>(call: impl FnOnce() -> Result<T>) -> std::result::Result<T, Failed> {
+pub(crate) fn timed<T>(call: impl FnOnce() -> Result<T>) -> std::result::Result<T, Failed> {
     let started = Instant::now();
     call().map_err(|e| Failed { hung: is_hung(e.code().0, started.elapsed().as_millis() as u64, UIA_TIMEOUT_MS) })
 }
 
 /// As [`timed`], for a call that may give a null element: that comes back as an error with a
 /// success code, and is `None` here.
-fn timed_opt<T>(call: impl FnOnce() -> Result<T>) -> std::result::Result<Option<T>, Failed> {
+pub(crate) fn timed_opt<T>(call: impl FnOnce() -> Result<T>) -> std::result::Result<Option<T>, Failed> {
     let started = Instant::now();
     match call() {
         Ok(value) => Ok(Some(value)),
@@ -468,7 +468,7 @@ fn cached_rect(element: &IUIAutomationElement) -> Option<ScreenRect> {
     })
 }
 
-fn cached_password(element: &IUIAutomationElement) -> Option<bool> {
+pub(crate) fn cached_password(element: &IUIAutomationElement) -> Option<bool> {
     unsafe { element.CachedIsPassword() }.ok().map(|b| b.as_bool())
 }
 
@@ -509,7 +509,7 @@ fn read_doubles(array: *const SAFEARRAY) -> Result<Vec<f64>> {
 
 /// The cached runtime id, a `SAFEARRAY` of `i32`. `None` when it is not there or not that shape.
 /// The variant is cleared after, which frees the array.
-fn runtime_id(element: &IUIAutomationElement) -> Option<Vec<i32>> {
+pub(crate) fn runtime_id(element: &IUIAutomationElement) -> Option<Vec<i32>> {
     let mut variant = unsafe { element.GetCachedPropertyValue(UIA_RuntimeIdPropertyId) }.ok()?;
     let id = int_array(&variant);
     let _ = unsafe { VariantClear(&mut variant) };
