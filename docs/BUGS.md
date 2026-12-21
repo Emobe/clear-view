@@ -24,6 +24,13 @@ Area: cv-platform-win `focus/inner.rs` `runtime_id` (ADR 0018)
 
 Repro (by reading): crates/cv-platform-win/src/focus/inner.rs `runtime_id`: the `VARIANT` returned by `GetCachedPropertyValue` goes out of scope with no `VariantClear`; compare `hover/read.rs` `runtime_id`. By hand: with speech on, move focus repeatedly inside a XAML prompt (for example Settings) for several minutes and watch the private bytes of clear-view.exe grow slowly.
 
+### B-003 Mouse echo reads text inside a password field in Brave
+
+Found: 2026-12-21, during 11.5
+Severity: blocks
+Repro: Brave (and likely Edge), a test page with `<label>PIN <input type="password" value="secret"></label>`, speech on, mouse echo Word. Three rests on the field: two gave `[hover] none`, one at (170,556) gave `[hover] text (word) in brave.exe` and spoke 6 characters.
+Notes: `hover_probe` at the same points gives Edit "PIN" `IsPassword` yes, but at times `ElementFromPointBuildCache` in the hover thread evidently returns the page Document (`IsPassword` false, has a Text pattern), so `text_allowed` passes and `RangeFromPoint` returns the word inside the password Edit (`hover_probe` shows it as "••••••" in Edit "PIN"). Nothing checks the `IsPassword` of the element the range belongs to. Breaks Invariant 9. Likely fix: also check the range's enclosing element (`GetEnclosingElement`); that changes ADR 0022 step 4 and may need an ADR change first.
+
 ## Fixed
 
 None yet.
