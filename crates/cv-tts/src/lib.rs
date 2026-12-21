@@ -24,7 +24,7 @@ use windows::{
     Win32::Globalization::LCIDToLocaleName,
     Win32::Media::Speech::{
         ISpObjectToken, ISpObjectTokenCategory, ISpVoice, SPCAT_VOICES, SPEI_END_INPUT_STREAM,
-        SPEVENT, SPF_ASYNC, SPF_PURGEBEFORESPEAK, SpObjectToken, SpObjectTokenCategory, SpVoice,
+        SPEVENT, SPF_ASYNC, SPF_IS_NOT_XML, SPF_PURGEBEFORESPEAK, SpObjectToken, SpObjectTokenCategory, SpVoice,
     },
     Win32::System::Com::{CLSCTX_ALL, CoCreateInstance, CoTaskMemFree},
     core::{HSTRING, IUnknown, PCWSTR, PWSTR},
@@ -245,9 +245,10 @@ impl SpeechBackend for SapiBackend {
             return false;
         }
         let mut stream = 0u32;
-        let result = unsafe {
-            self.voice.Speak(&HSTRING::from(text), SPF_ASYNC.0 as u32, Some(&mut stream))
-        };
+        // Never markup: text that starts with `<` is spoken as it is (ADR 0028).
+        let flags = SPF_ASYNC.0 | SPF_IS_NOT_XML.0;
+        let result =
+            unsafe { self.voice.Speak(&HSTRING::from(text), flags as u32, Some(&mut stream)) };
         match result {
             Ok(()) => {
                 self.streams.insert(stream, id);

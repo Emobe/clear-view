@@ -121,7 +121,7 @@ fn main() -> eframe::Result {
     #[cfg(feature = "tts")]
     let speech = {
         let repaint = repaint.clone();
-        cv_tts::spawn_speech(shared.clone(), &events, move || {
+        cv_tts::spawn_speech(shared.clone(), events.clone(), move || {
             if let Some(ctx) = repaint.get() {
                 ctx.request_repaint();
             }
