@@ -1,6 +1,6 @@
 # Next
 
-State: in-progress
+State: awaiting-approval
 Item: B-005 Mouse echo over a file name in File Explorer says "Name, edit"
 Branch: fix/B-005-explorer-cell-value
 ADR: 0026
@@ -10,12 +10,16 @@ Integration branch: integration/bugs
 
 ## Resume
 
-- B-005 in progress (plan approved 2026-12-21, ADR 0026 Accepted, option 1). Stacked on fix/B-004 (merged in, which carries B-003 and B-006a). Steps: hover/map.rs `value_echo_allowed`, `bstr_value`, `Via`, `NoText::NoValue`; hover/read.rs value step after the IA2 step; `focus::map::cut_value` pub(crate); hover_probe `value echo` line; CLAUDE.md. Then merge into integration/bugs.
+- B-005 coded (2026-12-21, ADR 0026 option 1), stacked on fix/B-004 (merged in, with B-003 and B-006a) and merged into integration/bugs. With no Text element and an Edit under the point whose cached `IsPassword` is false (`map::value_echo_allowed`), the hover thread fetches `UIA_ValueValuePropertyId` once (`edit_value`, `map::bstr_value`: `VT_BSTR` only, variant cleared), cuts it at `VALUE_MAX` (`focus::map::cut_value`, now `pub(crate)`) and publishes it as `PointerTarget::Text`; blank or not a string falls to the element, logged `unnamed Edit (no value)` when unnamed. `Outcome::Text { via: Via }` (`Uia`, `Ia2`, `Value`); log suffix `, via value`. hover_probe prints `value echo yes` or `value echo no (...)` under the value. Verify step 1 is ADR 0026's stop condition: if it fails, ADR 0026 is raised again and B-005 comes out of integration/bugs.
 - 11.5 is yours: the app list run with mouse echo on, a tester build, feedback into docs/FEEDBACK.md. Record it with /flow:approve 11.5.
 
 ## Verify
 
-Nothing waiting.
+1. Stop condition (ADR 0026): `cargo run -p cv-platform-win --example hover_probe`, File Explorer in Details view, rest on a file's Name, Date modified, Type and Size cells. Each gives `uia` Edit, `IsPassword` no, `text none (...)`, and `value echo yes`. If the name cell is not an Edit, says `IsPassword` other than no, or has a Text element within the walk: stop, ADR 0026 is raised again.
+2. Repro: speech on, Mouse echo Word, run with `CV_HOVER_LOG=1 CV_TTS_LOG=1`. Rest on a file's name: you hear the file name, and `[hover] text (word) in explorer.exe at …, via value`. Rest on Date modified and on Size: you hear the date and the size. Rest on the row's empty part: the file name (the ListItem, `element`), as before.
+3. Mouse echo Line (Ctrl+Alt+Shift+M) on the same cells: the same values.
+4. Unchanged: Notepad words (`text`, no `via`); a Brave password field still says "PIN, password edit"; taskbar buttons as elements.
+5. Speech off: no `[hover]` lines. `cargo build -p app --no-default-features` and run: overlay shown, no `[hover]`, `[tts]` or `[focus]` lines.
 
 ## Notes
 
