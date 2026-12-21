@@ -240,12 +240,13 @@ impl Tracker {
                 }
             }
             // Without the setting the view does not follow focus (ADR 0015), and a window read, a
-            // typed key and the text at the caret are for speech only (ADR 0019, 0020, 0021): the
-            // view follows the caret's own `CaretMoved`.
+            // typed key, the text at the caret and what lies under the pointer are for speech only
+            // (ADR 0019, 0020, 0021, 0022): the view follows the caret's own `CaretMoved`.
             CoreEvent::FocusChanged { .. }
             | CoreEvent::WindowRead { .. }
             | CoreEvent::KeyTyped { .. }
-            | CoreEvent::CaretText { .. } => {}
+            | CoreEvent::CaretText { .. }
+            | CoreEvent::PointerText { .. } => {}
         }
     }
 }
@@ -474,6 +475,29 @@ mod tests {
             app: app(),
             unit: crate::typing::CaretUnit::Line,
             text: crate::events::HiddenText("a line".into()),
+        };
+        let mut rig = Rig::new();
+        let t = rig.tick(300, p(1000, 500), [text()]);
+        assert_eq!(rig.following(), Following::Pointer);
+        assert!(approx(t, (1000.0, 500.0)), "{t:?}");
+
+        let mut rig = Rig::new();
+        rig.on_far_caret();
+        let t = rig.tick(300, p(1000, 500), [text()]);
+        assert_eq!(rig.following(), Following::Caret);
+        assert!(approx(t, (1500.0, 500.0)), "{t:?}");
+    }
+
+    #[test]
+    fn pointer_text_is_ignored() {
+        let text = || CoreEvent::PointerText {
+            at: Instant::now(),
+            app: app(),
+            target: crate::events::PointerTarget::Text {
+                unit: crate::events::PointerUnit::Word,
+                text: crate::events::HiddenText("word".into()),
+            },
+            key: 1,
         };
         let mut rig = Rig::new();
         let t = rig.tick(300, p(1000, 500), [text()]);

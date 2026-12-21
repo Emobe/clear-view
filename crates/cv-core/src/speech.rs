@@ -14,7 +14,9 @@
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
-use crate::events::CoreEvent;
+use serde::{Deserialize, Serialize};
+
+use crate::events::{CoreEvent, PointerUnit};
 use crate::focus::{Control, WindowInfo};
 use crate::wording::{Verbosity, focus_utterances, read_command_utterances, window_read_utterances};
 
@@ -130,7 +132,7 @@ impl SpeechQueue {
         match first {
             Kind::Pointer => {
                 // Pointer echo waits for nothing: foreground speech and reading both win.
-                if self.foreground_active() || self.reading_active() {
+                if self.pointer_blocked() {
                     return ops;
                 }
                 self.cut_off(&mut ops, |k| k == Kind::Pointer);
@@ -212,6 +214,13 @@ impl SpeechQueue {
         self.waiting.len()
     }
 
+    /// A pointer utterance pushed now would be dropped: foreground speech is speaking or queued,
+    /// or reading is active (ADR 0013, 0022). The speech thread asks before `PointerEcho` records
+    /// what it says, so a word dropped here is spoken on the next rest over it.
+    pub fn pointer_blocked(&self) -> bool {
+        self.foreground_active() || self.reading_active()
+    }
+
     fn foreground_active(&self) -> bool {
         self.current.is_some_and(|(_, k)| k.level() == Level::Foreground)
             || self.waiting.iter().any(|w| w.kind.level() == Level::Foreground)
@@ -281,6 +290,88 @@ pub fn utterances_for(event: &CoreEvent, settings: &SpeechSettings) -> Vec<Utter
             vec![Utterance::new(Kind::Caret, crate::wording::caret_text(*unit, text.as_str()))]
         }
         CoreEvent::CaretText { .. } => Vec::new(),
+        // Mouse echo skips repeats by what was spoken, so the speech thread passes these to
+        // `PointerEcho` with the queue's `pointer_blocked` (ADR 0022).
+        CoreEvent::PointerText { .. } => Vec::new(),
+    }
+}
+
+/// Which mouse echo is on (ADR 0022). Saved as `tts_mouse_echo`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum MouseEchoMode {
+    Off,
+    /// The word under the pointer. A placeholder default until the tester's own use is known (8.3).
+    #[default]
+    Word,
+    /// The line under the pointer.
+    Line,
+}
+
+impl MouseEchoMode {
+    pub const ALL: [MouseEchoMode; 3] = [Self::Off, Self::Word, Self::Line];
+
+    /// The panel's label.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Off => "Off",
+            Self::Word => "Word",
+            Self::Line => "Line",
+        }
+    }
+
+    /// The mode after this one, for the Ctrl+Alt+Shift+M cycle: Off, Word, Line, Off.
+    pub fn next(self) -> Self {
+        match self {
+            Self::Off => Self::Word,
+            Self::Word => Self::Line,
+            Self::Line => Self::Off,
+        }
+    }
+
+    /// The text unit the hover thread reads, `None` when off.
+    pub fn unit(self) -> Option<PointerUnit> {
+        match self {
+            Self::Off => None,
+            Self::Word => Some(PointerUnit::Word),
+            Self::Line => Some(PointerUnit::Line),
+        }
+    }
+}
+
+/// Turns `PointerText` events into `Kind::Pointer` utterances, skipping a repeat of the last thing
+/// spoken (ADR 0022). Only what the queue accepted is remembered: an event that arrives while
+/// pointer speech is blocked is not, so the same thing speaks on the next rest over it.
+#[derive(Debug, Clone, Default)]
+pub struct PointerEcho {
+    last: Option<u64>,
+}
+
+impl PointerEcho {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// The utterance for `event`, or `None` for any other event, while `blocked`
+    /// ([`SpeechQueue::pointer_blocked`]), when it says nothing, or when its key is the last one
+    /// spoken.
+    pub fn utterance(&mut self, event: &CoreEvent, verbosity: Verbosity, blocked: bool) -> Option<Utterance> {
+        let CoreEvent::PointerText { target, key, .. } = event else {
+            return None;
+        };
+        if blocked || self.last == Some(*key) {
+            return None;
+        }
+        let text = crate::wording::pointer_text(target, verbosity);
+        if text.trim().is_empty() {
+            return None;
+        }
+        self.last = Some(*key);
+        Some(Utterance::new(Kind::Pointer, text))
+    }
+
+    /// Forget the last key: run when the mode changes or speech is turned on.
+    pub fn reset(&mut self) {
+        self.last = None;
     }
 }
 
@@ -341,6 +432,123 @@ mod tests {
     fn t0() -> Instant {
         // One fixed base per test; offsets are added to it.
         Instant::now()
+    }
+
+    fn pointer_event(key: u64, text: &str) -> CoreEvent {
+        CoreEvent::PointerText {
+            at: Instant::now(),
+            app: AppId { pid: 1, exe: "notepad.exe".into() },
+            target: crate::events::PointerTarget::Text {
+                unit: PointerUnit::Word,
+                text: crate::events::HiddenText(text.into()),
+            },
+            key,
+        }
+    }
+
+    fn echo(e: &mut PointerEcho, event: &CoreEvent, blocked: bool) -> Option<String> {
+        e.utterance(event, Verbosity::Normal, blocked).map(|u| {
+            assert_eq!(u.kind, Kind::Pointer);
+            u.text
+        })
+    }
+
+    #[test]
+    fn pointer_echo_new_key_speaks() {
+        let mut e = PointerEcho::new();
+        assert_eq!(echo(&mut e, &pointer_event(1, "hello "), false).as_deref(), Some("hello"));
+        assert_eq!(echo(&mut e, &pointer_event(2, "world"), false).as_deref(), Some("world"));
+    }
+
+    #[test]
+    fn pointer_echo_repeat_is_silent() {
+        let mut e = PointerEcho::new();
+        assert!(echo(&mut e, &pointer_event(1, "hello"), false).is_some());
+        assert_eq!(echo(&mut e, &pointer_event(1, "hello"), false), None);
+        // Back to it after something else: it speaks again.
+        assert!(echo(&mut e, &pointer_event(2, "world"), false).is_some());
+        assert!(echo(&mut e, &pointer_event(1, "hello"), false).is_some());
+    }
+
+    #[test]
+    fn pointer_echo_blocked_is_not_recorded() {
+        let mut e = PointerEcho::new();
+        assert_eq!(echo(&mut e, &pointer_event(1, "hello"), true), None);
+        assert_eq!(echo(&mut e, &pointer_event(1, "hello"), false).as_deref(), Some("hello"));
+    }
+
+    #[test]
+    fn pointer_echo_reset_speaks_again() {
+        let mut e = PointerEcho::new();
+        assert!(echo(&mut e, &pointer_event(1, "hello"), false).is_some());
+        e.reset();
+        assert!(echo(&mut e, &pointer_event(1, "hello"), false).is_some());
+    }
+
+    #[test]
+    fn pointer_echo_empty_wording_is_not_recorded() {
+        let mut e = PointerEcho::new();
+        assert!(echo(&mut e, &pointer_event(1, "hello"), false).is_some());
+        assert_eq!(echo(&mut e, &pointer_event(2, " \r\n"), false), None);
+        // The blank key was not recorded, so the last spoken key is still 1.
+        assert_eq!(echo(&mut e, &pointer_event(1, "hello"), false), None);
+    }
+
+    #[test]
+    fn pointer_echo_ignores_other_events() {
+        let mut e = PointerEcho::new();
+        let lost = CoreEvent::CaretLost { at: Instant::now(), app: AppId { pid: 1, exe: "a.exe".into() } };
+        assert_eq!(echo(&mut e, &lost, false), None);
+        assert!(echo(&mut e, &pointer_event(1, "hello"), false).is_some());
+    }
+
+    #[test]
+    fn pointer_text_event_has_no_utterance() {
+        let settings = SpeechSettings { enabled: true, verbosity: Verbosity::Normal, caret_echo: true };
+        assert!(utterances_for(&pointer_event(1, "hello"), &settings).is_empty());
+    }
+
+    #[test]
+    fn pointer_blocked_truth_table() {
+        let t = t0();
+        let mut q = SpeechQueue::new();
+        assert!(!q.pointer_blocked(), "idle");
+
+        q.push(t, Utterance::new(Kind::Pointer, "word"));
+        assert!(!q.pointer_blocked(), "pointer speaking");
+
+        q.push(t, Utterance::new(Kind::Focus, "OK, button"));
+        assert!(q.pointer_blocked(), "focus speaking");
+        q.push(t, Utterance::new(Kind::Typing, "a"));
+        assert!(q.pointer_blocked(), "typing speaking");
+
+        q.silence(t);
+        assert!(!q.pointer_blocked(), "after silence");
+
+        q.push(t, Utterance::new(Kind::Reading, "a sentence"));
+        assert!(q.pointer_blocked(), "reading speaking");
+        q.silence(t);
+
+        // Foreground queued behind a speaking batch item.
+        q.push_batch(t, vec![Utterance::new(Kind::Focus, "Title"), Utterance::new(Kind::Focus, "OK")]);
+        assert!(q.is_speaking() && q.waiting() == 1);
+        assert!(q.pointer_blocked(), "focus queued");
+
+        // The rule push uses: a pointer push while blocked is dropped.
+        assert!(q.push(t, Utterance::new(Kind::Pointer, "word")).is_empty());
+        assert_eq!(q.waiting(), 1);
+    }
+
+    #[test]
+    fn mouse_echo_mode_cycles() {
+        assert_eq!(MouseEchoMode::default(), MouseEchoMode::Word);
+        assert_eq!(MouseEchoMode::Off.next(), MouseEchoMode::Word);
+        assert_eq!(MouseEchoMode::Word.next(), MouseEchoMode::Line);
+        assert_eq!(MouseEchoMode::Line.next(), MouseEchoMode::Off);
+        assert_eq!(MouseEchoMode::Off.unit(), None);
+        assert_eq!(MouseEchoMode::Word.unit(), Some(PointerUnit::Word));
+        assert_eq!(MouseEchoMode::Line.unit(), Some(PointerUnit::Line));
+        assert_eq!(MouseEchoMode::ALL.map(MouseEchoMode::label), ["Off", "Word", "Line"]);
     }
 
     fn ms(base: Instant, n: u64) -> Instant {

@@ -538,6 +538,11 @@ pub fn typing_echo_mode_spoken(mode: crate::TypingEchoMode) -> String {
     format!("Typing echo, {}", mode.label().to_lowercase())
 }
 
+/// Said when Ctrl+Alt+Shift+M picks a mouse echo mode (ADR 0022), for example "Mouse echo, line".
+pub fn mouse_echo_mode_spoken(mode: crate::speech::MouseEchoMode) -> String {
+    format!("Mouse echo, {}", mode.label().to_lowercase())
+}
+
 /// The UK English name a typed character is spoken by: space, punctuation, symbols and the spacing
 /// accents a dead key writes. `None` for letters, digits and anything else, which are spoken as
 /// typed.
@@ -636,10 +641,117 @@ fn caret_character(text: &str) -> String {
     }
 }
 
+// ── Mouse echo (ADR 0022) ────────────────────────────────────────────────────────────────────
+
+/// What resting the pointer says (ADR 0022). Blank text, or an element with no name, gives `""`,
+/// never [`BLANK`]: mouse echo is silent over nothing.
+///
+/// - Word: trimmed of spaces, line breaks and objects at both ends; one character is named as in
+///   typing echo ("full stop").
+/// - Line: trimmed the same way and cut at a word near [`CARET_LINE_MAX`] characters.
+/// - Element: its name and role as a focused control with no states, value or position says them.
+pub fn pointer_text(target: &crate::events::PointerTarget, verbosity: Verbosity) -> String {
+    use crate::events::{PointerTarget, PointerUnit};
+    match target {
+        PointerTarget::Text { unit, text } => {
+            let trimmed = text.as_str().trim_matches(|c: char| c.is_whitespace() || is_blank_char(c));
+            match unit {
+                PointerUnit::Word => {
+                    let mut chars = trimmed.chars();
+                    match (chars.next(), chars.next()) {
+                        (Some(c), None) => character_name(c).map_or_else(|| c.to_string(), str::to_string),
+                        _ => trimmed.to_string(),
+                    }
+                }
+                PointerUnit::Line => cut_at_word(trimmed, CARET_LINE_MAX),
+            }
+        }
+        PointerTarget::Element { name, .. } if name.trim().is_empty() => String::new(),
+        PointerTarget::Element { name, role } => {
+            describe_control(&Control::new(name.clone(), *role, crate::focus::FocusSource::Uia), verbosity)
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::focus::{FocusSource, States};
+
+    // ── Mouse echo (ADR 0022) ──
+
+    use crate::events::{HiddenText, PointerTarget, PointerUnit};
+
+    fn pointer(unit: PointerUnit, text: &str) -> String {
+        pointer_text(&PointerTarget::Text { unit, text: HiddenText(text.into()) }, Verbosity::Normal)
+    }
+
+    fn element(name: &str, role: Role, v: Verbosity) -> String {
+        pointer_text(&PointerTarget::Element { name: name.into(), role }, v)
+    }
+
+    #[test]
+    fn pointer_word_is_trimmed() {
+        assert_eq!(pointer(PointerUnit::Word, "hello "), "hello");
+        assert_eq!(pointer(PointerUnit::Word, " hello\r\n"), "hello");
+        assert_eq!(pointer(PointerUnit::Word, "\u{FFFC}world\t"), "world");
+        assert_eq!(pointer(PointerUnit::Word, "it's"), "it's");
+    }
+
+    #[test]
+    fn pointer_word_single_character_is_named() {
+        assert_eq!(pointer(PointerUnit::Word, ". "), "full stop");
+        assert_eq!(pointer(PointerUnit::Word, "-"), "hyphen");
+        assert_eq!(pointer(PointerUnit::Word, "a "), "a");
+        assert_eq!(pointer(PointerUnit::Word, "é"), "é");
+    }
+
+    #[test]
+    fn pointer_blank_is_empty_not_blank() {
+        for unit in [PointerUnit::Word, PointerUnit::Line] {
+            for blank in ["", " ", "\r", "\r\n", "\u{FFFC}", " \t \u{FFFC}\n"] {
+                assert_eq!(pointer(unit, blank), "", "{unit:?} {blank:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn pointer_line_is_cut_at_a_word() {
+        assert_eq!(pointer(PointerUnit::Line, "  The quick brown fox.\r\n"), "The quick brown fox.");
+        // A line of one character is spoken as written: naming is for words.
+        assert_eq!(pointer(PointerUnit::Line, ".\r"), ".");
+        let long = "word ".repeat(100);
+        let spoken = pointer(PointerUnit::Line, &long);
+        assert!(spoken.chars().count() <= CARET_LINE_MAX, "{}", spoken.len());
+        assert!(spoken.ends_with("word"), "{spoken}");
+        assert_eq!(spoken, cut_at_word(long.trim(), CARET_LINE_MAX));
+    }
+
+    #[test]
+    fn pointer_element_per_verbosity() {
+        for v in Verbosity::ALL {
+            let c = Control::new("Save", Role::Button, FocusSource::Uia);
+            assert_eq!(element("Save", Role::Button, v), describe_control(&c, v), "{v:?}");
+        }
+        assert_eq!(element("Save", Role::Button, Verbosity::Normal), "Save, button");
+        assert_eq!(element("Recycle Bin", Role::ListItem, Verbosity::Normal), "Recycle Bin");
+    }
+
+    #[test]
+    fn mouse_echo_mode_spoken_names_the_mode() {
+        use crate::speech::MouseEchoMode;
+        assert_eq!(mouse_echo_mode_spoken(MouseEchoMode::Off), "Mouse echo, off");
+        assert_eq!(mouse_echo_mode_spoken(MouseEchoMode::Word), "Mouse echo, word");
+        assert_eq!(mouse_echo_mode_spoken(MouseEchoMode::Line), "Mouse echo, line");
+    }
+
+    #[test]
+    fn pointer_element_empty_name_says_nothing() {
+        for v in Verbosity::ALL {
+            assert_eq!(element("", Role::Button, v), "", "{v:?}");
+            assert_eq!(element("  ", Role::Edit, v), "", "{v:?}");
+        }
+    }
 
     // ── Caret moves (ADR 0021) ──
 

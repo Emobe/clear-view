@@ -8,7 +8,7 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::Instant;
 
 use crate::ScreenRect;
-use crate::focus::{Control, DialogNode, ReadOutcome, Value, WindowInfo};
+use crate::focus::{Control, DialogNode, ReadOutcome, Role, Value, WindowInfo};
 use crate::typing::{CaretUnit, TypedKey};
 
 /// Something the core saw happen. New kinds (element, text) are added as new variants.
@@ -69,6 +69,67 @@ pub enum CoreEvent {
         /// As read, capped by the reader at `wording::CARET_LINE_MAX` plus one character.
         text: HiddenText,
     },
+    /// What lies under the pointer after it rested (ADR 0022): the word or line of text there, or
+    /// the element by name and role. Its `Debug` and [`describe`](Self::describe) never show the
+    /// text or the name.
+    PointerText {
+        /// When the rest was reached, not when the read ended.
+        at: Instant,
+        app: AppId,
+        target: PointerTarget,
+        /// Opaque: equal keys mean the same thing under the pointer, so speech can skip a repeat
+        /// (`speech::PointerEcho`).
+        key: u64,
+    },
+}
+
+/// Which text unit mouse echo reads (ADR 0022).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PointerUnit {
+    Word,
+    Line,
+}
+
+impl PointerUnit {
+    /// For logs.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Word => "word",
+            Self::Line => "line",
+        }
+    }
+}
+
+/// What a `PointerText` event says is under the pointer (ADR 0022).
+#[derive(Clone, PartialEq)]
+pub enum PointerTarget {
+    /// Text from a control that said it is not a password field, capped by the reader.
+    Text { unit: PointerUnit, text: HiddenText },
+    /// No text there (or a password field, or one that can't be told): the element by name and
+    /// role. Never a value.
+    Element { name: String, role: Role },
+}
+
+impl PointerTarget {
+    /// For logs: `word`, `line` or `element <role>`, never the text or the name.
+    pub fn kind(&self) -> String {
+        match self {
+            Self::Text { unit, .. } => unit.name().to_string(),
+            Self::Element { role, .. } => format!("element {role:?}"),
+        }
+    }
+}
+
+/// Never the text or the name.
+impl std::fmt::Debug for PointerTarget {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Text { unit, .. } => f.debug_struct("Text").field("unit", unit).finish_non_exhaustive(),
+            Self::Element { role, .. } => {
+                f.debug_struct("Element").field("role", role).finish_non_exhaustive()
+            }
+        }
+    }
 }
 
 /// Text read from another app, kept out of logs: its `Debug` shows only that there is text.
@@ -97,7 +158,8 @@ impl CoreEvent {
             | Self::FocusChanged { at, .. }
             | Self::WindowRead { at, .. }
             | Self::KeyTyped { at, .. }
-            | Self::CaretText { at, .. } => *at,
+            | Self::CaretText { at, .. }
+            | Self::PointerText { at, .. } => *at,
         }
     }
 
@@ -139,6 +201,7 @@ impl CoreEvent {
             ),
             Self::KeyTyped { app, key, .. } => format!("typed {} in {}", key.name(), app.exe),
             Self::CaretText { app, unit, .. } => format!("caret {} in {}", unit.name(), app.exe),
+            Self::PointerText { app, target, .. } => format!("pointer {} in {}", target.kind(), app.exe),
         }
     }
 }
@@ -285,6 +348,32 @@ mod tests {
         assert_eq!(e.describe(), "caret line in notepad.exe");
         assert!(!format!("{e:?}").contains("secret"));
         assert_eq!(HiddenText("x".into()).as_str(), "x");
+    }
+
+    #[test]
+    fn pointer_text_debug_and_describe_hide_text_and_name() {
+        let at = Instant::now();
+        let text = CoreEvent::PointerText {
+            at,
+            app: app(),
+            target: PointerTarget::Text { unit: PointerUnit::Word, text: HiddenText("secret".into()) },
+            key: 7,
+        };
+        assert_eq!(text.at(), at);
+        assert_eq!(text.describe(), "pointer word in notepad.exe");
+        assert!(!format!("{text:?}").contains("secret"));
+
+        let element = CoreEvent::PointerText {
+            at,
+            app: app(),
+            target: PointerTarget::Element { name: "Private name".into(), role: Role::Button },
+            key: 8,
+        };
+        assert_eq!(element.describe(), "pointer element Button in notepad.exe");
+        let debug = format!("{element:?}");
+        assert!(!debug.contains("Private"), "{debug}");
+        assert!(debug.contains("Button"), "{debug}");
+        assert_eq!(PointerUnit::Line.name(), "line");
     }
 
     #[test]
