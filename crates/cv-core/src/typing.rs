@@ -325,10 +325,28 @@ struct Latest {
 
 #[derive(Debug, Clone, Copy)]
 struct Barrier {
-    /// The stroke that opened it; only later strokes wait.
-    seq: u64,
     at: Instant,
     time_ms: u32,
+}
+
+impl Barrier {
+    /// Whether a read that started at `started` clears it: a focus event stamped at or after the
+    /// key arrived before the read started, or the read started `BARRIER` after the key. Both get
+    /// easier the older the key, so a read that clears a barrier clears every earlier one too.
+    fn cleared_by(&self, started: Instant, events: &VecDeque<WinEvent>) -> bool {
+        events.iter().any(|e| e.at < started && at_or_after(e.time_ms, self.time_ms))
+            || started >= self.at + BARRIER
+    }
+}
+
+/// A stroke waiting in the gate.
+#[derive(Debug)]
+struct Held {
+    stroke: KeyStroke,
+    /// The newest barrier open when it arrived that can hold it (rule 3): opened by any key, or
+    /// for a navigation stroke by a key other than navigation. Cleared by a reading. Every earlier
+    /// barrier clears with it, so waiting for this one is waiting for all of them (B-001).
+    behind: Option<Barrier>,
 }
 
 /// The password gate for typing echo (ADR 0020), run on the focus thread. Every input takes its
@@ -359,17 +377,17 @@ struct Barrier {
 /// `Break`, published just before the next stroke that passes.
 #[derive(Debug, Default)]
 pub struct TypingGate {
-    held: VecDeque<(u64, KeyStroke)>,
-    next_seq: u64,
+    held: VecDeque<Held>,
     /// WinEvents received since the newest reading started.
     events: VecDeque<WinEvent>,
     newest_event: Option<Instant>,
     reading: Option<Latest>,
-    /// The newest barrier: holds every stroke after it but navigation strokes.
+    /// The newest open barrier: a stroke that arrives now, but a navigation stroke, waits for it.
     barrier: Option<Barrier>,
-    /// The newest barrier opened by a key other than a navigation key: holds navigation strokes
-    /// after it (ADR 0021). A navigation stroke's own caret read checks the password flag of the
-    /// element it reads, so a barrier opened by navigation does not hold the next one.
+    /// The newest open barrier opened by a key other than a navigation key: a navigation stroke
+    /// that arrives now waits for it (ADR 0021). A navigation stroke's own caret read checks the
+    /// password flag of the element it reads, so a barrier opened by navigation does not hold the
+    /// next one.
     hard: Option<Barrier>,
     /// Whether a navigation stroke that passes asks for a caret read (`tts_caret_echo`).
     caret_reads: bool,
@@ -418,10 +436,10 @@ impl TypingGate {
 
     /// A key down. A key that can move focus opens a barrier for the strokes after it.
     pub fn stroke(&mut self, stroke: KeyStroke) {
-        let seq = self.next_seq;
-        self.next_seq += 1;
+        // Taken before this stroke's own barrier: a stroke never waits for itself.
+        let behind = if stroke.key.is_navigation() { self.hard } else { self.barrier };
         if stroke.key.is_barrier() {
-            let b = Barrier { seq, at: stroke.at, time_ms: stroke.time_ms };
+            let b = Barrier { at: stroke.at, time_ms: stroke.time_ms };
             self.barrier = Some(b);
             if !stroke.key.is_navigation() {
                 self.hard = Some(b);
@@ -431,7 +449,7 @@ impl TypingGate {
             self.held.pop_front();
             self.mark_dropped();
         }
-        self.held.push_back((seq, stroke));
+        self.held.push_back(Held { stroke, behind });
     }
 
     /// A foreground or focus WinEvent: `at` when the thread received it, `time_ms` its own time
@@ -451,15 +469,16 @@ impl TypingGate {
         }
         // Focus moved after the barrier key and this read saw where to, or no focus event came and
         // this read was made after the barrier's time ran out.
-        let clears = |b: &Barrier| {
-            self.events.iter().any(|e| e.at < started && at_or_after(e.time_ms, b.time_ms))
-                || started >= b.at + BARRIER
+        let events = &self.events;
+        let clear = |b: &mut Option<Barrier>| {
+            if b.is_some_and(|b| b.cleared_by(started, events)) {
+                *b = None;
+            }
         };
-        if self.barrier.as_ref().is_some_and(clears) {
-            self.barrier = None;
-        }
-        if self.hard.as_ref().is_some_and(clears) {
-            self.hard = None;
+        clear(&mut self.barrier);
+        clear(&mut self.hard);
+        for h in &mut self.held {
+            clear(&mut h.behind);
         }
         if self.forced.is_some_and(|f| started >= f) {
             self.forced = None;
@@ -476,9 +495,8 @@ impl TypingGate {
     /// thread just before the call.
     pub fn poll(&mut self, now: Instant, foreground_is_ours: bool) -> GateStep {
         let mut step = GateStep::default();
-        while let Some((seq, front)) = self.held.front() {
-            let (seq, at, time_ms) = (*seq, front.at, front.time_ms);
-            let holding = self.holding(&front.key);
+        while let Some(front) = self.held.front() {
+            let (at, time_ms, behind) = (front.stroke.at, front.stroke.time_ms, front.behind);
             if now < at + HOLD {
                 break;
             }
@@ -487,9 +505,7 @@ impl TypingGate {
                 self.mark_dropped();
                 break;
             }
-            if let Some(b) = holding
-                && b.seq < seq
-            {
+            if let Some(b) = behind {
                 let focus_event = self.events.iter().any(|e| at_or_after(e.time_ms, b.time_ms));
                 if !focus_event && now >= b.at + BARRIER {
                     self.force_read(now, &mut step);
@@ -506,7 +522,7 @@ impl TypingGate {
                 self.force_read(now, &mut step);
                 break;
             }
-            let Some((_, stroke)) = self.held.pop_front() else { break };
+            let Some(Held { stroke, .. }) = self.held.pop_front() else { break };
             match self.reading.as_ref().and_then(|r| r.echo_in.clone()) {
                 Some(app) if !foreground_is_ours => {
                     let key = stroke.key.typed();
@@ -536,20 +552,15 @@ impl TypingGate {
 
     /// When [`poll`](Self::poll) next needs calling with no new input, if ever.
     pub fn next_deadline(&self, now: Instant) -> Option<Instant> {
-        let (seq, front) = self.held.front()?;
-        let hold = front.at + HOLD;
+        let front = self.held.front()?;
+        let hold = front.stroke.at + HOLD;
         if hold > now {
             return Some(hold);
         }
-        let b = self.holding(&front.key).filter(|b| b.seq < *seq)?;
+        let b = front.behind?;
         let focus_event = self.events.iter().any(|e| at_or_after(e.time_ms, b.time_ms));
         let deadline = b.at + BARRIER;
         (self.forced.is_none() && !focus_event && deadline > now).then_some(deadline)
-    }
-
-    /// The barrier that can hold a stroke with this key (rule 3).
-    fn holding(&self, key: &StrokeKey) -> Option<Barrier> {
-        if key.is_navigation() { self.hard } else { self.barrier }
     }
 
     fn force_read(&mut self, now: Instant, step: &mut GateStep) {
@@ -1125,12 +1136,67 @@ mod tests {
     }
 
     #[test]
+    fn a_later_barrier_does_not_free_a_stroke_behind_an_earlier_one() {
+        // B-001's repro: Down's barrier must not replace Enter's for the letter between them.
+        let mut g = caret_gate();
+        g.stroke(stroke(10, StrokeKey::Enter));
+        g.stroke(stroke(20, ch("a")));
+        g.stroke(stroke(30, nav_stroke(30, NavKeyName::Down)));
+        assert_eq!(keys(&g.poll(t(140), false)), [TypedKey::Enter]);
+        assert_eq!(g.next_deadline(t(140)), Some(t(10) + BARRIER));
+        let step = g.poll(t(510), false);
+        assert!(step.read);
+        assert!(step.publish.is_empty());
+        g.reading(t(512), text());
+        let step = g.poll(t(520), false);
+        assert_eq!(keys(&step), [typed("a"), TypedKey::Navigation(down())]);
+        assert_eq!(step.caret, line_read(30));
+    }
+
+    #[test]
+    fn tab_letter_tab_holds_the_letter() {
+        let mut g = gate();
+        g.stroke(stroke(10, StrokeKey::Tab));
+        g.stroke(stroke(20, ch("a")));
+        g.stroke(stroke(30, StrokeKey::Tab));
+        assert_eq!(keys(&g.poll(t(140), false)), [TypedKey::Tab]);
+        assert_eq!(g.next_deadline(t(140)), Some(t(10) + BARRIER));
+        // The first Tab's focus event and a read of a password field: nothing more passes.
+        g.winevent(t(150), BOOT + 15);
+        g.reading(t(160), reading(Some(Password::Yes)));
+        assert!(g.poll(t(200), false).publish.is_empty());
+    }
+
+    #[test]
+    fn each_stroke_waits_only_for_the_newest_barrier_before_it() {
+        let mut g = gate();
+        g.stroke(stroke(10, StrokeKey::Tab));
+        g.stroke(stroke(20, ch("a")));
+        g.stroke(stroke(30, StrokeKey::Tab));
+        g.stroke(stroke(40, ch("b")));
+        // The first Tab's focus event, stamped before the letter: it clears only that barrier.
+        g.winevent(t(50), BOOT + 15);
+        g.reading(t(60), text());
+        assert_eq!(keys(&g.poll(t(150), false)), [TypedKey::Tab, typed("a"), TypedKey::Tab]);
+        assert_eq!(g.next_deadline(t(150)), Some(t(30) + BARRIER));
+        // The second Tab's focus event and its read let the last letter through.
+        g.winevent(t(160), BOOT + 35);
+        g.reading(t(170), text());
+        assert_eq!(keys(&g.poll(t(180), false)), [typed("b")]);
+    }
+
+    #[test]
     fn a_shortcut_and_another_key_pass_as_a_break() {
         let mut g = gate();
         g.stroke(stroke(10, StrokeKey::Shortcut));
         assert_eq!(keys(&g.poll(t(130), false)), [TypedKey::Break]);
         g.stroke(stroke(600, StrokeKey::Other));
-        assert_eq!(keys(&g.poll(t(700), false)), [TypedKey::Break]);
+        // The Shortcut's barrier is still open (no read since): a forced read first (B-001).
+        let step = g.poll(t(700), false);
+        assert!(step.read);
+        assert!(step.publish.is_empty());
+        g.reading(t(702), text());
+        assert_eq!(keys(&g.poll(t(710), false)), [TypedKey::Break]);
     }
 
     #[test]

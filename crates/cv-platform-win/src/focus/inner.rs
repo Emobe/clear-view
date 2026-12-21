@@ -20,7 +20,7 @@ use windows::{
         System::{
             Com::SAFEARRAY,
             Ole::{SafeArrayGetElement, SafeArrayGetLBound, SafeArrayGetUBound},
-            Variant::{VARENUM, VARIANT, VT_ARRAY, VT_I4},
+            Variant::{VARENUM, VARIANT, VT_ARRAY, VT_I4, VariantClear},
         },
         UI::{
             Accessibility::{IUIAutomation, IUIAutomationElement, IUIAutomationElement9, UIA_RuntimeIdPropertyId},
@@ -168,8 +168,16 @@ fn normalize(requests: &Requests, focused: &IUIAutomationElement, fg: HWND) -> R
 
 /// The cached runtime id: a `SAFEARRAY` of `i32`. `None` when it is not there or not that shape.
 fn runtime_id(element: &IUIAutomationElement) -> Option<Vec<i32>> {
-    let variant = unsafe { element.GetCachedPropertyValue(UIA_RuntimeIdPropertyId) }.ok()?;
-    int_array(&variant)
+    let mut variant = unsafe { element.GetCachedPropertyValue(UIA_RuntimeIdPropertyId) }.ok()?;
+    take_int_array(&mut variant)
+}
+
+/// The variant's `i32` array, then `VariantClear` whatever its shape (B-002). The Win32 `VARIANT`
+/// of windows 0.62 has no `Drop`, so without the clear the `SAFEARRAY` it owns is never freed.
+fn take_int_array(variant: &mut VARIANT) -> Option<Vec<i32>> {
+    let id = int_array(variant);
+    let _ = unsafe { VariantClear(variant) };
+    id
 }
 
 fn int_array(variant: &VARIANT) -> Option<Vec<i32>> {
@@ -190,4 +198,52 @@ fn int_array(variant: &VARIANT) -> Option<Vec<i32>> {
         out.push(value);
     }
     Some(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use windows::Win32::System::{
+        Ole::{SafeArrayCreateVector, SafeArrayPutElement},
+        Variant::VT_EMPTY,
+    };
+
+    use super::*;
+
+    fn vt(variant: &VARIANT) -> VARENUM {
+        unsafe { variant.Anonymous.Anonymous.vt }
+    }
+
+    #[test]
+    fn take_int_array_reads_and_clears() {
+        let values = [42i32, 1, 2];
+        let array = unsafe { SafeArrayCreateVector(VT_I4, 0, values.len() as u32) };
+        assert!(!array.is_null());
+        for (i, value) in values.iter().enumerate() {
+            let index = i as i32;
+            unsafe { SafeArrayPutElement(array, &index, (value as *const i32).cast()) }.unwrap();
+        }
+        let mut variant = VARIANT::default();
+        unsafe {
+            let inner = &mut *variant.Anonymous.Anonymous;
+            inner.vt = VARENUM(VT_ARRAY.0 | VT_I4.0);
+            inner.Anonymous.parray = array;
+        }
+
+        assert_eq!(take_int_array(&mut variant), Some(values.to_vec()));
+        // VariantClear frees the array and leaves VT_EMPTY.
+        assert_eq!(vt(&variant), VT_EMPTY);
+    }
+
+    #[test]
+    fn take_int_array_wrong_shape_is_none_and_cleared() {
+        let mut variant = VARIANT::default();
+        unsafe {
+            let inner = &mut *variant.Anonymous.Anonymous;
+            inner.vt = VT_I4;
+            inner.Anonymous.lVal = 7;
+        }
+
+        assert_eq!(take_int_array(&mut variant), None);
+        assert_eq!(vt(&variant), VT_EMPTY);
+    }
 }
