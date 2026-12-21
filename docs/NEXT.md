@@ -1,8 +1,8 @@
 # Next
 
-State: ready
+State: in-progress
 Item: 10.4c cv-platform-win and app: `classify` keeps Ctrl and Shift on navigation keys, `chars_wanted` and `nav_wanted`, the caret text read on the focus thread (same-call `IsPassword`, editable text only, same app, `isActive`), the `[focus]` line without text, the panel checkbox (ADR 0021).
-Branch: none
+Branch: step/10.4c-caret-echo-platform
 ADR: 0021
 Last approved: 10.4b, step/10.4b-caret-echo-core, 2026-12-21
 Stacking: off
