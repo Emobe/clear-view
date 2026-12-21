@@ -21,8 +21,8 @@ use std::time::{Duration, Instant};
 
 use cv_core::voice::{SpeechState, SpeechStatus, VoiceChoice, VoiceId, choose_voice};
 use cv_core::{
-    CoreEvent, EventHub, FocusMemory, ReadCommand, SharedState, SpeechOp, SpeechQueue, SpeechSettings,
-    TypingEcho, TypingEchoMode, Utterance, utterances_for,
+    CoreEvent, EventHub, FocusMemory, MouseEchoMode, PointerEcho, ReadCommand, SharedState, SpeechOp, SpeechQueue,
+    SpeechSettings, TypingEcho, TypingEchoMode, Utterance, Verbosity, utterances_for,
 };
 use windows::Win32::Foundation::WAIT_FAILED;
 use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx, CoUninitialize};
@@ -204,6 +204,8 @@ fn run_thread(
             queue: SpeechQueue::new(),
             memory: FocusMemory::new(),
             echo: TypingEcho::new(),
+            pointer: PointerEcho::new(),
+            mouse_mode: None,
             engines: None,
             gave_up: false,
             publisher,
@@ -276,6 +278,11 @@ struct Speaker {
     memory: FocusMemory,
     /// The current word and dead key for typing echo (ADR 0020). Cleared when speech goes off.
     echo: TypingEcho,
+    /// Mouse echo's last spoken key (ADR 0022). Reset when the mode changes or speech goes on.
+    pointer: PointerEcho,
+    /// The mouse echo mode `pointer` was last used with. None while speech is off, so turning
+    /// speech on resets it.
+    mouse_mode: Option<MouseEchoMode>,
     /// None while speech is off.
     engines: Option<Engines>,
     /// Speech is on but the engines could not start; not retried until it is turned off and on.
@@ -336,11 +343,15 @@ impl Speaker {
             }
         }
         if self.engines.is_some() {
-            let (verbosity, echo_mode, caret_echo) = {
+            let (verbosity, echo_mode, caret_echo, mouse_mode) = {
                 let s = self.state.read();
-                (s.tts_verbosity, s.tts_typing_echo, s.tts_caret_echo)
+                (s.tts_verbosity, s.tts_typing_echo, s.tts_caret_echo, s.tts_mouse_echo)
             };
             let settings = SpeechSettings { enabled: true, verbosity, caret_echo };
+            if self.mouse_mode != Some(mouse_mode) {
+                self.mouse_mode = Some(mouse_mode);
+                self.pointer.reset();
+            }
             for event in &events {
                 // Every event reaches the echo, also a late one: a late focus change still ends
                 // the word. Only what the queue accepts is spoken.
@@ -350,6 +361,12 @@ impl Speaker {
                 }
                 if !items.is_empty() {
                     let ops = self.queue.push_batch(now, items);
+                    self.run_ops(now, ops);
+                }
+                // After the pushes above, so foreground speech from this same pass blocks it.
+                let blocked = self.queue.pointer_blocked();
+                if let Some(item) = pointer_utterance(&mut self.pointer, event, mouse_mode, verbosity, blocked) {
+                    let ops = self.queue.push_batch(now, vec![item]);
                     self.run_ops(now, ops);
                 }
             }
@@ -374,6 +391,8 @@ impl Speaker {
                 self.log.line(format_args!("speech off"));
                 self.memory.clear();
                 self.echo.clear();
+                self.pointer.reset();
+                self.mouse_mode = None;
                 let ops = self.queue.silence(now);
                 self.run_ops(now, ops);
                 self.stop_engines();
@@ -572,6 +591,22 @@ fn event_utterances(
     items
 }
 
+/// What a `PointerText` event says (ADR 0022): nothing while mouse echo is off (an event read
+/// before it was switched off), else `PointerEcho`'s answer, which skips a repeat of what was last
+/// spoken and anything that arrives while foreground speech or reading is active (`blocked`).
+fn pointer_utterance(
+    echo: &mut PointerEcho,
+    event: &CoreEvent,
+    mode: MouseEchoMode,
+    verbosity: Verbosity,
+    blocked: bool,
+) -> Option<Utterance> {
+    if mode == MouseEchoMode::Off {
+        return None;
+    }
+    echo.utterance(event, verbosity, blocked)
+}
+
 /// How long the thread may sleep: until the queue's next expiry, the synthesis timeout or the
 /// next poll while speaking, whichever comes first. None means until something signals.
 fn wait_timeout(
@@ -613,6 +648,42 @@ mod tests {
 
     fn texts(items: &[Utterance]) -> Vec<(cv_core::Kind, &str)> {
         items.iter().map(|u| (u.kind, u.text.as_str())).collect()
+    }
+
+    fn pointer_word(word: &str, key: u64) -> CoreEvent {
+        use cv_core::{HiddenText, PointerTarget, PointerUnit};
+        CoreEvent::PointerText {
+            at: Instant::now(),
+            app: cv_core::AppId { pid: 1, exe: "notepad.exe".into() },
+            target: PointerTarget::Text { unit: PointerUnit::Word, text: HiddenText(word.into()) },
+            key,
+        }
+    }
+
+    #[test]
+    fn pointer_text_is_dropped_while_mouse_echo_is_off() {
+        let mut echo = PointerEcho::new();
+        let event = pointer_word("hello", 1);
+        let v = Verbosity::default();
+        assert!(pointer_utterance(&mut echo, &event, MouseEchoMode::Off, v, false).is_none());
+        // Not recorded: the same word speaks once mouse echo is on.
+        let spoken = pointer_utterance(&mut echo, &event, MouseEchoMode::Word, v, false).expect("spoken");
+        assert_eq!((spoken.kind, spoken.text.as_str()), (cv_core::Kind::Pointer, "hello"));
+        assert!(pointer_utterance(&mut echo, &event, MouseEchoMode::Word, v, false).is_none(), "a repeat");
+    }
+
+    #[test]
+    fn pointer_text_is_blocked_behind_focus_speech_in_the_same_pass() {
+        let now = Instant::now();
+        let mut queue = SpeechQueue::new();
+        let _ = queue.push_batch(now, vec![Utterance::new(cv_core::Kind::Focus, "Save, button")]);
+        let mut echo = PointerEcho::new();
+        let event = pointer_word("hello", 1);
+        let v = Verbosity::default();
+        assert!(pointer_utterance(&mut echo, &event, MouseEchoMode::Word, v, queue.pointer_blocked()).is_none());
+        // Once foreground speech is silenced, the same word speaks on the next rest over it.
+        let _ = queue.silence(now);
+        assert!(pointer_utterance(&mut echo, &event, MouseEchoMode::Word, v, queue.pointer_blocked()).is_some());
     }
 
     #[test]
