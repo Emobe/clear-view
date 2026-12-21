@@ -6,7 +6,7 @@
 //! with bit 2 set, so the foreground app's dead keys and Alt+numpad entry are not disturbed.
 //! Nothing here logs a character.
 
-use cv_core::StrokeKey;
+use cv_core::{NavKey, NavKeyName, StrokeKey};
 use windows::Win32::UI::{
     Input::KeyboardAndMouse::{
         GetAsyncKeyState, GetKeyState, GetKeyboardLayout, HKL, ToUnicodeEx, VIRTUAL_KEY, VK_BACK,
@@ -182,13 +182,9 @@ pub(crate) fn classify(key: u16, mods: Mods, translate: impl FnOnce() -> Transla
         k if k == vk(VK_RETURN) => Some(StrokeKey::Enter),
         k if k == vk(VK_TAB) => Some(StrokeKey::Tab),
         k if k == vk(VK_ESCAPE) => Some(StrokeKey::Escape),
-        k if [VK_LEFT, VK_RIGHT, VK_UP, VK_DOWN, VK_HOME, VK_END, VK_PRIOR, VK_NEXT]
-            .iter()
-            .any(|n| vk(*n) == k) =>
-        {
-            Some(StrokeKey::Navigation)
-        }
-        _ => None,
+        // Ctrl and Shift are not kept yet: Ctrl makes a shortcut above, and 10.4c adds both
+        // (ADR 0021). Nothing reads the caret until then.
+        k => nav_key(k).map(|key| StrokeKey::Navigation(NavKey::new(key))),
     };
     if named.is_some() {
         return named;
@@ -199,6 +195,22 @@ pub(crate) fn classify(key: u16, mods: Mods, translate: impl FnOnce() -> Transla
         _ if alt_gr => StrokeKey::Shortcut,
         _ => StrokeKey::Other,
     })
+}
+
+/// The navigation key a virtual key is, if any.
+fn nav_key(key: u16) -> Option<NavKeyName> {
+    [
+        (VK_LEFT, NavKeyName::Left),
+        (VK_RIGHT, NavKeyName::Right),
+        (VK_UP, NavKeyName::Up),
+        (VK_DOWN, NavKeyName::Down),
+        (VK_HOME, NavKeyName::Home),
+        (VK_END, NavKeyName::End),
+        (VK_PRIOR, NavKeyName::PageUp),
+        (VK_NEXT, NavKeyName::PageDown),
+    ]
+    .into_iter()
+    .find_map(|(v, name)| (vk(v) == key).then_some(name))
 }
 
 /// `ToUnicodeEx` bit 2: "keyboard state is not changed" (Windows 10 1607 and later). Never called
@@ -379,8 +391,18 @@ mod tests {
         assert_eq!(classify(vk(VK_RETURN), shift, untranslated), Some(StrokeKey::Enter));
         assert_eq!(classify(vk(VK_TAB), shift, untranslated), Some(StrokeKey::Tab));
         assert_eq!(classify(vk(VK_ESCAPE), shift, untranslated), Some(StrokeKey::Escape));
-        for key in [VK_LEFT, VK_RIGHT, VK_UP, VK_DOWN, VK_HOME, VK_END, VK_PRIOR, VK_NEXT] {
-            assert_eq!(classify(vk(key), shift, untranslated), Some(StrokeKey::Navigation), "{key:?}");
+        for (key, name) in [
+            (VK_LEFT, NavKeyName::Left),
+            (VK_RIGHT, NavKeyName::Right),
+            (VK_UP, NavKeyName::Up),
+            (VK_DOWN, NavKeyName::Down),
+            (VK_HOME, NavKeyName::Home),
+            (VK_END, NavKeyName::End),
+            (VK_PRIOR, NavKeyName::PageUp),
+            (VK_NEXT, NavKeyName::PageDown),
+        ] {
+            let want = Some(StrokeKey::Navigation(NavKey::new(name)));
+            assert_eq!(classify(vk(key), shift, untranslated), want, "{key:?}");
         }
     }
 

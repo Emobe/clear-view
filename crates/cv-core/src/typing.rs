@@ -36,6 +36,70 @@ const EVENTS_MAX: usize = 64;
 
 // ── Keys ─────────────────────────────────────────────────────────────────────────────────────
 
+/// The eight navigation keys (ADR 0021). The numpad's with Num Lock off count as the same keys.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NavKeyName {
+    Left,
+    Right,
+    Up,
+    Down,
+    Home,
+    End,
+    PageUp,
+    PageDown,
+}
+
+/// A navigation key with the Ctrl and Shift it was pressed with (ADR 0021). With Alt or the
+/// Windows key it is a `Shortcut` instead.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NavKey {
+    pub key: NavKeyName,
+    pub ctrl: bool,
+    pub shift: bool,
+}
+
+/// What a caret move speaks: UI Automation's text unit of the same name (ADR 0021).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CaretUnit {
+    Character,
+    Word,
+    Line,
+}
+
+impl CaretUnit {
+    /// For logs.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Character => "character",
+            Self::Word => "word",
+            Self::Line => "line",
+        }
+    }
+}
+
+impl NavKey {
+    pub fn new(key: NavKeyName) -> Self {
+        Self { key, ctrl: false, shift: false }
+    }
+
+    /// What moving the caret with this key speaks (ADR 0021's table): `None` for nothing. Shift
+    /// variants select, and selection speech is not in 10.4. Ctrl+Page Up and Ctrl+Page Down are
+    /// not in the table (browsers switch tabs with them) and speak nothing.
+    pub fn unit(self) -> Option<CaretUnit> {
+        use NavKeyName::*;
+        if self.shift {
+            return None;
+        }
+        match (self.ctrl, self.key) {
+            (false, Left | Right | Home | End) => Some(CaretUnit::Character),
+            (false, Up | Down | PageUp | PageDown) => Some(CaretUnit::Line),
+            (true, Left | Right) => Some(CaretUnit::Word),
+            (true, Up | Down | Home | End) => Some(CaretUnit::Line),
+            (true, PageUp | PageDown) => None,
+        }
+    }
+}
+
 /// One key down, as the platform translated it. Shift, Ctrl, Alt, the Windows key and the locking
 /// keys pressed alone make no stroke.
 #[derive(Clone, PartialEq, Eq)]
@@ -49,8 +113,8 @@ pub enum StrokeKey {
     Enter,
     Tab,
     Escape,
-    /// Arrows, Home, End, Page Up, Page Down.
-    Navigation,
+    /// Arrows, Home, End, Page Up, Page Down, alone or with Ctrl and Shift (ADR 0021).
+    Navigation(NavKey),
     /// A key with the Windows key, Alt or Ctrl down (not AltGr), or an AltGr key that typed nothing.
     Shortcut,
     /// Function keys, Print Screen, Pause, the Application key.
@@ -64,6 +128,10 @@ impl StrokeKey {
         !matches!(self, Self::Char(_) | Self::Dead(_) | Self::Backspace | Self::Delete)
     }
 
+    pub fn is_navigation(&self) -> bool {
+        matches!(self, Self::Navigation(_))
+    }
+
     fn typed(self) -> TypedKey {
         match self {
             Self::Char(s) => TypedKey::Char(s),
@@ -73,7 +141,7 @@ impl StrokeKey {
             Self::Enter => TypedKey::Enter,
             Self::Tab => TypedKey::Tab,
             Self::Escape => TypedKey::Escape,
-            Self::Navigation => TypedKey::Navigation,
+            Self::Navigation(k) => TypedKey::Navigation(k),
             Self::Shortcut | Self::Other => TypedKey::Break,
         }
     }
@@ -90,7 +158,7 @@ impl fmt::Debug for StrokeKey {
             Self::Enter => "Enter",
             Self::Tab => "Tab",
             Self::Escape => "Escape",
-            Self::Navigation => "Navigation",
+            Self::Navigation(_) => "Navigation",
             Self::Shortcut => "Shortcut",
             Self::Other => "Other",
         })
@@ -118,7 +186,8 @@ pub enum TypedKey {
     Enter,
     Tab,
     Escape,
-    Navigation,
+    /// A navigation key: clears the word, and its caret move may be spoken (ADR 0021).
+    Navigation(NavKey),
     /// A shortcut or another non-text key, or a run of dropped strokes: ends the word.
     Break,
 }
@@ -134,7 +203,7 @@ impl TypedKey {
             Self::Enter => "enter",
             Self::Tab => "tab",
             Self::Escape => "escape",
-            Self::Navigation => "navigation",
+            Self::Navigation(_) => "navigation",
             Self::Break => "break",
         }
     }
@@ -151,7 +220,7 @@ impl fmt::Debug for TypedKey {
             Self::Enter => "Enter",
             Self::Tab => "Tab",
             Self::Escape => "Escape",
-            Self::Navigation => "Navigation",
+            Self::Navigation(_) => "Navigation",
             Self::Break => "Break",
         })
     }
@@ -224,6 +293,21 @@ pub struct GateStep {
     /// Read the focused control now, as on a focus event, and pass the reading to
     /// [`TypingGate::reading`]. A forced read always gives a reading, `None` control included.
     pub read: bool,
+    /// Read the text at the caret (ADR 0021): the last navigation stroke let through in this poll
+    /// whose key speaks a unit, while caret reads are on. A read gives the caret where it is now,
+    /// so earlier strokes in the same poll would speak the same place.
+    pub caret: Option<CaretRead>,
+}
+
+/// A caret text read the gate asks for (ADR 0021). The read checks the element's own password
+/// flag, type and process again before anything is published.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CaretRead {
+    /// When the navigation key was received.
+    pub at: Instant,
+    /// The app the stroke was let through for.
+    pub app: AppId,
+    pub unit: CaretUnit,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -264,7 +348,8 @@ struct Barrier {
 /// 2. No WinEvent stamped at or after it has arrived since the newest reading started. If one has,
 ///    every held stroke is dropped: focus may have moved to a password field before the app
 ///    handled the key.
-/// 3. No barrier opened by an earlier stroke is open.
+/// 3. No barrier opened by an earlier stroke is open. A navigation stroke is held only by a
+///    barrier that a key other than a navigation key opened (ADR 0021).
 /// 4. The newest reading started after the newest WinEvent and is younger than [`READING_MAX`].
 ///    With no reading, or a stale one, a read is forced.
 /// 5. That reading has a control whose password flag is `No`, in an app not on [`NO_ECHO`].
@@ -280,7 +365,14 @@ pub struct TypingGate {
     events: VecDeque<WinEvent>,
     newest_event: Option<Instant>,
     reading: Option<Latest>,
+    /// The newest barrier: holds every stroke after it but navigation strokes.
     barrier: Option<Barrier>,
+    /// The newest barrier opened by a key other than a navigation key: holds navigation strokes
+    /// after it (ADR 0021). A navigation stroke's own caret read checks the password flag of the
+    /// element it reads, so a barrier opened by navigation does not hold the next one.
+    hard: Option<Barrier>,
+    /// Whether a navigation stroke that passes asks for a caret read (`tts_caret_echo`).
+    caret_reads: bool,
     /// A forced read was asked for at this time and its reading has not arrived.
     forced: Option<Instant>,
     /// Strokes were dropped since the last one that passed.
@@ -300,9 +392,17 @@ impl TypingGate {
         Self::default()
     }
 
-    /// Forgets everything held and seen.
+    /// Forgets everything held and seen. Keeps whether caret reads are on.
     pub fn reset(&mut self) {
+        let caret_reads = self.caret_reads;
         *self = Self::default();
+        self.caret_reads = caret_reads;
+    }
+
+    /// Whether navigation strokes that pass ask for a caret read (ADR 0021: while
+    /// `tts_caret_echo` is on). Off at first. With it off they still pass, to clear the word.
+    pub fn set_caret_reads(&mut self, on: bool) {
+        self.caret_reads = on;
     }
 
     /// Whether any stroke was dropped since the last call, for a log line that says so without a
@@ -321,7 +421,11 @@ impl TypingGate {
         let seq = self.next_seq;
         self.next_seq += 1;
         if stroke.key.is_barrier() {
-            self.barrier = Some(Barrier { seq, at: stroke.at, time_ms: stroke.time_ms });
+            let b = Barrier { seq, at: stroke.at, time_ms: stroke.time_ms };
+            self.barrier = Some(b);
+            if !stroke.key.is_navigation() {
+                self.hard = Some(b);
+            }
         }
         if self.held.len() == HELD_MAX {
             self.held.pop_front();
@@ -345,13 +449,17 @@ impl TypingGate {
         if self.reading.as_ref().is_some_and(|r| r.started > started) {
             return;
         }
-        if let Some(b) = self.barrier {
-            // Focus moved after the barrier key and this read saw where to, or no focus event came
-            // and this read was made after the barrier's time ran out.
-            let moved = self.events.iter().any(|e| e.at < started && at_or_after(e.time_ms, b.time_ms));
-            if moved || started >= b.at + BARRIER {
-                self.barrier = None;
-            }
+        // Focus moved after the barrier key and this read saw where to, or no focus event came and
+        // this read was made after the barrier's time ran out.
+        let clears = |b: &Barrier| {
+            self.events.iter().any(|e| e.at < started && at_or_after(e.time_ms, b.time_ms))
+                || started >= b.at + BARRIER
+        };
+        if self.barrier.as_ref().is_some_and(clears) {
+            self.barrier = None;
+        }
+        if self.hard.as_ref().is_some_and(clears) {
+            self.hard = None;
         }
         if self.forced.is_some_and(|f| started >= f) {
             self.forced = None;
@@ -370,6 +478,7 @@ impl TypingGate {
         let mut step = GateStep::default();
         while let Some((seq, front)) = self.held.front() {
             let (seq, at, time_ms) = (*seq, front.at, front.time_ms);
+            let holding = self.holding(&front.key);
             if now < at + HOLD {
                 break;
             }
@@ -378,7 +487,7 @@ impl TypingGate {
                 self.mark_dropped();
                 break;
             }
-            if let Some(b) = self.barrier
+            if let Some(b) = holding
                 && b.seq < seq
             {
                 let focus_event = self.events.iter().any(|e| at_or_after(e.time_ms, b.time_ms));
@@ -411,6 +520,12 @@ impl TypingGate {
                             continue;
                         }
                     }
+                    if let TypedKey::Navigation(nav) = &key
+                        && self.caret_reads
+                        && let Some(unit) = nav.unit()
+                    {
+                        step.caret = Some(CaretRead { at: stroke.at, app: app.clone(), unit });
+                    }
                     step.publish.push(CoreEvent::KeyTyped { at: stroke.at, app, key });
                 }
                 _ => self.mark_dropped(),
@@ -426,10 +541,15 @@ impl TypingGate {
         if hold > now {
             return Some(hold);
         }
-        let b = self.barrier.filter(|b| b.seq < *seq)?;
+        let b = self.holding(&front.key).filter(|b| b.seq < *seq)?;
         let focus_event = self.events.iter().any(|e| at_or_after(e.time_ms, b.time_ms));
         let deadline = b.at + BARRIER;
         (self.forced.is_none() && !focus_event && deadline > now).then_some(deadline)
+    }
+
+    /// The barrier that can hold a stroke with this key (rule 3).
+    fn holding(&self, key: &StrokeKey) -> Option<Barrier> {
+        if key.is_navigation() { self.hard } else { self.barrier }
     }
 
     fn force_read(&mut self, now: Instant, step: &mut GateStep) {
@@ -660,7 +780,7 @@ impl TypingEcho {
                 Part { spoken: Some(wording::ENTER.to_string()), word: self.finish() }.say(mode)
             }
             TypedKey::Tab => Part { spoken: None, word: self.finish() }.say(mode),
-            TypedKey::Escape | TypedKey::Navigation | TypedKey::Break => {
+            TypedKey::Escape | TypedKey::Navigation(_) | TypedKey::Break => {
                 self.word.clear();
                 None
             }
@@ -784,6 +904,10 @@ mod tests {
 
     fn typed(s: &str) -> TypedKey {
         TypedKey::Char(s.into())
+    }
+
+    fn down() -> NavKey {
+        NavKey::new(NavKeyName::Down)
     }
 
     // ── The gate ──
@@ -1107,12 +1231,226 @@ mod tests {
             StrokeKey::Enter,
             StrokeKey::Tab,
             StrokeKey::Escape,
-            StrokeKey::Navigation,
+            StrokeKey::Navigation(down()),
             StrokeKey::Shortcut,
             StrokeKey::Other,
         ] {
             assert!(k.is_barrier(), "{k:?}");
         }
+    }
+
+    // ── Navigation strokes and caret reads (ADR 0021) ──
+
+    fn nav_stroke(ms: u64, key: NavKeyName) -> StrokeKey {
+        let _ = ms;
+        StrokeKey::Navigation(NavKey::new(key))
+    }
+
+    /// A gate with a fresh text-field reading at `t(0)` and caret reads on.
+    fn caret_gate() -> TypingGate {
+        let mut g = gate();
+        g.set_caret_reads(true);
+        g
+    }
+
+    fn line_read(ms: u64) -> Option<CaretRead> {
+        Some(CaretRead { at: t(ms), app: notepad(), unit: CaretUnit::Line })
+    }
+
+    #[test]
+    fn down_held_each_release_asks_a_read_without_the_barrier() {
+        let mut g = caret_gate();
+        g.stroke(stroke(10, nav_stroke(10, NavKeyName::Down)));
+        let step = g.poll(t(110), false);
+        assert_eq!(keys(&step), [TypedKey::Navigation(down())]);
+        assert_eq!(step.caret, line_read(10));
+        // Key repeat: the next Down is not held behind the first one's barrier.
+        g.stroke(stroke(40, nav_stroke(40, NavKeyName::Down)));
+        let step = g.poll(t(140), false);
+        assert_eq!(keys(&step), [TypedKey::Navigation(down())]);
+        assert_eq!(step.caret, line_read(40));
+        assert!(!step.read);
+        g.stroke(stroke(70, nav_stroke(70, NavKeyName::Down)));
+        assert_eq!(g.next_deadline(t(140)), Some(t(70) + HOLD));
+        assert_eq!(g.poll(t(170), false).caret, line_read(70));
+    }
+
+    #[test]
+    fn tab_then_down_is_still_held() {
+        let mut g = caret_gate();
+        g.stroke(stroke(10, StrokeKey::Tab));
+        g.stroke(stroke(20, nav_stroke(20, NavKeyName::Down)));
+        let step = g.poll(t(130), false);
+        assert_eq!(keys(&step), [TypedKey::Tab]);
+        assert_eq!(step.caret, None);
+        assert_eq!(g.next_deadline(t(130)), Some(t(10) + BARRIER));
+        // The Tab's focus event and a read of the new field let it through.
+        g.winevent(t(140), BOOT + 15);
+        g.reading(t(150), text());
+        let step = g.poll(t(160), false);
+        assert_eq!(keys(&step), [TypedKey::Navigation(down())]);
+        assert_eq!(step.caret, line_read(20));
+    }
+
+    #[test]
+    fn tab_then_down_into_a_password_field_asks_no_read() {
+        let mut g = caret_gate();
+        g.stroke(stroke(10, StrokeKey::Tab));
+        g.stroke(stroke(20, nav_stroke(20, NavKeyName::Down)));
+        g.poll(t(130), false);
+        g.winevent(t(140), BOOT + 15);
+        g.reading(t(150), reading(Some(Password::Yes)));
+        let step = g.poll(t(160), false);
+        assert!(step.publish.is_empty());
+        assert_eq!(step.caret, None);
+    }
+
+    #[test]
+    fn a_letter_after_down_still_waits() {
+        let mut g = caret_gate();
+        g.stroke(stroke(10, nav_stroke(10, NavKeyName::Down)));
+        g.stroke(stroke(20, ch("a")));
+        assert_eq!(keys(&g.poll(t(130), false)), [TypedKey::Navigation(down())]);
+        assert_eq!(g.next_deadline(t(130)), Some(t(10) + BARRIER));
+        assert!(g.poll(t(510), false).read);
+        g.reading(t(512), text());
+        assert_eq!(keys(&g.poll(t(520), false)), [typed("a")]);
+    }
+
+    #[test]
+    fn nav_behind_a_held_char_waits_in_order() {
+        let mut g = TypingGate::new();
+        g.set_caret_reads(true);
+        g.stroke(stroke(10, ch("a")));
+        g.stroke(stroke(20, nav_stroke(20, NavKeyName::Down)));
+        // No reading yet: the letter waits for a forced read, and the Down waits behind it.
+        let step = g.poll(t(130), false);
+        assert!(step.read);
+        assert!(step.publish.is_empty());
+        assert_eq!(step.caret, None);
+        g.reading(t(135), text());
+        let step = g.poll(t(140), false);
+        assert_eq!(keys(&step), [typed("a"), TypedKey::Navigation(down())]);
+        assert_eq!(step.caret, line_read(20));
+    }
+
+    #[test]
+    fn only_the_last_read_request_per_poll() {
+        let mut g = caret_gate();
+        g.stroke(stroke(10, nav_stroke(10, NavKeyName::Down)));
+        g.stroke(stroke(20, nav_stroke(20, NavKeyName::Right)));
+        g.stroke(stroke(30, nav_stroke(30, NavKeyName::Down)));
+        let step = g.poll(t(200), false);
+        assert_eq!(step.publish.len(), 3);
+        assert_eq!(step.caret, line_read(30));
+        // A Shift key last asks for nothing itself, and does not bring back an earlier one: the
+        // caret is no longer where that read would have spoken.
+        g.stroke(stroke(300, nav_stroke(300, NavKeyName::Right)));
+        let shift = NavKey { key: NavKeyName::Right, ctrl: false, shift: true };
+        g.stroke(stroke(310, StrokeKey::Navigation(shift)));
+        let step = g.poll(t(500), false);
+        assert_eq!(step.caret, Some(CaretRead { at: t(300), app: notepad(), unit: CaretUnit::Character }));
+    }
+
+    #[test]
+    fn password_or_cant_tell_makes_no_request() {
+        for p in [Some(Password::Yes), Some(Password::CantTell), None] {
+            let mut g = TypingGate::new();
+            g.set_caret_reads(true);
+            g.reading(t(0), reading(p));
+            g.stroke(stroke(10, nav_stroke(10, NavKeyName::Down)));
+            let step = g.poll(t(200), false);
+            assert!(step.publish.is_empty(), "{p:?}");
+            assert_eq!(step.caret, None, "{p:?}");
+        }
+    }
+
+    #[test]
+    fn no_request_in_a_no_echo_app_or_our_own_window() {
+        let terminal = AppId { pid: 9, exe: "WindowsTerminal.exe".into() };
+        let mut g = TypingGate::new();
+        g.set_caret_reads(true);
+        g.reading(t(0), GateReading { app: Some(terminal), class: String::new(), password: Some(Password::No) });
+        g.stroke(stroke(10, nav_stroke(10, NavKeyName::Down)));
+        assert_eq!(g.poll(t(200), false).caret, None);
+
+        let mut g = caret_gate();
+        g.stroke(stroke(10, nav_stroke(10, NavKeyName::Down)));
+        assert_eq!(g.poll(t(200), true).caret, None);
+    }
+
+    #[test]
+    fn no_request_while_caret_reads_off_but_the_key_still_passes() {
+        let mut g = gate();
+        g.stroke(stroke(10, nav_stroke(10, NavKeyName::Down)));
+        let step = g.poll(t(200), false);
+        assert_eq!(keys(&step), [TypedKey::Navigation(down())]);
+        assert_eq!(step.caret, None);
+    }
+
+    #[test]
+    fn no_request_for_a_shift_key() {
+        let mut g = caret_gate();
+        let shift_down = NavKey { key: NavKeyName::Down, ctrl: false, shift: true };
+        g.stroke(stroke(10, StrokeKey::Navigation(shift_down)));
+        let step = g.poll(t(200), false);
+        assert_eq!(keys(&step), [TypedKey::Navigation(shift_down)]);
+        assert_eq!(step.caret, None);
+    }
+
+    #[test]
+    fn reset_keeps_caret_reads_on() {
+        let mut g = caret_gate();
+        g.reset();
+        g.reading(t(0), text());
+        g.stroke(stroke(10, nav_stroke(10, NavKeyName::Down)));
+        assert_eq!(g.poll(t(200), false).caret, line_read(10));
+    }
+
+    // ── The unit table (ADR 0021) ──
+
+    fn nav(key: NavKeyName, ctrl: bool, shift: bool) -> NavKey {
+        NavKey { key, ctrl, shift }
+    }
+
+    #[test]
+    fn nav_unit_table_every_row() {
+        use CaretUnit::*;
+        use NavKeyName::*;
+        let rows = [
+            (Left, false, Some(Character)),
+            (Right, false, Some(Character)),
+            (Home, false, Some(Character)),
+            (End, false, Some(Character)),
+            (Up, false, Some(Line)),
+            (Down, false, Some(Line)),
+            (PageUp, false, Some(Line)),
+            (PageDown, false, Some(Line)),
+            (Left, true, Some(Word)),
+            (Right, true, Some(Word)),
+            (Up, true, Some(Line)),
+            (Down, true, Some(Line)),
+            (Home, true, Some(Line)),
+            (End, true, Some(Line)),
+        ];
+        for (key, ctrl, unit) in rows {
+            assert_eq!(nav(key, ctrl, false).unit(), unit, "{key:?} ctrl {ctrl}");
+        }
+    }
+
+    #[test]
+    fn shift_and_ctrl_shift_speak_nothing() {
+        use NavKeyName::*;
+        for key in [Left, Right, Up, Down, Home, End, PageUp, PageDown] {
+            assert_eq!(nav(key, false, true).unit(), None, "Shift+{key:?}");
+            assert_eq!(nav(key, true, true).unit(), None, "Ctrl+Shift+{key:?}");
+        }
+    }
+
+    #[test]
+    fn ctrl_page_up_down_speak_nothing() {
+        assert_eq!(nav(NavKeyName::PageUp, true, false).unit(), None);
+        assert_eq!(nav(NavKeyName::PageDown, true, false).unit(), None);
     }
 
     // ── What gets spoken ──
@@ -1180,7 +1518,7 @@ mod tests {
         keys.push(TypedKey::Backspace);
         assert_eq!(say(&mut e, &keys)[2], "backspace");
         let mut keys = chars("a");
-        keys.extend([TypedKey::Navigation, TypedKey::Backspace]);
+        keys.extend([TypedKey::Navigation(down()), TypedKey::Backspace]);
         assert_eq!(say(&mut e, &keys), ["a", "", "backspace"]);
     }
 
@@ -1211,7 +1549,7 @@ mod tests {
                     TypedKey::Enter,
                     TypedKey::Tab,
                     TypedKey::Escape,
-                    TypedKey::Navigation,
+                    TypedKey::Navigation(down()),
                     TypedKey::Break,
                 ]
             ),
@@ -1335,7 +1673,7 @@ mod tests {
 
     #[test]
     fn escape_navigation_and_breaks_clear_the_word_unsaid() {
-        for k in [TypedKey::Escape, TypedKey::Navigation, TypedKey::Break] {
+        for k in [TypedKey::Escape, TypedKey::Navigation(down()), TypedKey::Break] {
             let mut e = TypingEcho::new();
             let mut keys = chars("ab");
             keys.push(k.clone());

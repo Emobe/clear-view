@@ -589,10 +589,113 @@ pub fn character_name(c: char) -> Option<&'static str> {
     })
 }
 
+/// The longest line a caret move speaks, in characters (ADR 0021). The reader asks for one more,
+/// so a cut can be told.
+pub const CARET_LINE_MAX: usize = 300;
+/// What a caret move says where there is no text: a line break, the end of the text, an empty or
+/// all-space line, or an embedded object (U+FFFC) with no text of its own.
+pub const BLANK: &str = "blank";
+
+/// Characters that end a line or stand for an object: spoken as [`BLANK`], never by themselves.
+fn is_blank_char(c: char) -> bool {
+    matches!(c, '\r' | '\n' | '\u{B}' | '\u{C}' | '\u{85}' | '\u{2028}' | '\u{2029}' | '\u{FFFC}')
+}
+
+/// What the text at the caret says after a navigation key (ADR 0021):
+///
+/// - Character: the character named as in typing echo ("space", "full stop"); a tab says "tab";
+///   a line break, the end of the text (empty) or an object says [`BLANK`].
+/// - Word: the word with trailing spaces and line breaks trimmed; if that leaves nothing, the
+///   character rule for its first character. A word of one character is named ("full stop").
+/// - Line: the line with trailing spaces and line breaks trimmed, cut at [`CARET_LINE_MAX`]
+///   characters; an empty or all-space line says [`BLANK`].
+pub fn caret_text(unit: crate::typing::CaretUnit, text: &str) -> String {
+    use crate::typing::CaretUnit;
+    let trimmed = text.trim_end_matches(|c: char| c.is_whitespace() || is_blank_char(c));
+    match unit {
+        CaretUnit::Character => caret_character(text),
+        // The character at the caret: the first one.
+        CaretUnit::Word if trimmed.is_empty() => {
+            caret_character(text.chars().next().map_or("", |c| &text[..c.len_utf8()]))
+        }
+        CaretUnit::Word => caret_character(trimmed),
+        CaretUnit::Line if trimmed.chars().all(|c| c.is_whitespace() || is_blank_char(c)) => BLANK.to_string(),
+        CaretUnit::Line => trimmed.chars().take(CARET_LINE_MAX).collect(),
+    }
+}
+
+/// The character rule: one character by name, more as written, none or only line breaks blank.
+fn caret_character(text: &str) -> String {
+    let text = text.trim_end_matches(is_blank_char);
+    let mut chars = text.chars();
+    match (chars.next(), chars.next()) {
+        (None, _) => BLANK.to_string(),
+        (Some('\t'), None) => "tab".to_string(),
+        (Some(c), None) => character_name(c).map_or_else(|| c.to_string(), str::to_string),
+        _ => text.to_string(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::focus::{FocusSource, States};
+
+    // ── Caret moves (ADR 0021) ──
+
+    use crate::typing::CaretUnit::{Character as Ch, Line, Word};
+
+    #[test]
+    fn caret_char_names_and_blank() {
+        assert_eq!(caret_text(Ch, "a"), "a");
+        assert_eq!(caret_text(Ch, "Z"), "Z");
+        assert_eq!(caret_text(Ch, " "), "space");
+        assert_eq!(caret_text(Ch, "."), "full stop");
+        assert_eq!(caret_text(Ch, "\t"), "tab");
+        for blank in ["\r", "\n", "\r\n", "\u{FFFC}"] {
+            assert_eq!(caret_text(Ch, blank), BLANK, "{blank:?}");
+        }
+        // A character UIA gives as more than one code point (a letter and its accent).
+        assert_eq!(caret_text(Ch, "e\u{301}"), "e\u{301}");
+    }
+
+    #[test]
+    fn caret_char_end_of_text_is_blank() {
+        assert_eq!(caret_text(Ch, ""), BLANK);
+    }
+
+    #[test]
+    fn caret_word_trims_and_falls_back() {
+        assert_eq!(caret_text(Word, "hello "), "hello");
+        assert_eq!(caret_text(Word, "hello\r"), "hello");
+        assert_eq!(caret_text(Word, "don't  "), "don't");
+        // Only spaces or a line break: the character rule.
+        assert_eq!(caret_text(Word, "   "), "space");
+        assert_eq!(caret_text(Word, "\r"), BLANK);
+        assert_eq!(caret_text(Word, ""), BLANK);
+        // A word of one character is named.
+        assert_eq!(caret_text(Word, ". "), "full stop");
+        assert_eq!(caret_text(Word, "a "), "a");
+    }
+
+    #[test]
+    fn caret_line_blank_and_trim() {
+        assert_eq!(caret_text(Line, "The cat sat.\r"), "The cat sat.");
+        assert_eq!(caret_text(Line, "  indented  \r\n"), "  indented");
+        for blank in ["", "\r", "\r\n", "   \r", "\t\n", "\u{FFFC}"] {
+            assert_eq!(caret_text(Line, blank), BLANK, "{blank:?}");
+        }
+    }
+
+    #[test]
+    fn caret_line_cut_at_max() {
+        let long: String = "é".repeat(CARET_LINE_MAX + 1);
+        let said = caret_text(Line, &long);
+        assert_eq!(said.chars().count(), CARET_LINE_MAX);
+        let exact: String = "x".repeat(CARET_LINE_MAX);
+        assert_eq!(caret_text(Line, &exact), exact);
+    }
+
 
     fn control(name: &str, role: Role) -> Control {
         let mut c = Control::new(name, role, FocusSource::Uia);
@@ -1650,8 +1753,8 @@ mod window_read_tests {
             nodes: vec![focusable("OK", Role::Button, 0)],
             outcome: ReadOutcome::Complete,
         };
-        let on = SpeechSettings { enabled: true, verbosity: Verbosity::Normal };
-        let off = SpeechSettings { enabled: false, verbosity: Verbosity::Normal };
+        let on = SpeechSettings { enabled: true, verbosity: Verbosity::Normal, caret_echo: false };
+        let off = SpeechSettings { enabled: false, verbosity: Verbosity::Normal, caret_echo: false };
         assert_eq!(utterances_for(&e, &on), [Utterance::new(Kind::Command, "Notepad. OK, button")]);
         assert!(utterances_for(&e, &off).is_empty());
     }
