@@ -4,23 +4,6 @@ Recorded with /flow:bug, or by /flow:step when found outside the item being buil
 
 ## Open
 
-### B-001 A later barrier key frees strokes held by an earlier barrier
-
-Found: 2026-12-21, during 10.4b
-Severity: major
-Area: cv-core `typing::TypingGate` (ADR 0020 rule 3)
-
-`TypingGate::stroke` replaces the open barrier with each new barrier key. Strokes between the two keys then wait only for the newer barrier, which they come before, so they are not held at all. Rule 3 says no stroke passes while a barrier opened by an earlier stroke is open. A character typed just after Enter or Tab can pass before that key's focus event has been read. Rule 2 (drop on a later-stamped WinEvent) still catches a focus event that arrives within `HOLD`, so only a late focus event leaks.
-
-Repro (unit test): reading of a text field at 0 ms; strokes Enter at 10 ms, "a" at 20 ms, Down at 30 ms, no WinEvent; `poll` at 140 ms publishes Enter and "a". Expected: Enter only, "a" held until Enter's focus event is read or `BARRIER` has passed and a forced read answered. The same happens with Tab, "a", Tab. By hand: type Tab then a letter then an arrow quickly in a form whose next field is slow to report focus.
-
-### B-003 Mouse echo reads text inside a password field in Brave
-
-Found: 2026-12-21, during 11.5
-Severity: blocks
-Repro: Brave (and likely Edge), a test page with `<label>PIN <input type="password" value="secret"></label>`, speech on, mouse echo Word. Three rests on the field: two gave `[hover] none`, one at (170,556) gave `[hover] text (word) in brave.exe` and spoke 6 characters.
-Notes: `hover_probe` at the same points gives Edit "PIN" `IsPassword` yes, but at times `ElementFromPointBuildCache` in the hover thread evidently returns the page Document (`IsPassword` false, has a Text pattern), so `text_allowed` passes and `RangeFromPoint` returns the word inside the password Edit (`hover_probe` shows it as "••••••" in Edit "PIN"). Nothing checks the `IsPassword` of the element the range belongs to. Breaks Invariant 9. Likely fix: also check the range's enclosing element (`GetEnclosingElement`); that changes ADR 0022 step 4 and may need an ADR change first.
-
 ### B-004 Mouse echo says no words in LibreOffice Writer
 
 Found: 2026-12-21, during 11.5
@@ -60,6 +43,25 @@ Area: cv-platform-win `focus/dialog.rs` `MsaaSource::children` (ADR 0018)
 Repro (by reading): crates/cv-platform-win/src/focus/dialog.rs, `MsaaSource::children`: no `VariantClear` on the `children` vector after the loop. By hand: with speech on, open and close a Win32 dialog (for example Notepad's Save changes prompt) many times and watch the handle and private byte counts of clear-view.exe grow.
 
 ## Fixed
+
+### B-003 Mouse echo reads text inside a password field in Brave
+
+Found: 2026-12-21, during 11.5
+Fixed: 2026-12-21, on fix/B-003-hover-password-range
+Severity: blocks
+Repro: Brave (and likely Edge), a test page with `<label>PIN <input type="password" value="secret"></label>`, speech on, mouse echo Word. Three rests on the field: two gave `[hover] none`, one at (170,556) gave `[hover] text (word) in brave.exe` and spoke 6 characters.
+Notes: `hover_probe` at the same points gives Edit "PIN" `IsPassword` yes, but at times `ElementFromPointBuildCache` in the hover thread evidently returns the page Document (`IsPassword` false, has a Text pattern), so `text_allowed` passes and `RangeFromPoint` returns the word inside the password Edit (`hover_probe` shows it as "••••••" in Edit "PIN"). Nothing checks the `IsPassword` of the element the range belongs to. Breaks Invariant 9. Likely fix: also check the range's enclosing element (`GetEnclosingElement`); that changes ADR 0022 step 4 and may need an ADR change first.
+
+### B-001 A later barrier key frees strokes held by an earlier barrier
+
+Found: 2026-12-21, during 10.4b
+Fixed: 2026-12-21, on fix/B-001-barrier-per-stroke
+Severity: major
+Area: cv-core `typing::TypingGate` (ADR 0020 rule 3)
+
+`TypingGate::stroke` replaces the open barrier with each new barrier key. Strokes between the two keys then wait only for the newer barrier, which they come before, so they are not held at all. Rule 3 says no stroke passes while a barrier opened by an earlier stroke is open. A character typed just after Enter or Tab can pass before that key's focus event has been read. Rule 2 (drop on a later-stamped WinEvent) still catches a focus event that arrives within `HOLD`, so only a late focus event leaks.
+
+Repro (unit test): reading of a text field at 0 ms; strokes Enter at 10 ms, "a" at 20 ms, Down at 30 ms, no WinEvent; `poll` at 140 ms publishes Enter and "a". Expected: Enter only, "a" held until Enter's focus event is read or `BARRIER` has passed and a forced read answered. The same happens with Tab, "a", Tab. By hand: type Tab then a letter then an arrow quickly in a form whose next field is slow to report focus.
 
 ### B-002 The inner dialog read leaks each runtime id array
 
