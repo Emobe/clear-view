@@ -37,6 +37,15 @@ Severity: normal
 Repro: not given (found by reading; the test passes today but could crash at random).
 Notes: In crates/cv-platform-win/src/hover/map.rs the test looks like it frees the string by hand, then windows 0.62.2 frees it again when the `VARIANT` is dropped. The app's own code isn't affected, because it clears the value properly. The same automatic cleanup suggests B-008 isn't a real leak.
 
+### B-010 An utterance that cuts off another is reported finished at once (SAPI)
+
+Found: 2026-12-21, during 12.2b
+Severity: major
+Area: cv-tts `SapiBackend` (`stop`, `take_finished`)
+Repro: SAPI voice, speech on, `CV_TTS_LOG=1`. Move the focus to another control while speech is still talking. The log gives `engine stop`, `speak id 2`, then `finished id 2` within 1 ms, though the engine has only just been given it. Seen every time an utterance directly followed a stop (3 of 3), on master (e00cba1) as well as on step/12.2b-reading-core.
+Notes: Likely cause, not proved: SAPI reports the end of the stopped stream late, and stream numbers start again after `SPF_PURGEBEFORESPEAK`, so the late report matches the new utterance's number. `streams.clear()` only helps when the numbers differ.
+Effect, by reading `SpeechQueue`: the queue thinks nothing is speaking. Mouse echo is then not held back by focus speech (seen: the hover utterance was given to the engine about 100 ms later), the next utterance does not stop this one, and a Ctrl press gives no `Stop` (not seen, not tried). For 12.2c it would make `ReadingState::Finished` come too early. Worth fixing before 12.2c.
+
 ## Fixed
 
 ### B-003 Mouse echo reads text inside a password field in Brave
