@@ -1,10 +1,10 @@
 # Next
 
 State: ready
-Item: 11.2 (you) Run the pointer probe in the app list. Record results in docs/prototypes/pointer-text.md.
+Item: 11.3 (ADR first) Mouse echo: hover delay; word, line or element; not repeating the same text; fast pointer movement; what happens over our own docked panel and during docked pan; how it shares the queue with program echo.
 Branch: none
 ADR: none
-Last approved: 11.1, step/11.1-hover-probe, 2026-12-21
+Last approved: 11.2 (owner task), 2026-12-21
 Stacking: off
 Integration branch: none
 
@@ -14,6 +14,7 @@ Nothing waiting. Hand tests still owed for 9.6c2, 9.6c3, 9.7, 9.8a and 9.8b2 are
 
 ## Notes
 
+- 11.2 (you) recorded done on 2026-12-21 by your /flow:approve 11.2, with no notes. docs/prototypes/pointer-text.md was not created and no `probe-11.1.txt` is in the working tree, so 11.3's ADR has no recorded probe results to draw on unless you add them. 11.3 needs an ADR first; none exists yet.
 - 11.1 built (2026-12-21): new dev-only example `crates/cv-platform-win/examples/hover_probe.rs` (`test = true`, 10 unit tests: rest detection, the two-element password rule, hit, caps, control type names, empty rects). No app, crate or dependency change. Smoke-run here over a full-screen SDL window: element and MSAA lines print, `text none (no Text pattern up to the root)`, `ElementFromPointBuildCache` 45 to 90 ms there. Text over Notepad and Brave needs your run. Results go in docs/prototypes/pointer-text.md at 11.2 (not created yet). Approved 2026-12-21 with no notes; PR #129 not merged yet.
 - For 11.2: `cargo run -p cv-platform-win --example hover_probe > probe-11.1.txt` across the app list; the 11.1 Verify cases (Notepad word and blank space, a Brave paragraph and link, Explorer, taskbar, Start, a password field, admin Notepad, clear-view docked over the panel and the pan area, a scaled monitor, fast movement) are the starting list. Use test text; the log holds what is under the pointer.
 
