@@ -41,7 +41,8 @@ mod cache;
 mod dialog;
 mod caret_text;
 mod inner;
-mod map;
+// The hover thread shares the role table, the key hash and the hung rule (ADR 0022).
+pub(crate) mod map;
 mod read;
 mod walk;
 mod window;
