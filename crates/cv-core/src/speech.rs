@@ -281,6 +281,9 @@ pub fn utterances_for(event: &CoreEvent, settings: &SpeechSettings) -> Vec<Utter
             vec![Utterance::new(Kind::Caret, crate::wording::caret_text(*unit, text.as_str()))]
         }
         CoreEvent::CaretText { .. } => Vec::new(),
+        // Mouse echo skips repeats by what was spoken, so the speech thread passes these to
+        // `PointerEcho` with the queue's `pointer_blocked` (ADR 0022).
+        CoreEvent::PointerText { .. } => Vec::new(),
     }
 }
 
