@@ -21,6 +21,8 @@ Integration branch: none
 
 Then send me the log, or the lines that matter, with your notes. I write the results into docs/prototypes/caret-sources.md and docs/STATUS.md on this branch, before `/flow:approve 10.4a`.
 
+Run done 2026-12-21: results written (caret-sources.md "Text at the caret", STATUS "Other work"). The stop condition passes. Steps 3 (admin Notepad, Explorer's address bar, Settings search) and 6 weren't in the log. Run them, or approve without them; they're listed as not measured.
+
 ## Notes
 
 - 10.4a built (2026-12-21): `caret_probe` gains the `text` line (the same cached read 10.4c will make: `IsPassword`, control type, pid, `ValueIsReadOnly` and the Text patterns in one `GetFocusedElementBuildCache`; caret range; each unit from a copy collapsed to its start, capped at 8, 64 and 300 characters) and the `[key]` line (the eight navigation keys polled with `GetAsyncKeyState` every 10 ms; caret compared at the press, 100 ms and 300 ms with `CompareEndpoints`), which answers ADR 0021's "Timing" question. With an elevated window in front, `GetAsyncKeyState` is blocked by UIPI, so no `[key]` lines there is expected. 7 unit tests in the example (`test = true` in crates/cv-platform-win/Cargo.toml). Smoke-run here: the text line prints; text and keys need your run.
