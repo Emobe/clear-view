@@ -11,6 +11,19 @@
 //! search box), the uia line is followed by three tries on the text next to the caret (A, B and
 //! a control). The first of A and B that gives a rectangle is outlined in blue.
 //!
+//! Roadmap 10.4a (ADR 0021): each block ends with a `text` line, the same read 10.4c will make.
+//! One cached read of the focused element (`IsPassword`, control type, process id,
+//! `ValueIsReadOnly`, the Text patterns), its caret range (`TextPattern2.GetCaretRange`, else the
+//! first `TextPattern.GetSelection` range), and the character, word and line at the caret
+//! (`ExpandToEnclosingUnit` on a copy collapsed to its start, one capped `GetText` each). Text is
+//! printed only when that same element says `IsPassword` false; "can't tell" withholds it.
+//! A `[key]` line follows each press of a navigation key (arrows, Home, End, Page Up, Page Down,
+//! seen with `GetAsyncKeyState`; no other key is looked at): where the caret was at the press, at
+//! 100 ms (`HOLD`) and at 300 ms, whether it had moved by 100 ms and stayed put after, and the text
+//! ADR 0021's table would speak for that key, read at 100 ms.
+//!
+//! The output holds the text of the fields you visit: use test text, and keep the log out of git.
+//!
 //! Run: `cargo run -p cv-platform-win --example caret_probe` (add `> probe.txt` to keep the
 //! output). Ctrl+C stops it and the outlines go with the process; it changes nothing
 //! system-wide, so there is nothing to restore.
@@ -75,6 +88,8 @@ mod probe {
     const SAMPLE_EVERY: Duration = Duration::from_millis(100);
     /// How often a block is printed, so the log stays readable.
     const PRINT_EVERY: Duration = Duration::from_secs(1);
+    /// How often the navigation keys are looked at (roadmap 10.4a).
+    const TICK: Duration = Duration::from_millis(10);
 
     pub fn run() {
         // Physical pixels everywhere, as in the app (a `[dpi]` line here means they aren't).
@@ -97,26 +112,46 @@ mod probe {
         // (ADR 0003).
         outline::spawn();
 
+        let reader = uia.as_ref().and_then(|uia| match text::Reader::new(uia) {
+            Ok(reader) => Some(reader),
+            Err(e) => {
+                eprintln!("[probe] text cache request failed: {}", describe(&e));
+                None
+            }
+        });
+
         println!(
             "caret probe: one block a second, rects are x,y wxh in physical screen pixels. \
-             Outlines: red gui, green msaa, blue uia. Ctrl+C to stop."
+             Outlines: red gui, green msaa, blue uia. Text is shown only where IsPassword is \
+             false. Ctrl+C to stop."
         );
         let start = Instant::now();
+        let mut last_sample: Option<Instant> = None;
         let mut last_print: Option<Instant> = None;
+        let mut keys = text::KeyWatch::default();
         loop {
             let now = Instant::now();
-            let print = last_print.is_none_or(|t| now.duration_since(t) >= PRINT_EVERY);
-            if print {
-                last_print = Some(now);
+            if last_sample.is_none_or(|t| now.duration_since(t) >= SAMPLE_EVERY) {
+                last_sample = Some(now);
+                let print = last_print.is_none_or(|t| now.duration_since(t) >= PRINT_EVERY);
+                if print {
+                    last_print = Some(now);
+                }
+                sample(uia.as_ref(), reader.as_ref(), start, print);
             }
-            sample(uia.as_ref(), start, print);
-            thread::sleep(SAMPLE_EVERY.saturating_sub(now.elapsed()));
+            keys.tick(reader.as_ref());
+            thread::sleep(TICK.saturating_sub(now.elapsed()));
         }
     }
 
     /// Reads every source and updates the outlines. With `print`, also logs a block: the
-    /// foreground app and pointer, then one line per source with its cost.
-    fn sample(uia: Option<&IUIAutomation>, start: Instant, print: bool) {
+    /// foreground app and pointer, then one line per source with its cost, then the text line.
+    fn sample(
+        uia: Option<&IUIAutomation>,
+        reader: Option<&text::Reader>,
+        start: Instant,
+        print: bool,
+    ) {
         let fg = unsafe { GetForegroundWindow() };
         let mut pid = 0;
         let tid = unsafe { GetWindowThreadProcessId(fg, Some(&mut pid)) };
@@ -160,6 +195,7 @@ mod probe {
             print_source("gui", &gui, gui_ms);
             print_source("msaa", &msaa, msaa_ms);
             print_source("uia", &uia, uia_ms);
+            println!("  text  {}", text::block_line(reader));
         }
     }
 
@@ -525,6 +561,537 @@ mod probe {
             .map(|s| s.to_string())
             .unwrap_or_else(|_| "?".into());
         format!("fw {framework:?} class {class:?}")
+    }
+
+    // ── Text at the caret (roadmap 10.4a, ADR 0021) ──────────────────────────────
+
+    mod text {
+        use super::{describe, ms_since};
+        use std::time::{Duration, Instant};
+        use windows::{
+            Win32::{
+                System::Variant::{VARIANT, VT_BOOL, VariantClear},
+                UI::{
+                    Accessibility::{
+                        IUIAutomation, IUIAutomationCacheRequest, IUIAutomationElement,
+                        IUIAutomationTextPattern, IUIAutomationTextPattern2,
+                        IUIAutomationTextRange, TextPatternRangeEndpoint_End,
+                        TextPatternRangeEndpoint_Start, TextUnit, TextUnit_Character,
+                        TextUnit_Line, TextUnit_Word, UIA_ControlTypePropertyId,
+                        UIA_IsPasswordPropertyId, UIA_ProcessIdPropertyId, UIA_TextPattern2Id,
+                        UIA_TextPatternId, UIA_ValueIsReadOnlyPropertyId,
+                    },
+                    Input::KeyboardAndMouse::{
+                        GetAsyncKeyState, VIRTUAL_KEY, VK_CONTROL, VK_DOWN, VK_END, VK_HOME,
+                        VK_LEFT, VK_LWIN, VK_MENU, VK_NEXT, VK_PRIOR, VK_RIGHT, VK_RWIN,
+                        VK_SHIFT, VK_UP,
+                    },
+                },
+            },
+            core::BOOL,
+        };
+
+        /// Caps per unit. A unit is read with one more character than its cap, so a cut shows.
+        /// The line cap is ADR 0021's `CARET_LINE_MAX`.
+        const CHAR_MAX: usize = 8;
+        const WORD_MAX: usize = 64;
+        const LINE_MAX: usize = 300;
+
+        /// When a key's caret is read after the press: ADR 0020's `HOLD`, and a late check that
+        /// tells "had not moved yet" from "settled".
+        const KEY_EARLY: Duration = Duration::from_millis(100);
+        const KEY_LATE: Duration = Duration::from_millis(300);
+
+        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+        pub(super) enum Unit {
+            Character,
+            Word,
+            Line,
+        }
+
+        impl Unit {
+            const ALL: [Unit; 3] = [Unit::Character, Unit::Word, Unit::Line];
+
+            fn uia(self) -> TextUnit {
+                match self {
+                    Unit::Character => TextUnit_Character,
+                    Unit::Word => TextUnit_Word,
+                    Unit::Line => TextUnit_Line,
+                }
+            }
+
+            fn cap(self) -> usize {
+                match self {
+                    Unit::Character => CHAR_MAX,
+                    Unit::Word => WORD_MAX,
+                    Unit::Line => LINE_MAX,
+                }
+            }
+
+            fn name(self) -> &'static str {
+                match self {
+                    Unit::Character => "char",
+                    Unit::Word => "word",
+                    Unit::Line => "line",
+                }
+            }
+        }
+
+        // ── The read ─────────────────────────────────────────────────────────────
+
+        /// The UIA object and the one cache request every read uses.
+        pub(super) struct Reader {
+            uia: IUIAutomation,
+            request: IUIAutomationCacheRequest,
+        }
+
+        /// What the cached read of the focused element said.
+        struct Focused {
+            element: IUIAutomationElement,
+            /// `IsPassword`; `None` when it could not be read.
+            password: Option<bool>,
+            control_type: Option<i32>,
+            pid: Option<i32>,
+            /// `ValueIsReadOnly`; `None` when unsupported or unreadable.
+            read_only: Option<bool>,
+        }
+
+        struct Caret {
+            range: IUIAutomationTextRange,
+            method: &'static str,
+            /// `isActive` from `GetCaretRange`; `None` on the `GetSelection` path.
+            active: Option<bool>,
+        }
+
+        impl Reader {
+            pub(super) fn new(uia: &IUIAutomation) -> windows::core::Result<Self> {
+                let request = unsafe { uia.CreateCacheRequest() }?;
+                for property in [
+                    UIA_IsPasswordPropertyId,
+                    UIA_ControlTypePropertyId,
+                    UIA_ProcessIdPropertyId,
+                    UIA_ValueIsReadOnlyPropertyId,
+                ] {
+                    unsafe { request.AddProperty(property) }?;
+                }
+                for pattern in [UIA_TextPattern2Id, UIA_TextPatternId] {
+                    unsafe { request.AddPattern(pattern) }?;
+                }
+                Ok(Self { uia: uia.clone(), request })
+            }
+
+            /// One cross-process call for the element and everything in the request.
+            fn focused(&self) -> Result<Focused, String> {
+                let element = unsafe { self.uia.GetFocusedElementBuildCache(&self.request) }
+                    .map_err(|e| format!("{} (GetFocusedElementBuildCache)", describe(&e)))?;
+                let password = unsafe { element.CachedIsPassword() }.ok().map(|b| b.as_bool());
+                let control_type = unsafe { element.CachedControlType() }.ok().map(|t| t.0);
+                let pid = unsafe { element.CachedProcessId() }.ok();
+                let read_only =
+                    unsafe { element.GetCachedPropertyValue(UIA_ValueIsReadOnlyPropertyId) }
+                        .ok()
+                        .and_then(variant_bool);
+                Ok(Focused { element, password, control_type, pid, read_only })
+            }
+        }
+
+        /// A VT_BOOL's value; anything else (UIA's "not supported" value is a VT_UNKNOWN) is
+        /// `None`. The VARIANT is cleared either way.
+        fn variant_bool(mut v: VARIANT) -> Option<bool> {
+            // SAFETY: `vt` says which union field is live; `boolVal` is read only for VT_BOOL.
+            let value = unsafe {
+                let inner = &v.Anonymous.Anonymous;
+                (inner.vt == VT_BOOL).then(|| inner.Anonymous.boolVal.as_bool())
+            };
+            let _ = unsafe { VariantClear(&mut v) };
+            value
+        }
+
+        /// The caret range from the element's cached Text patterns: `GetCaretRange`, else the
+        /// first selection range.
+        fn caret(focused: &Focused) -> Result<Caret, String> {
+            let element = &focused.element;
+            if let Ok(pattern) = unsafe {
+                element.GetCachedPatternAs::<IUIAutomationTextPattern2>(UIA_TextPattern2Id)
+            } {
+                let mut active = BOOL(0);
+                return match unsafe { pattern.GetCaretRange(&mut active) } {
+                    Ok(range) => Ok(Caret {
+                        range,
+                        method: "GetCaretRange",
+                        active: Some(active.as_bool()),
+                    }),
+                    Err(e) => Err(format!("{} (TextPattern2.GetCaretRange)", describe(&e))),
+                };
+            }
+            if let Ok(pattern) = unsafe {
+                element.GetCachedPatternAs::<IUIAutomationTextPattern>(UIA_TextPatternId)
+            } {
+                let ranges = unsafe { pattern.GetSelection() }
+                    .map_err(|e| format!("{} (TextPattern.GetSelection)", describe(&e)))?;
+                if unsafe { ranges.Length() }.unwrap_or(0) == 0 {
+                    return Err("none (TextPattern, no selection range)".into());
+                }
+                let range = unsafe { ranges.GetElement(0) }
+                    .map_err(|e| format!("{} (TextPattern selection range)", describe(&e)))?;
+                return Ok(Caret { range, method: "GetSelection[0]", active: None });
+            }
+            Err("none (focused element has no text pattern)".into())
+        }
+
+        /// The unit at the caret: a copy collapsed to its start, expanded, read with a cap.
+        fn unit_text(caret: &IUIAutomationTextRange, unit: Unit) -> Result<String, String> {
+            let range = unsafe { caret.Clone() }.map_err(|e| format!("{} (Clone)", describe(&e)))?;
+            unsafe {
+                range.MoveEndpointByRange(
+                    TextPatternRangeEndpoint_End,
+                    &range,
+                    TextPatternRangeEndpoint_Start,
+                )
+            }
+            .map_err(|e| format!("{} (collapse)", describe(&e)))?;
+            unsafe { range.ExpandToEnclosingUnit(unit.uia()) }
+                .map_err(|e| format!("{} (ExpandToEnclosingUnit)", describe(&e)))?;
+            let text = unsafe { range.GetText(unit.cap() as i32 + 1) }
+                .map_err(|e| format!("{} (GetText)", describe(&e)))?;
+            Ok(quote(&text.to_string(), unit.cap()))
+        }
+
+        /// The block's text line: the element, the caret method, the three units (or why there
+        /// is no text), and the cost.
+        pub(super) fn block_line(reader: Option<&Reader>) -> String {
+            let Some(reader) = reader else {
+                return "none (UI Automation unavailable)".into();
+            };
+            let t = Instant::now();
+            let focused = match reader.focused() {
+                Ok(focused) => focused,
+                Err(msg) => return format!("{msg}   {:.1} ms", ms_since(t)),
+            };
+            let about = element_about(&focused);
+            let caret = match caret(&focused) {
+                Ok(caret) => caret,
+                Err(msg) => return format!("{msg}  {about}   {:.1} ms", ms_since(t)),
+            };
+            let how = caret_about(&caret);
+            if !shown(focused.password) {
+                return format!(
+                    "{}  {about}  {how}   {:.1} ms",
+                    withheld(focused.password),
+                    ms_since(t)
+                );
+            }
+            let head_ms = ms_since(t);
+            let mut texts = String::new();
+            let mut costs = format!("element+caret {head_ms:.1}");
+            for unit in Unit::ALL {
+                let u = Instant::now();
+                let text = unit_text(&caret.range, unit).unwrap_or_else(|e| e);
+                texts.push_str(&format!("  {} {text}", unit.name()));
+                costs.push_str(&format!(", {} {:.1}", unit.name(), ms_since(u)));
+            }
+            format!("{about}  {how}{texts}   {:.1} ms ({costs})", ms_since(t))
+        }
+
+        fn element_about(f: &Focused) -> String {
+            let kind = match f.control_type {
+                Some(id) => format!("{} {id}", control_type_name(id)),
+                None => "type ?".into(),
+            };
+            let pid = f.pid.map_or("?".to_string(), |p| p.to_string());
+            format!("{kind}  pid {pid}  read-only {}", read_only_text(f.read_only))
+        }
+
+        fn caret_about(c: &Caret) -> String {
+            match c.active {
+                Some(true) => format!("{} active", c.method),
+                Some(false) => format!("{} inactive", c.method),
+                None => c.method.to_string(),
+            }
+        }
+
+        // ── Navigation keys ──────────────────────────────────────────────────────
+
+        /// The eight keys ADR 0021 calls navigation keys. Only these are looked at.
+        const NAV_KEYS: [(VIRTUAL_KEY, &str); 8] = [
+            (VK_LEFT, "Left"),
+            (VK_RIGHT, "Right"),
+            (VK_UP, "Up"),
+            (VK_DOWN, "Down"),
+            (VK_HOME, "Home"),
+            (VK_END, "End"),
+            (VK_PRIOR, "PageUp"),
+            (VK_NEXT, "PageDown"),
+        ];
+
+        /// What ADR 0021's table speaks for a key: `None` for Shift variants. Alt and the
+        /// Windows key are shortcuts and never reach here.
+        pub(super) fn key_unit(key: VIRTUAL_KEY, ctrl: bool, shift: bool) -> Option<Unit> {
+            if shift {
+                return None;
+            }
+            Some(match key {
+                VK_LEFT | VK_RIGHT if ctrl => Unit::Word,
+                VK_LEFT | VK_RIGHT | VK_HOME | VK_END if !ctrl => Unit::Character,
+                _ => Unit::Line,
+            })
+        }
+
+        fn down(key: VIRTUAL_KEY) -> bool {
+            let state = unsafe { GetAsyncKeyState(key.0 as i32) };
+            state < 0
+        }
+
+        /// One press being followed.
+        struct Press {
+            label: String,
+            unit: Option<Unit>,
+            pressed: Instant,
+            at_press: Result<(IUIAutomationTextRange, f64), String>,
+            /// The caret at `KEY_EARLY`, when it was read and the unit's text then.
+            early: Option<(Result<IUIAutomationTextRange, String>, f64, String)>,
+        }
+
+        #[derive(Default)]
+        pub(super) struct KeyWatch {
+            down: [bool; 8],
+            presses: Vec<Press>,
+        }
+
+        impl KeyWatch {
+            /// Looks for new presses, then moves each followed press on.
+            pub(super) fn tick(&mut self, reader: Option<&Reader>) {
+                let Some(reader) = reader else { return };
+                for (i, (key, name)) in NAV_KEYS.iter().enumerate() {
+                    let now_down = down(*key);
+                    let pressed = now_down && !self.down[i];
+                    self.down[i] = now_down;
+                    if !pressed {
+                        continue;
+                    }
+                    let started = Instant::now();
+                    if down(VK_MENU) || down(VK_LWIN) || down(VK_RWIN) {
+                        println!("[key] {name} with Alt or Windows: a shortcut, not followed");
+                        continue;
+                    }
+                    let (ctrl, shift) = (down(VK_CONTROL), down(VK_SHIFT));
+                    let mut label = String::new();
+                    if ctrl {
+                        label.push_str("Ctrl+");
+                    }
+                    if shift {
+                        label.push_str("Shift+");
+                    }
+                    label.push_str(name);
+                    let at_press = reader
+                        .focused()
+                        .and_then(|f| caret(&f))
+                        .map(|c| (c.range, ms_since(started)));
+                    self.presses.push(Press {
+                        label,
+                        unit: key_unit(*key, ctrl, shift),
+                        pressed: started,
+                        at_press,
+                        early: None,
+                    });
+                }
+                let mut i = 0;
+                while i < self.presses.len() {
+                    let press = &mut self.presses[i];
+                    let age = press.pressed.elapsed();
+                    if press.early.is_none() && age >= KEY_EARLY {
+                        press.early = Some(early_read(reader, press.unit, press.pressed));
+                    }
+                    if press.early.is_some() && age >= KEY_LATE {
+                        let press = self.presses.remove(i);
+                        println!("{}", late_line(reader, press));
+                        continue;
+                    }
+                    i += 1;
+                }
+            }
+        }
+
+        /// The caret at `KEY_EARLY`, and the text the key's unit gives there (password rule
+        /// applied to the same cached element).
+        fn early_read(
+            reader: &Reader,
+            unit: Option<Unit>,
+            pressed: Instant,
+        ) -> (Result<IUIAutomationTextRange, String>, f64, String) {
+            let focused = match reader.focused() {
+                Ok(f) => f,
+                Err(msg) => return (Err(msg.clone()), ms_since(pressed), msg),
+            };
+            let caret = match caret(&focused) {
+                Ok(c) => c,
+                Err(msg) => return (Err(msg.clone()), ms_since(pressed), msg),
+            };
+            let at = ms_since(pressed);
+            let spoken = match unit {
+                None => "nothing (Shift: ADR 0021 speaks no selection)".to_string(),
+                Some(_) if !shown(focused.password) => withheld(focused.password).to_string(),
+                Some(unit) => format!(
+                    "{} {}  ({}, {})",
+                    unit.name(),
+                    unit_text(&caret.range, unit).unwrap_or_else(|e| e),
+                    element_about(&focused),
+                    caret_about(&caret)
+                ),
+            };
+            (Ok(caret.range), at, spoken)
+        }
+
+        /// The `[key]` line: whether the caret moved by `KEY_EARLY` and stayed after it.
+        fn late_line(reader: &Reader, press: Press) -> String {
+            let late = reader.focused().and_then(|f| caret(&f));
+            let late_ms = ms_since(press.pressed);
+            let (early, early_ms, spoken) = press.early.expect("read before the late check");
+            let moved = match (&press.at_press, &early) {
+                (Ok((a, _)), Ok(b)) => same_text(a, b).map(|same| yes_no(!same)),
+                (Err(e), _) | (_, Err(e)) => Err(e.clone()),
+            };
+            let settled = match (&early, &late) {
+                (Ok(a), Ok(b)) => same_text(a, &b.range).map(yes_no),
+                (Err(e), _) => Err(e.clone()),
+                (_, Err(e)) => Err(e.clone()),
+            };
+            let press_ms = press.at_press.as_ref().map_or(f64::NAN, |(_, ms)| *ms);
+            format!(
+                "[key] {}  moved @{press_ms:.0}→@{early_ms:.0}ms: {}  same @{early_ms:.0}→@{late_ms:.0}ms: {}  at @{early_ms:.0}ms: {spoken}",
+                press.label,
+                moved.unwrap_or_else(|e| e),
+                settled.unwrap_or_else(|e| e),
+            )
+        }
+
+        /// Whether two caret ranges start at the same place.
+        fn same_text(a: &IUIAutomationTextRange, b: &IUIAutomationTextRange) -> Result<bool, String> {
+            unsafe {
+                a.CompareEndpoints(TextPatternRangeEndpoint_Start, b, TextPatternRangeEndpoint_Start)
+            }
+            .map(|order| order == 0)
+            .map_err(|e| format!("{} (CompareEndpoints)", describe(&e)))
+        }
+
+        fn yes_no(b: bool) -> String {
+            if b { "yes".into() } else { "no".into() }
+        }
+
+        // ── Pure helpers ─────────────────────────────────────────────────────────
+
+        /// May the text be printed? Only when the element itself says it is not a password;
+        /// "can't tell" counts as a password (ADR 0015, ADR 0021 condition 1).
+        pub(super) fn shown(password: Option<bool>) -> bool {
+            cv_core::focus::value_allowed(password, None)
+        }
+
+        pub(super) fn withheld(password: Option<bool>) -> &'static str {
+            if password == Some(true) {
+                "withheld: password"
+            } else {
+                "withheld: can't tell"
+            }
+        }
+
+        /// The text quoted with Rust escapes (so `\r`, `\n` and `\t` show), cut at `cap`
+        /// characters and marked `...` when longer.
+        pub(super) fn quote(text: &str, cap: usize) -> String {
+            if text.chars().count() > cap {
+                let cut: String = text.chars().take(cap).collect();
+                format!("{cut:?}...")
+            } else {
+                format!("{text:?}")
+            }
+        }
+
+        pub(super) fn read_only_text(read_only: Option<bool>) -> &'static str {
+            match read_only {
+                Some(true) => "yes",
+                Some(false) => "no",
+                None => "unsupported",
+            }
+        }
+
+        /// UI Automation control type ids 50000 to 50040, by name.
+        fn control_type_name(id: i32) -> &'static str {
+            const NAMES: [&str; 41] = [
+                "Button", "Calendar", "CheckBox", "ComboBox", "Edit", "Hyperlink", "Image",
+                "ListItem", "List", "Menu", "MenuBar", "MenuItem", "ProgressBar", "RadioButton",
+                "ScrollBar", "Slider", "Spinner", "StatusBar", "Tab", "TabItem", "Text",
+                "ToolBar", "ToolTip", "Tree", "TreeItem", "Custom", "Group", "Thumb", "DataGrid",
+                "DataItem", "Document", "SplitButton", "Window", "Pane", "Header", "HeaderItem",
+                "Table", "TitleBar", "Separator", "SemanticZoom", "AppBar",
+            ];
+            usize::try_from(id - 50000).ok().and_then(|i| NAMES.get(i)).copied().unwrap_or("?")
+        }
+
+        #[cfg(test)]
+        mod tests {
+            use super::*;
+
+            #[test]
+            fn text_is_shown_only_when_is_password_is_false() {
+                assert!(shown(Some(false)));
+                assert!(!shown(Some(true)));
+                assert!(!shown(None));
+            }
+
+            #[test]
+            fn the_withheld_reason_names_password_or_cant_tell() {
+                assert_eq!(withheld(Some(true)), "withheld: password");
+                assert_eq!(withheld(None), "withheld: can't tell");
+            }
+
+            #[test]
+            fn a_long_line_is_cut_at_the_cap_and_marked() {
+                let long = "x".repeat(LINE_MAX + 1);
+                assert_eq!(quote(&long, LINE_MAX), format!("\"{}\"...", "x".repeat(LINE_MAX)));
+                assert_eq!(quote("abc", 3), "\"abc\"");
+            }
+
+            #[test]
+            fn line_breaks_and_control_characters_are_shown_escaped() {
+                assert_eq!(quote("a\r\n", CHAR_MAX), r#""a\r\n""#);
+                assert_eq!(quote("\t", CHAR_MAX), r#""\t""#);
+                assert_eq!(quote("", CHAR_MAX), r#""""#);
+            }
+
+            #[test]
+            fn read_only_says_yes_no_or_unsupported() {
+                assert_eq!(read_only_text(Some(true)), "yes");
+                assert_eq!(read_only_text(Some(false)), "no");
+                assert_eq!(read_only_text(None), "unsupported");
+            }
+
+            #[test]
+            fn keys_follow_the_adr_0021_table() {
+                for key in [VK_LEFT, VK_RIGHT, VK_HOME, VK_END] {
+                    assert_eq!(key_unit(key, false, false), Some(Unit::Character));
+                }
+                for key in [VK_LEFT, VK_RIGHT] {
+                    assert_eq!(key_unit(key, true, false), Some(Unit::Word));
+                }
+                for key in [VK_UP, VK_DOWN, VK_PRIOR, VK_NEXT] {
+                    assert_eq!(key_unit(key, false, false), Some(Unit::Line));
+                    assert_eq!(key_unit(key, true, false), Some(Unit::Line));
+                }
+                for key in [VK_HOME, VK_END] {
+                    assert_eq!(key_unit(key, true, false), Some(Unit::Line));
+                }
+                for (key, _) in NAV_KEYS {
+                    assert_eq!(key_unit(key, false, true), None);
+                    assert_eq!(key_unit(key, true, true), None);
+                }
+            }
+
+            #[test]
+            fn control_types_are_named_and_unknown_ids_are_marked() {
+                assert_eq!(control_type_name(50004), "Edit");
+                assert_eq!(control_type_name(50030), "Document");
+                assert_eq!(control_type_name(49999), "?");
+            }
+        }
     }
 
     // ── Helpers ──────────────────────────────────────────────────────────────────
