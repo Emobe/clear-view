@@ -1,18 +1,18 @@
 # Next
 
-State: ready
-Item: 11.5 (you) App list run with mouse echo. Tester build. Feedback into docs/FEEDBACK.md.
-Branch: none
-ADR: none
-Last approved: 11.4b, step/11.4b-mouse-echo-wiring, 2026-12-21
+State: in-progress
+Item: B-002 The inner dialog read leaks each runtime id array
+Branch: fix/B-002-inner-runtime-id-leak
+ADR: 0018 (the inner dialog key); Accepted, unchanged by this fix
+Last approved: 11.4b, step/11.4b-mouse-echo-wiring, 2026-12-21 (PR #132 merged)
 Stacking: on
 Integration branch: integration/bugs
 
 ## Resume
 
-- Merge step/11.4b-mouse-echo-wiring (PR #132) with /flow:merge 132, then /clear and /flow:next.
-- 11.5 is yours: the app list run with mouse echo on (Word and Line), a tester build, feedback into docs/FEEDBACK.md (named by ROADMAP 1.8; it does not exist yet). Record it with /flow:approve 11.5.
-- Open from 11.4b's test: an admin Notepad, desktop icons, the voice heard, and the panel's selector and slider were not checked.
+- Plan approved 2026-12-21: focus/inner.rs `runtime_id` clears the `VARIANT` from `GetCachedPropertyValue` (`take_int_array` reads the array, then `VariantClear` always), as hover/read.rs does. Two unit tests. Also record B-008 (focus/dialog.rs never releases the `IDispatch` children from `AccessibleChildren`), not fixed here.
+- Branch cut from master (not integration/bugs, so the PR against master carries no other fix); merged locally into integration/bugs with `git merge --no-ff` when ready.
+- 11.5 (yours) stays open until B-003 is approved.
 
 ## Verify
 
