@@ -11,7 +11,8 @@ Integration branch: integration/bugs
 ## Resume
 
 - ADR 0027 proposed 2026-12-21, after ADR 0025's stop condition failed on LibreOffice 7.6.0.3 (results in integration/bugs' NEXT.md). Both causes are in LibreOffice itself: 7.6 starts its accessibility bridge only when the screen reader flag or `SAL_FORCE_IACCESSIBLE2` is set (check dropped in 25.2) and takes `offsetAtPoint` screen coordinates as object-relative (fixed in 24.2). 0027 keeps 0025's read, needs LibreOffice 25.2 or newer for words, and runs the chain check before the character so menus are spoken as elements again.
-- If you accept it: install a current LibreOffice (26.8 is the supported branch), then /flow:step B-004. First step is 0027's stop condition, on that version. The code for 0025 is already on this branch (PR #138).
+- Checked on LibreOffice 26.8.3.1 (you updated it, 2026-12-21; Claude's run at your request): the bridge starts by itself, but `hover_probe` still gave `child ? (not self)` everywhere, because the child comes back `VT_EMPTY`. A script that accepted it read the right word and line at 5 of 5 text points. 0027 was corrected with this before acceptance. A password box is not tested.
+- If you accept it: /flow:step B-004. The code for 0025 is already on this branch (PR #138).
 - PR #139 (B-005) is stacked on this branch and waits for it. fix/B-006a is merged in here, so merging #138 also brings in PR #137.
 - B-003, B-001 and B-002 are approved and merged (PRs #133, #135, #136). B-006a is approved; PR #137 is not merged, by your choice for now, and 11.5's tester build needs it.
 - B-006 and B-007 stay open: during 11.5 run with `CV_HOVER_LOG=1` and `CV_FOCUS_LOG=1` and keep the lines if the first rest after turning the magnifier on says nothing.
