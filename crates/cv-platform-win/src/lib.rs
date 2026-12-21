@@ -23,5 +23,6 @@ pub use caret::{CaretHandle, spawn_caret_source};
 pub use dpi::set_dpi_awareness;
 pub use focus::{FocusHandle, FocusWaker, spawn_focus_source};
 pub use hotkey::{TOGGLE_LABEL, spawn_hotkey_thread};
+pub use keys::WantedKeys;
 pub use overlay::{OverlayHandle, spawn_overlay};
 pub use sysinfo::log_system_info;

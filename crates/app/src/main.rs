@@ -127,10 +127,13 @@ fn main() -> eframe::Result {
     let mut focus = FocusGuard(Some(platform::spawn_focus_source(events.clone(), shared.clone())));
     #[cfg(feature = "tts")]
     let focus_waker = focus.0.as_ref().map(|h| h.waker()).expect("the focus thread was just spawned");
-    // Typing echo (ADR 0020): the hotkey thread translates and forwards keys only while this is
-    // true. Kept equal to `AppState::typing_echo_on` wherever speech or echo is switched, so the
-    // hotkey thread reads one atomic per key and takes no lock.
-    let typing_wanted = Arc::new(AtomicBool::new(cfg!(feature = "tts") && shared.read().typing_echo_on()));
+    // Typing echo and caret speech (ADR 0020, 0021): which keys the hotkey thread forwards, and
+    // whether it translates them. Nothing without `tts`.
+    let key_flags = Arc::new(if cfg!(feature = "tts") {
+        app::KeyFlags::new(&shared.read())
+    } else {
+        app::KeyFlags::default()
+    });
 
     // Hotkey thread: Ctrl+Alt+Shift+Z toggles enabled (shows/hides overlay), +Up and +Down zoom.
     // The panel does not poll, so the thread wakes it after a change or a failed registration.
@@ -149,14 +152,14 @@ fn main() -> eframe::Result {
         let state = shared.clone();
         #[cfg(feature = "tts")]
         let speech = speech.clone();
-        let wanted = typing_wanted.clone();
+        let wanted = key_flags.clone();
         #[cfg(feature = "tts")]
-        let typing = typing_wanted.clone();
+        let flags = key_flags.clone();
         platform::spawn_hotkey_thread(
             // Speech keys (silence on a lone Ctrl, speech on/off, typing echo) only with `tts`
             // (ADR 0014, 0020).
             cfg!(feature = "tts"),
-            move || wanted.load(Ordering::Relaxed),
+            move || wanted.get(),
             // The focus thread runs each stroke through the password gate (ADR 0020).
             move |_stroke| {
                 #[cfg(feature = "tts")]
@@ -200,7 +203,7 @@ fn main() -> eframe::Result {
                 state.write().apply(action);
                 #[cfg(feature = "tts")]
                 if matches!(action, Action::ToggleSpeech | Action::CycleTypingEcho) {
-                    typing.store(state.read().typing_echo_on(), Ordering::Relaxed);
+                    flags.update(&state.read());
                     // After the state change, so the thread sees the new value.
                     speech.wake();
                     focus_waker.wake();
@@ -249,7 +252,7 @@ fn main() -> eframe::Result {
                 #[cfg(feature = "tts")]
                 focus_waker,
                 #[cfg(feature = "tts")]
-                typing_wanted,
+                key_flags,
             )))
         }),
     );
