@@ -1,5 +1,5 @@
-//! The hover thread's pure rules (ADR 0022, 0023): the read plan, the hung root, the password
-//! mark, the hit test, the keys, the stale check and the log line. No Windows calls, so all of it
+//! The hover thread's pure rules (ADR 0022, 0023, 0024): the read plan, the hung root, the
+//! password mark, the range guard, the hit test, the keys, the stale check and the log line. No Windows calls, so all of it
 //! is unit-tested.
 
 use cv_core::{PointerUnit, Role, ScreenPoint, ScreenRect, focus::value_allowed, wording::CARET_LINE_MAX};
@@ -63,6 +63,78 @@ pub(super) fn password_mark(is_password: Option<bool>) -> bool {
 /// pattern both say `IsPassword` false (ADR 0022 step 4). "Can't tell" counts as a password.
 pub(super) fn text_allowed(point: Option<bool>, holder: Option<bool>) -> bool {
     value_allowed(point, holder) && value_allowed(holder, point)
+}
+
+/// The most children of a range the guard looks at; more is refused (ADR 0024).
+pub(super) const RANGE_CHILDREN_MAX: usize = 16;
+
+/// What the range guard found (ADR 0024 step 4): `IsPassword` of each chain element (the
+/// range's enclosing element and its control-view parents up to the Text element, innermost
+/// first), whether the walk reached the Text element, `IsPassword` of each child of the range,
+/// whether there were more than `RANGE_CHILDREN_MAX`, and whether a search under a child found an
+/// element with `IsPassword` true.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(super) struct RangeFacts {
+    pub(super) chain: Vec<Option<bool>>,
+    pub(super) reached: bool,
+    pub(super) children: Vec<Option<bool>>,
+    pub(super) too_many: bool,
+    pub(super) found_inside: bool,
+}
+
+/// Text from the range may be read only when every chain element and every child says
+/// `IsPassword` false, the walk reached the Text element, there were not too many children and
+/// nothing with `IsPassword` true was found under them (ADR 0024). "Can't tell" counts as a
+/// password, so the default (nothing known) refuses.
+pub(super) fn range_allowed(facts: &RangeFacts) -> bool {
+    facts.reached
+        && !facts.too_many
+        && !facts.found_inside
+        && facts.chain.iter().chain(&facts.children).all(|p| *p == Some(false))
+}
+
+/// Where the chain walk joins `find_holder`'s path: the index of the path element whose runtime
+/// id is `id`. The path runs from the element under the point up to, not including, the Text
+/// element; that element and the rest of the path join the chain (ADR 0024 step 2). An unreadable
+/// id on the path never matches.
+pub(super) fn chain_join(path: &[Option<Vec<i32>>], id: &[i32]) -> Option<usize> {
+    path.iter().position(|p| p.as_deref() == Some(id))
+}
+
+/// One element the guard looked at: its cached `IsPassword` and bounding rectangle.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct Guarded {
+    pub(super) password: Option<bool>,
+    pub(super) rect: Option<ScreenRect>,
+}
+
+/// The element a refused range speaks instead (ADR 0024 step 5), by index into the lists given
+/// to [`refusal_pick`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Pick {
+    Chain(usize),
+    Child(usize),
+    Found(usize),
+}
+
+/// The first, in this order, whose rectangle contains `p`: chain elements not saying `IsPassword`
+/// false, outermost first; children not saying false; found elements. `None`: the element under
+/// the point is spoken, as before ADR 0024. `chain` is innermost first, as the walk gives it.
+pub(super) fn refusal_pick(
+    chain: &[Guarded],
+    children: &[Guarded],
+    found: &[Option<ScreenRect>],
+    p: ScreenPoint,
+) -> Option<Pick> {
+    let holds = |rect: Option<ScreenRect>| rect.is_some_and(|r| r.contains(p));
+    let candidate = |g: &Guarded| g.password != Some(false) && holds(g.rect);
+    if let Some(i) = (0..chain.len()).rev().find(|&i| candidate(&chain[i])) {
+        return Some(Pick::Chain(i));
+    }
+    if let Some(i) = children.iter().position(candidate) {
+        return Some(Pick::Child(i));
+    }
+    found.iter().position(|r| holds(*r)).map(Pick::Found)
 }
 
 /// The first of the unit's rectangles that contains `p`: `RangeFromPoint` gives the nearest text
@@ -204,6 +276,101 @@ mod tests {
         ] {
             assert!(!text_allowed(point, holder), "{point:?} {holder:?}");
         }
+    }
+
+    fn facts(chain: &[Option<bool>], children: &[Option<bool>]) -> RangeFacts {
+        RangeFacts { chain: chain.to_vec(), reached: true, children: children.to_vec(), ..RangeFacts::default() }
+    }
+
+    #[test]
+    fn range_allowed_when_all_false_and_reached() {
+        assert!(range_allowed(&facts(&[Some(false), Some(false)], &[Some(false)])));
+    }
+
+    #[test]
+    fn range_allowed_with_empty_chain_and_no_children() {
+        // Notepad: the range encloses in the Document itself and has no children.
+        assert!(range_allowed(&facts(&[], &[])));
+    }
+
+    #[test]
+    fn range_refused_on_true_or_unknown_in_chain() {
+        for bad in [Some(true), None] {
+            assert!(!range_allowed(&facts(&[Some(false), bad], &[])), "{bad:?}");
+            assert!(!range_allowed(&facts(&[bad], &[Some(false)])), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn range_refused_on_true_or_unknown_child() {
+        for bad in [Some(true), None] {
+            assert!(!range_allowed(&facts(&[Some(false)], &[Some(false), bad])), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn range_refused_when_not_reached() {
+        let f = RangeFacts { reached: false, ..facts(&[Some(false)], &[]) };
+        assert!(!range_allowed(&f));
+        assert!(!range_allowed(&RangeFacts::default()), "nothing known refuses");
+    }
+
+    #[test]
+    fn range_refused_when_too_many_children() {
+        let f = RangeFacts { too_many: true, ..facts(&[], &[]) };
+        assert!(!range_allowed(&f));
+        assert_eq!(RANGE_CHILDREN_MAX, 16);
+    }
+
+    #[test]
+    fn range_refused_when_found_inside() {
+        let f = RangeFacts { found_inside: true, ..facts(&[Some(false)], &[Some(false)]) };
+        assert!(!range_allowed(&f));
+    }
+
+    #[test]
+    fn chain_join_gives_path_tail() {
+        let path = vec![Some(vec![1, 10]), None, Some(vec![1, 12])];
+        assert_eq!(chain_join(&path, &[1, 10]), Some(0));
+        assert_eq!(chain_join(&path, &[1, 12]), Some(2));
+        assert_eq!(chain_join(&path, &[1, 11]), None);
+        assert_eq!(chain_join(&[], &[1]), None);
+    }
+
+    fn g(password: Option<bool>, r: Option<ScreenRect>) -> Guarded {
+        Guarded { password, rect: r }
+    }
+
+    #[test]
+    fn refusal_pick_outermost_chain_first() {
+        let big = Some(rect(0, 0, 100, 100));
+        let small = Some(rect(10, 10, 20, 20));
+        // Innermost first: the small one is the enclosing element, the big one its parent.
+        let chain = [g(Some(true), small), g(None, big)];
+        assert_eq!(refusal_pick(&chain, &[], &[], p(15, 15)), Some(Pick::Chain(1)));
+        assert_eq!(refusal_pick(&chain[..1], &[], &[], p(15, 15)), Some(Pick::Chain(0)));
+    }
+
+    #[test]
+    fn refusal_pick_skips_false_elements() {
+        let r = Some(rect(0, 0, 100, 100));
+        let chain = [g(Some(false), r)];
+        let children = [g(Some(false), r), g(Some(true), r)];
+        assert_eq!(refusal_pick(&chain, &children, &[], p(5, 5)), Some(Pick::Child(1)));
+    }
+
+    #[test]
+    fn refusal_pick_child_before_found() {
+        let r = Some(rect(0, 0, 100, 100));
+        assert_eq!(refusal_pick(&[], &[g(None, r)], &[r], p(5, 5)), Some(Pick::Child(0)));
+        assert_eq!(refusal_pick(&[], &[g(Some(false), r)], &[None, r], p(5, 5)), Some(Pick::Found(1)));
+    }
+
+    #[test]
+    fn refusal_pick_none_when_no_rect_holds_point() {
+        let r = Some(rect(0, 0, 10, 10));
+        assert_eq!(refusal_pick(&[g(Some(true), r)], &[g(None, None)], &[r], p(50, 50)), None);
+        assert_eq!(refusal_pick(&[], &[], &[], p(0, 0)), None);
     }
 
     #[test]
