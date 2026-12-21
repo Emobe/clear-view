@@ -14,7 +14,7 @@ pub use focus::{
     Reading, Role, States, Value, WindowInfo,
 };
 pub use speech::{
-    FocusMemory, Kind, Level, MouseEchoMode, ReadCommand, SpeechOp, SpeechQueue, SpeechSettings, Utterance, utterances_for,
+    FocusMemory, Kind, Level, MouseEchoMode, PointerEcho, ReadCommand, SpeechOp, SpeechQueue, SpeechSettings, Utterance, utterances_for,
 };
 pub use tracking::{Following, Tracker};
 pub use typing::{
