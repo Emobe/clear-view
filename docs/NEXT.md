@@ -1,6 +1,6 @@
 # Next
 
-State: in-progress
+State: awaiting-approval
 Item: 12.2c The reader thread in cv-platform-win, cv-tts reporting started, finished and cut off, app wiring, Ctrl+Alt+Shift+R to start, pause and resume.
 Branch: step/12.2c-reader-thread
 ADR: 0028 (Accepted 2026-12-21)
@@ -10,6 +10,8 @@ Integration branch: none
 
 ## Resume
 
+- 12.2c built (2026-12-21, ADR 0028), waiting for your test. cv-platform-win `reading/` (`spawn_reader(hub, state)`, `ReaderHandle`, `ReaderWaker`, `ReaderCommand::{Toggle, Silence}`), `CoreEvent::ReadingStop`, `SpeechQueue::stop_reading`, the R binding, `SPF_IS_NOT_XML`, `spawn_speech` takes `Arc<EventHub>`, `CV_READ_LOG`. The reader takes hub events before commands and handles them after, so a `CutOff` never overtakes the silence that caused it.
+- Found while building, inside the approved readings: when a start point's paragraph may not be read, reading starts at the point itself; when the cut of a chunk over the cap does not match by Characters, one line is read instead, so nothing is said twice; a single line over 2000 units is cut and its rest is not read.
 - 12.2c plan approved 2026-12-21 with seven readings of ADR 0028: guard walk limit 32; anything on the way up not saying `IsPassword` false is "Password field"; the sentence start is read from the paragraph (else 8 lines back, else the line start when Characters do not match); a resume that does not match goes on from the chunk start; a fourth event `ReadingStop { at, session }` stops the voice without a silence; a UIA error or a position that does not advance stops with a log line only; no retry for the first press in a new browser window (12.6). B-010 is not fixed here: test with a OneCore voice, or fix it first.
 - 12.2b approved by your /flow:approve 12.2b on 2026-12-21, with no notes (PR #142). Before 12.2c, B-010 (major, open) is worth fixing: SAPI's early "finished" would make `ReadingState::Finished` come too soon. It is not marked blocks, so /flow:next names 12.2c; run /flow:step B-010 yourself to take it first.
 - 12.2b built (2026-12-21, ADR 0028), cv-core only; nothing publishes or handles the new events yet, so nothing is audible until 12.2c. events: `ReadingText`, `ReadingState` (`ReadProgress`), `ReadingNote` (`ReadNote`), no text in `Debug` or `describe`. reading.rs: `clean`, `sentences`, `sentence_start`, `Session` (`press`, `silence`, `pause`, `stop`, `open`, `resume`, `chunk`, `gap`, `skipped`, `end`, `progress`, `step`). Queue: `push_reading`, `push_reading_note`, `take_reading_states`. `wording::reading_note`, `Action::ReadToggle`.
@@ -29,7 +31,21 @@ Integration branch: none
 
 ## Verify
 
-None.
+Not run by Claude: only the gate and the unit tests were run, never the app. B-010 is not fixed, so choose a OneCore voice in the panel first (the saved one, Hazel, is SAPI).
+
+Run `CV_READ_LOG=1 CV_TTS_LOG=1 cargo run` with speech on.
+
+1. Notepad, caret in the middle of a sentence, Ctrl+Alt+Shift+R: it reads from the start of that sentence, sentence by sentence, and ends with "End of text".
+2. While it reads, press Ctrl: it stops at once. Then R: it goes on at the sentence it stopped in.
+3. R while reading pauses, R again resumes. Then the same with Ctrl+Alt+Shift held down and only R pressed twice.
+4. Typing echo on, type while it reads: it pauses.
+5. Pause, move the caret, R: it starts at the new place.
+6. Switch to another window while it reads: it pauses. With clear-view's own panel in front, R says that it is our own window.
+7. A long file, and one very long paragraph (over 2000 characters): no text skipped or said twice, and the magnifier stays smooth.
+8. A password field in the browser, R: only "Password field".
+9. The gap between sentences, OneCore voice: in the log, from `finished id N` to `playing id N+1`. Over about 200 ms needs a new ADR (ADR 0028).
+10. Speech off: R does nothing and the magnifier is as before. Then `cargo run -p app --no-default-features`: the same, no speech controls.
+11. Close clear-view while it reads: it ends cleanly and the system cursor is back.
 
 ## Notes
 
