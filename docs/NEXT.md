@@ -1,6 +1,6 @@
 # Next
 
-State: in-progress
+State: awaiting-approval
 Item: 12.2b cv-core: the reading events, `reading` (sentences, clean text, `Session`), the queue's reading session, wording, `Action::ReadToggle`. Unit tests, no Windows code.
 Branch: step/12.2b-reading-core
 ADR: 0028 (Accepted 2026-12-21)
@@ -10,6 +10,9 @@ Integration branch: none
 
 ## Resume
 
+- 12.2b built (2026-12-21, ADR 0028), cv-core only; nothing publishes or handles the new events yet, so nothing is audible until 12.2c. events: `ReadingText`, `ReadingState` (`ReadProgress`), `ReadingNote` (`ReadNote`), no text in `Debug` or `describe`. reading.rs: `clean`, `sentences`, `sentence_start`, `Session` (`press`, `silence`, `pause`, `stop`, `open`, `resume`, `chunk`, `gap`, `skipped`, `end`, `progress`, `step`). Queue: `push_reading`, `push_reading_note`, `take_reading_states`. `wording::reading_note`, `Action::ReadToggle`.
+- Readings of ADR 0028 you approved with the plan (2026-12-21): a sentence cut by a chunk's end is held and joined to the next chunk; a sentence is handed out only once it is known whether another follows (one more chunk read), so `last` is right before trailing blank lines; "Part not read" and "End of text" queue in order and never cut reading off, also just before sentence 0; a silence pauses `Session` itself, not only `CutOff`; a pause between two sentences resumes at the next; nothing after the start point says "End of text"; abbreviations match whole words as written, closing quotes after a CJK mark stay with it, 400 is UTF-16 units.
+- For 12.2c: (1) with Ctrl+Alt+Shift kept down, a second R sends no second silence, so `Press::Pause` must stop the voice itself. (2) app sends each silence to the reader before speech, and the reader handles commands before hub events. (3) cv-tts passes `ReadingText` to `push_reading` and `ReadingNote` to `push_reading_note` (after `accepts_event`), and publishes `take_reading_states`, also after a silence and when speech goes off. (4) The R binding and its test line, `SPF_IS_NOT_XML`, the chunk cap and guard choices, and `CV_READ_LOG` are 12.2c's. (5) A chunk needs `gap()` when it does not follow on from the last, and `end()` when the last part was refused. (6) No answer yet to the first press in a new browser window (docs/prototypes/reading.md), nor to the ADR 0028 gaps listed below.
 - 12.2a: plan approved 2026-12-21. New dev-only example crates/cv-platform-win/examples/read_probe.rs, nothing in the app. Ctrl+Alt+Shift+R (registered by the probe) reads the focused document once. Verify run by Claude at your request on 2026-12-21: all 7 cases as expected, the stop condition passes; results in docs/prototypes/reading.md (its "For 12.2b and 12.2c" lists what ADR 0028 doesn't cover). Case 7: both builds started with speech off, the magnifier went on and off, exit code 0, system cursor shown, settings.json unchanged; nobody looked at the picture. The next build item is 12.2b (cv-core).
 - 12.2a approved by your /flow:approve 12.2a on 2026-12-21, with no notes (PR #141).
 - Before 12.2b: 12.2a's results show what ADR 0028 doesn't cover (docs/prototypes/reading.md, "For 12.2b and 12.2c"). An 8-line chunk can end in the middle of a sentence, which 12.2b's `Session` has to join, and the first press in a new browser window finds nothing, which may need a retry. If ADR 0028 has to change for these, that needs a new ADR first. The rest (guard limit, visible ranges, Line steps) is 12.2c's.
@@ -24,7 +27,11 @@ Integration branch: none
 
 ## Verify
 
-None.
+Nothing new can be heard yet; this checks that nothing changed.
+
+1. Speech off: `cargo run`, then the magnifier on and off, zoom, and docked mode. Everything is as before.
+2. Speech on: focus, typing echo, mouse echo and Ctrl to silence are as before. Ctrl+Alt+Shift+R does nothing yet.
+3. Speech left out: `cargo run -p app --no-default-features`. The magnifier works and there are no speech controls.
 
 ## Notes
 
