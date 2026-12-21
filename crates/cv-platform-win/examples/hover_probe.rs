@@ -1,0 +1,1217 @@
+//! Hover probe (roadmap 11.1). A dev tool for measuring what UI Automation says about the
+//! pointer; not shipped. Built in the shape of the 9.1 focus probe.
+//!
+//! The pointer is polled every 20 ms with `GetPhysicalCursorPos` (never `GetCursorPos`: STATUS
+//! "Speech audit (8.1)"). When it has rested within `RADIUS` pixels for `--rest` ms (default 300),
+//! one block is printed, and nothing more until it moves away. Each block has:
+//!
+//! - `pointer`: the physical position, how long it rested, the window under it
+//!   (`WindowFromPhysicalPoint`) and that window's root, program and class. A `GetCursorPos`
+//!   value that differs from the physical one is printed too (it should not, per-monitor-v2).
+//! - `uia`: the element under the pointer, from one `ElementFromPointBuildCache` call (name,
+//!   control type, class, framework, pid, rectangle, `IsPassword`).
+//! - `text`: the element holding a Text pattern: the element itself, else the nearest ancestor
+//!   by the control view (`GetParentElementBuildCache`, at most `WALK_MAX` steps). Then
+//!   `RangeFromPoint` (the nearest degenerate range, Microsoft docs), the range's enclosing
+//!   element, and the character, word and line at the pointer (`ExpandToEnclosingUnit` on a copy
+//!   collapsed to its start, one capped `GetText` each). Each unit says `hit yes` only when one of
+//!   its bounding rectangles contains the pointer: over blank space `RangeFromPoint` still gives
+//!   the nearest text.
+//! - `value`: the Value pattern's value of the element under the pointer.
+//! - `msaa`: `AccessibleObjectFromPoint` (name, role, state), for comparison as in 9.1.
+//! - `same`: whether the element and the word are the ones of the previous block.
+//!
+//! Passwords: text and values are printed only when the element under the pointer and the element
+//! holding the Text pattern both say `IsPassword` false and MSAA does not say `PROTECTED`
+//! (`cv_core::focus::value_allowed`). "Can't tell" counts as a password. Names are printed, as in
+//! 9.1.
+//!
+//! Outlines (off with `--no-outline`): green the element, blue the word, yellow the line. They
+//! are click-through and answer `HTTRANSPARENT`; an element in our own process is marked
+//! `own window` all the same.
+//!
+//! UI Automation's timeouts are 500 ms, as on the caret and focus threads, and every line gives
+//! its ms. The output holds the text under the pointer: use test text, and keep the log out of
+//! git.
+//!
+//! Run: `cargo run -p cv-platform-win --example hover_probe` (add `> probe.txt` to keep the
+//! output; `-- --rest 500` changes the rest time). Ctrl+C stops it and the outlines go with the
+//! process; it changes nothing system-wide, so there is nothing to restore.
+
+fn main() {
+    #[cfg(windows)]
+    probe::run();
+}
+
+#[cfg(windows)]
+mod probe {
+    use super::outline;
+    use std::{
+        ffi::c_void,
+        thread,
+        time::{Duration, Instant},
+    };
+
+    use cv_core::{ScreenPoint, ScreenRect};
+    use windows::{
+        Win32::{
+            Foundation::{CloseHandle, HWND, POINT, RECT},
+            System::{
+                Com::{
+                    CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx,
+                    SAFEARRAY,
+                },
+                Ole::{
+                    SafeArrayDestroy, SafeArrayGetElement, SafeArrayGetLBound, SafeArrayGetUBound,
+                },
+                Threading::{
+                    OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
+                    QueryFullProcessImageNameW,
+                },
+                Variant::{VARIANT, VT_I4, VariantClear},
+            },
+            UI::{
+                Accessibility::{
+                    AccessibleObjectFromPoint, CUIAutomation8, GetRoleTextW, GetStateTextW,
+                    IAccessible, IUIAutomation, IUIAutomation2, IUIAutomationCacheRequest,
+                    IUIAutomationElement, IUIAutomationTextPattern, IUIAutomationTextRange,
+                    IUIAutomationTreeWalker, IUIAutomationValuePattern,
+                    TextPatternRangeEndpoint_End, TextPatternRangeEndpoint_Start, TextUnit,
+                    TextUnit_Character, TextUnit_Line, TextUnit_Word,
+                    UIA_BoundingRectanglePropertyId, UIA_ClassNamePropertyId,
+                    UIA_ControlTypePropertyId, UIA_FrameworkIdPropertyId, UIA_IsPasswordPropertyId,
+                    UIA_NamePropertyId, UIA_ProcessIdPropertyId, UIA_TextPatternId,
+                    UIA_ValuePatternId,
+                },
+                WindowsAndMessaging::{
+                    CHILDID_SELF, GA_ROOT, GetAncestor, GetClassNameW, GetCursorPos,
+                    GetPhysicalCursorPos, GetWindowTextW, GetWindowThreadProcessId,
+                    WindowFromPhysicalPoint,
+                },
+            },
+        },
+        core::{BSTR, Error, PWSTR, Result},
+    };
+
+    /// How often the pointer is read.
+    const POLL: Duration = Duration::from_millis(20);
+    /// How long the pointer must rest before a block, unless `--rest` says otherwise.
+    const REST_DEFAULT: Duration = Duration::from_millis(300);
+    /// Movement up to this many pixels on either axis still counts as resting.
+    const RADIUS: i32 = 3;
+    /// The most control-view steps up from the element to find a Text pattern.
+    const WALK_MAX: usize = 8;
+    /// UI Automation's timeouts, as on the caret and focus threads.
+    const UIA_TIMEOUT_MS: u32 = 500;
+    /// Longest name, value or title printed; the rest is cut.
+    const MAX_TEXT: usize = 80;
+    /// `STATE_SYSTEM_PROTECTED`, the MSAA way of saying "password".
+    const STATE_PROTECTED: u32 = 0x2000_0000;
+
+    /// The units read at the pointer, with the caps of caret_probe 10.4a. A unit is read with one
+    /// more character than its cap, so a cut shows.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    enum Unit {
+        Character,
+        Word,
+        Line,
+    }
+
+    impl Unit {
+        const ALL: [Unit; 3] = [Unit::Character, Unit::Word, Unit::Line];
+
+        fn uia(self) -> TextUnit {
+            match self {
+                Unit::Character => TextUnit_Character,
+                Unit::Word => TextUnit_Word,
+                Unit::Line => TextUnit_Line,
+            }
+        }
+
+        fn cap(self) -> usize {
+            match self {
+                Unit::Character => 8,
+                Unit::Word => 64,
+                Unit::Line => 300,
+            }
+        }
+
+        fn name(self) -> &'static str {
+            match self {
+                Unit::Character => "char",
+                Unit::Word => "word",
+                Unit::Line => "line",
+            }
+        }
+    }
+
+    struct Options {
+        rest: Duration,
+        outline: bool,
+    }
+
+    fn options() -> Options {
+        let mut options = Options {
+            rest: REST_DEFAULT,
+            outline: true,
+        };
+        let mut args = std::env::args().skip(1);
+        while let Some(arg) = args.next() {
+            match arg.as_str() {
+                "--rest" => match args.next().and_then(|v| v.parse::<u64>().ok()) {
+                    Some(ms) => options.rest = Duration::from_millis(ms),
+                    None => eprintln!("[probe] --rest needs a number of ms; keeping 300"),
+                },
+                "--no-outline" => options.outline = false,
+                other => eprintln!("[probe] unknown argument {other:?} ignored"),
+            }
+        }
+        options
+    }
+
+    pub fn run() {
+        let options = options();
+        // Physical pixels everywhere, as in the app.
+        cv_platform_win::set_dpi_awareness();
+
+        // ADR 0003's rules for UIA: MTA first, on a thread that owns no window.
+        if let Err(e) = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.ok() {
+            eprintln!("[probe] CoInitializeEx failed: {}", describe(&e));
+        }
+        let reader = create_uia().and_then(|uia| match Reader::new(uia) {
+            Ok(reader) => Some(reader),
+            Err(e) => {
+                eprintln!("[probe] cache request or walker failed: {}", describe(&e));
+                None
+            }
+        });
+
+        // The outline windows live on their own thread: a UIA thread must not own windows.
+        if options.outline {
+            outline::spawn();
+        }
+
+        println!(
+            "hover probe: one block each time the pointer rests {} ms, points in physical screen \
+             pixels. Outlines: green element, blue word, yellow line. Text and values are shown \
+             only where IsPassword is false. Ctrl+C to stop.",
+            options.rest.as_millis()
+        );
+        let start = Instant::now();
+        let mut rest = Rest::new(options.rest);
+        let mut last: Option<Last> = None;
+        loop {
+            let now = Instant::now();
+            let mut pt = POINT::default();
+            if unsafe { GetPhysicalCursorPos(&mut pt) }.is_ok() {
+                match rest.tick(ScreenPoint { x: pt.x, y: pt.y }, now) {
+                    Step::Rested(rested) => {
+                        let (rects, next) =
+                            report(reader.as_ref(), start, pt, rested, last.as_ref());
+                        last = next;
+                        if options.outline {
+                            outline::show(rects);
+                        }
+                    }
+                    Step::Moved if options.outline => outline::show([None; outline::SLOTS]),
+                    Step::Moved | Step::Still => {}
+                }
+            }
+            thread::sleep(POLL.saturating_sub(now.elapsed()));
+        }
+    }
+
+    fn create_uia() -> Option<IUIAutomation> {
+        use windows::core::Interface;
+        let uia: IUIAutomation =
+            match unsafe { CoCreateInstance(&CUIAutomation8, None, CLSCTX_INPROC_SERVER) } {
+                Ok(uia) => uia,
+                Err(e) => {
+                    eprintln!("[probe] UI Automation unavailable: {}", describe(&e));
+                    return None;
+                }
+            };
+        match uia.cast::<IUIAutomation2>() {
+            Ok(uia2) => unsafe {
+                let _ = uia2.SetConnectionTimeout(UIA_TIMEOUT_MS);
+                let _ = uia2.SetTransactionTimeout(UIA_TIMEOUT_MS);
+            },
+            Err(e) => eprintln!(
+                "[probe] IUIAutomation2 unavailable ({}); UIA timeouts stay 2 s and 20 s",
+                describe(&e)
+            ),
+        }
+        Some(uia)
+    }
+
+    // ── Resting ──────────────────────────────────────────────────────────────────
+
+    /// What one poll of the pointer means.
+    #[derive(Debug, PartialEq)]
+    enum Step {
+        /// Still resting, or still moving, and nothing to do.
+        Still,
+        /// It has just left where it was: a new rest starts here.
+        Moved,
+        /// It has rested this long: read once.
+        Rested(Duration),
+    }
+
+    /// Decides when the pointer has rested. The anchor is where a rest started; leaving it by more
+    /// than `RADIUS` on either axis starts a new rest, so slow drift counts as movement.
+    struct Rest {
+        rest: Duration,
+        anchor: Option<(ScreenPoint, Instant)>,
+        read: bool,
+    }
+
+    impl Rest {
+        fn new(rest: Duration) -> Self {
+            Self {
+                rest,
+                anchor: None,
+                read: false,
+            }
+        }
+
+        fn tick(&mut self, p: ScreenPoint, now: Instant) -> Step {
+            match self.anchor {
+                Some((a, since)) if (p.x - a.x).abs() <= RADIUS && (p.y - a.y).abs() <= RADIUS => {
+                    let rested = now.duration_since(since);
+                    if !self.read && rested >= self.rest {
+                        self.read = true;
+                        Step::Rested(rested)
+                    } else {
+                        Step::Still
+                    }
+                }
+                anchor => {
+                    self.anchor = Some((p, now));
+                    self.read = false;
+                    if anchor.is_some() {
+                        Step::Moved
+                    } else {
+                        Step::Still
+                    }
+                }
+            }
+        }
+    }
+
+    // ── UI Automation ────────────────────────────────────────────────────────────
+
+    /// The UIA object, the one cache request every element read uses, and the control-view walker.
+    struct Reader {
+        uia: IUIAutomation,
+        request: IUIAutomationCacheRequest,
+        walker: IUIAutomationTreeWalker,
+    }
+
+    impl Reader {
+        fn new(uia: IUIAutomation) -> Result<Self> {
+            let request = unsafe { uia.CreateCacheRequest() }?;
+            for property in [
+                UIA_NamePropertyId,
+                UIA_ControlTypePropertyId,
+                UIA_ClassNamePropertyId,
+                UIA_FrameworkIdPropertyId,
+                UIA_ProcessIdPropertyId,
+                UIA_BoundingRectanglePropertyId,
+                UIA_IsPasswordPropertyId,
+            ] {
+                unsafe { request.AddProperty(property) }?;
+            }
+            for pattern in [UIA_TextPatternId, UIA_ValuePatternId] {
+                unsafe { request.AddPattern(pattern) }?;
+            }
+            let walker = unsafe { uia.ControlViewWalker() }?;
+            Ok(Self {
+                uia,
+                request,
+                walker,
+            })
+        }
+    }
+
+    /// The previous block's element and word, for the `same` line.
+    struct Last {
+        element: IUIAutomationElement,
+        holder: Option<IUIAutomationElement>,
+        word: Option<IUIAutomationTextRange>,
+    }
+
+    /// What the text read found.
+    struct Holder {
+        element: IUIAutomationElement,
+        pattern: IUIAutomationTextPattern,
+        /// Control-view steps up from the element under the pointer; 0 is the element itself.
+        steps: usize,
+        password: Option<bool>,
+    }
+
+    /// Prints one block. Gives the outline rectangles (element, word, line) and what the next
+    /// block's `same` line compares with.
+    fn report(
+        reader: Option<&Reader>,
+        start: Instant,
+        pt: POINT,
+        rested: Duration,
+        last: Option<&Last>,
+    ) -> ([Option<ScreenRect>; outline::SLOTS], Option<Last>) {
+        let point = ScreenPoint { x: pt.x, y: pt.y };
+        let mut rects = [None; outline::SLOTS];
+        println!(
+            "[{:>7.2}s] pointer {},{} rested {} ms   window {}",
+            start.elapsed().as_secs_f64(),
+            pt.x,
+            pt.y,
+            rested.as_millis(),
+            window_line(unsafe { WindowFromPhysicalPoint(pt) })
+        );
+        let mut logical = POINT::default();
+        if unsafe { GetCursorPos(&mut logical) }.is_ok() && (logical.x, logical.y) != (pt.x, pt.y) {
+            println!("  dpi   GetCursorPos differs: {},{}", logical.x, logical.y);
+        }
+
+        let Some(reader) = reader else {
+            println!("  uia   none (UI Automation unavailable)");
+            return (rects, None);
+        };
+
+        // The element under the pointer.
+        let t = Instant::now();
+        let element = match unsafe { reader.uia.ElementFromPointBuildCache(pt, &reader.request) } {
+            Ok(element) => element,
+            Err(e) => {
+                println!(
+                    "  uia   {} (ElementFromPointBuildCache)   {}",
+                    describe(&e),
+                    ms(t.elapsed())
+                );
+                println!("  msaa  {}", msaa_line(pt).0);
+                return (rects, None);
+            }
+        };
+        let took = t.elapsed();
+        let password = cached_password(&element);
+        let element_rect = cached_rect(&element);
+        rects[1] = element_rect;
+        println!(
+            "  uia   {}   {}",
+            element_about(&element, element_rect),
+            ms(took)
+        );
+
+        // MSAA first, so its PROTECTED bit can gate the text and the value.
+        let (msaa_text, protected) = msaa_line(pt);
+
+        // The text.
+        let t = Instant::now();
+        let holder = find_holder(reader, &element, password);
+        let mut word = None;
+        match &holder {
+            Err(msg) => println!("  text  {msg}   {}", ms(t.elapsed())),
+            Ok(h) => {
+                let found = ms(t.elapsed());
+                let place = if h.steps == 0 {
+                    "on the element".to_string()
+                } else {
+                    format!(
+                        "via ancestor {} up: {} {:?}",
+                        h.steps,
+                        cached_type(&h.element),
+                        bstr(unsafe { h.element.CachedName() })
+                    )
+                };
+                println!("  text  {place}   {found}");
+                let (line, word_range, unit_rects) = text_line(h, point, password, protected);
+                word = word_range;
+                rects[2] = unit_rects[0];
+                rects[3] = unit_rects[1];
+                println!("        {line}");
+            }
+        }
+
+        // The value.
+        let t = Instant::now();
+        let value = if cv_core::focus::value_allowed(password, protected) {
+            uia_value(&element)
+        } else {
+            withheld(password, protected).into()
+        };
+        println!("  value {value}   {}", ms(t.elapsed()));
+        println!("  msaa  {msaa_text}");
+
+        let holder_element = holder.ok().map(|h| h.element);
+        println!(
+            "  same  {}",
+            same_line(
+                reader,
+                last,
+                &element,
+                holder_element.as_ref(),
+                word.as_ref()
+            )
+        );
+        (
+            rects,
+            Some(Last {
+                element,
+                holder: holder_element,
+                word,
+            }),
+        )
+    }
+
+    /// The element itself when it has a Text pattern, else the nearest control-view ancestor
+    /// that does, at most `WALK_MAX` steps up.
+    fn find_holder(
+        reader: &Reader,
+        element: &IUIAutomationElement,
+        password: Option<bool>,
+    ) -> std::result::Result<Holder, String> {
+        let mut current = element.clone();
+        let mut current_password = password;
+        for steps in 0..=WALK_MAX {
+            if let Ok(pattern) =
+                unsafe { current.GetCachedPatternAs::<IUIAutomationTextPattern>(UIA_TextPatternId) }
+            {
+                return Ok(Holder {
+                    element: current,
+                    pattern,
+                    steps,
+                    password: current_password,
+                });
+            }
+            if steps == WALK_MAX {
+                break;
+            }
+            current = match unsafe {
+                reader
+                    .walker
+                    .GetParentElementBuildCache(&current, &reader.request)
+            } {
+                Ok(parent) => parent,
+                Err(e) if e.code().is_ok() => {
+                    return Err(format!(
+                        "none (no Text pattern up to the root, {} steps)",
+                        steps + 1
+                    ));
+                }
+                Err(e) => {
+                    return Err(format!(
+                        "{} (GetParentElementBuildCache, step {})",
+                        describe(&e),
+                        steps + 1
+                    ));
+                }
+            };
+            current_password = cached_password(&current);
+        }
+        Err(format!("none (no Text pattern within {WALK_MAX} steps)"))
+    }
+
+    /// The range line: the enclosing element, then each unit with its hit, or why there is no
+    /// text. Gives the word range, and the word and line rectangles for the outlines.
+    fn text_line(
+        holder: &Holder,
+        point: ScreenPoint,
+        password: Option<bool>,
+        protected: Option<bool>,
+    ) -> (
+        String,
+        Option<IUIAutomationTextRange>,
+        [Option<ScreenRect>; 2],
+    ) {
+        let t = Instant::now();
+        let pt = POINT {
+            x: point.x,
+            y: point.y,
+        };
+        let range = match unsafe { holder.pattern.RangeFromPoint(pt) } {
+            Ok(range) => range,
+            Err(e) => {
+                return (
+                    format!("{} (RangeFromPoint)   {}", describe(&e), ms(t.elapsed())),
+                    None,
+                    [None; 2],
+                );
+            }
+        };
+        let enclosing = match unsafe { range.GetEnclosingElement() } {
+            Ok(e) => format!(
+                "range in {} {:?}",
+                current_type(&e),
+                bstr(unsafe { e.CurrentName() })
+            ),
+            Err(e) => format!("range in ? ({})", describe(&e)),
+        };
+        if !text_allowed(password, holder.password, protected) {
+            let reason = withheld(
+                if password == Some(true) || holder.password == Some(true) {
+                    Some(true)
+                } else if password.is_none() || holder.password.is_none() {
+                    None
+                } else {
+                    Some(false)
+                },
+                protected,
+            );
+            return (
+                format!("{enclosing}  {reason}   {}", ms(t.elapsed())),
+                None,
+                [None; 2],
+            );
+        }
+        let mut parts = enclosing;
+        let mut word = None;
+        let mut outline = [None; 2];
+        for unit in Unit::ALL {
+            let u = Instant::now();
+            match unit_read(&range, unit) {
+                Ok((text, unit_range, unit_rects)) => {
+                    let hit = hit(&unit_rects, point);
+                    parts.push_str(&format!(
+                        "  {} {text} hit {}",
+                        unit.name(),
+                        if unit_rects.is_empty() {
+                            "? (no rect)"
+                        } else if hit {
+                            "yes"
+                        } else {
+                            "no"
+                        }
+                    ));
+                    let shown = unit_rects
+                        .iter()
+                        .find(|r| r.contains(point))
+                        .or(unit_rects.first())
+                        .copied();
+                    match unit {
+                        Unit::Character => {}
+                        Unit::Word => {
+                            outline[0] = shown;
+                            word = Some(unit_range);
+                        }
+                        Unit::Line => outline[1] = shown,
+                    }
+                }
+                Err(msg) => parts.push_str(&format!("  {} {msg}", unit.name())),
+            }
+            parts.push_str(&format!(" ({})", ms(u.elapsed())));
+        }
+        (format!("{parts}   {}", ms(t.elapsed())), word, outline)
+    }
+
+    /// The unit at the point: a copy collapsed to its start, expanded, read with a cap, and its
+    /// bounding rectangles.
+    fn unit_read(
+        at: &IUIAutomationTextRange,
+        unit: Unit,
+    ) -> std::result::Result<(String, IUIAutomationTextRange, Vec<ScreenRect>), String> {
+        let range = unsafe { at.Clone() }.map_err(|e| format!("{} (Clone)", describe(&e)))?;
+        unsafe {
+            range.MoveEndpointByRange(
+                TextPatternRangeEndpoint_End,
+                &range,
+                TextPatternRangeEndpoint_Start,
+            )
+        }
+        .map_err(|e| format!("{} (collapse)", describe(&e)))?;
+        unsafe { range.ExpandToEnclosingUnit(unit.uia()) }
+            .map_err(|e| format!("{} (ExpandToEnclosingUnit)", describe(&e)))?;
+        let text = unsafe { range.GetText(unit.cap() as i32 + 1) }
+            .map_err(|e| format!("{} (GetText)", describe(&e)))?;
+        let rects = bounding_rects(&range).unwrap_or_default();
+        Ok((quote(&text.to_string(), unit.cap()), range, rects))
+    }
+
+    /// The Value pattern's value. Only called when `value_allowed` allowed it.
+    fn uia_value(element: &IUIAutomationElement) -> String {
+        match unsafe { element.GetCachedPatternAs::<IUIAutomationValuePattern>(UIA_ValuePatternId) }
+        {
+            Ok(p) => match unsafe { p.CurrentValue() } {
+                Ok(v) => format!("{:?}", clip(&v.to_string())),
+                Err(e) => format!("{} (ValuePattern.CurrentValue)", describe(&e)),
+            },
+            Err(_) => "none (no Value pattern)".into(),
+        }
+    }
+
+    /// Whether this block's element and word are the previous block's.
+    fn same_line(
+        reader: &Reader,
+        last: Option<&Last>,
+        element: &IUIAutomationElement,
+        holder: Option<&IUIAutomationElement>,
+        word: Option<&IUIAutomationTextRange>,
+    ) -> String {
+        let Some(last) = last else {
+            return "first block".into();
+        };
+        let compare = |a: &IUIAutomationElement, b: &IUIAutomationElement| {
+            unsafe { reader.uia.CompareElements(a, b) }
+                .ok()
+                .map(|b| b.as_bool())
+        };
+        let same_element = compare(element, &last.element);
+        // Words are compared only inside the same Text pattern holder.
+        let same_word = match (word, &last.word) {
+            (None, None) => "none",
+            (Some(a), Some(b)) => match (holder, &last.holder) {
+                (Some(h), Some(last_h)) => match compare(h, last_h) {
+                    Some(true) => yes_no(unsafe { a.Compare(b) }.ok().map(|b| b.as_bool())),
+                    Some(false) => "no",
+                    None => "?",
+                },
+                _ => "no",
+            },
+            _ => "no",
+        };
+        format!("element {}  word {same_word}", yes_no(same_element))
+    }
+
+    fn element_about(element: &IUIAutomationElement, rect: Option<ScreenRect>) -> String {
+        let pid = unsafe { element.CachedProcessId() }.ok();
+        let own = if pid == Some(std::process::id() as i32) {
+            "  (own window)"
+        } else {
+            ""
+        };
+        format!(
+            "name {:?}  type {}  class {:?}  fw {:?}  pid {}  rect {}  password {}{own}",
+            bstr(unsafe { element.CachedName() }),
+            cached_type(element),
+            bstr(unsafe { element.CachedClassName() }),
+            bstr(unsafe { element.CachedFrameworkId() }),
+            pid.map_or("?".into(), |p| p.to_string()),
+            rect.map_or("none".into(), fmt_rect),
+            yes_no(cached_password(element)),
+        )
+    }
+
+    fn cached_password(element: &IUIAutomationElement) -> Option<bool> {
+        unsafe { element.CachedIsPassword() }
+            .ok()
+            .map(|b| b.as_bool())
+    }
+
+    fn cached_rect(element: &IUIAutomationElement) -> Option<ScreenRect> {
+        unsafe { element.CachedBoundingRectangle() }
+            .ok()
+            .and_then(screen_rect)
+    }
+
+    fn cached_type(element: &IUIAutomationElement) -> String {
+        match unsafe { element.CachedControlType() } {
+            Ok(id) => format!("{} {}", control_type_name(id.0), id.0),
+            Err(e) => describe(&e),
+        }
+    }
+
+    fn current_type(element: &IUIAutomationElement) -> String {
+        match unsafe { element.CurrentControlType() } {
+            Ok(id) => format!("{} {}", control_type_name(id.0), id.0),
+            Err(e) => describe(&e),
+        }
+    }
+
+    fn screen_rect(r: RECT) -> Option<ScreenRect> {
+        let (width, height) = (r.right - r.left, r.bottom - r.top);
+        (width > 0 && height > 0).then_some(ScreenRect {
+            left: r.left,
+            top: r.top,
+            width: width as u32,
+            height: height as u32,
+        })
+    }
+
+    /// `GetBoundingRectangles` gives doubles, four per line of text: left, top, width, height.
+    fn bounding_rects(range: &IUIAutomationTextRange) -> Result<Vec<ScreenRect>> {
+        let array = unsafe { range.GetBoundingRectangles() }?;
+        if array.is_null() {
+            return Ok(Vec::new());
+        }
+        let values = read_doubles(array);
+        let _ = unsafe { SafeArrayDestroy(array) };
+        Ok(values?
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|r| ScreenRect {
+                left: r[0].round() as i32,
+                top: r[1].round() as i32,
+                width: r[2].max(0.0).round() as u32,
+                height: r[3].max(0.0).round() as u32,
+            })
+            .collect())
+    }
+
+    fn read_doubles(array: *const SAFEARRAY) -> Result<Vec<f64>> {
+        let lower = unsafe { SafeArrayGetLBound(array, 1) }?;
+        let upper = unsafe { SafeArrayGetUBound(array, 1) }?;
+        let mut values = Vec::new();
+        for i in lower..=upper {
+            let mut value = 0f64;
+            unsafe { SafeArrayGetElement(array, &i, &mut value as *mut f64 as *mut c_void) }?;
+            values.push(value);
+        }
+        Ok(values)
+    }
+
+    // ── MSAA ─────────────────────────────────────────────────────────────────────
+
+    /// The `msaa` line and the `PROTECTED` bit (`None` when the state could not be read).
+    fn msaa_line(pt: POINT) -> (String, Option<bool>) {
+        let t = Instant::now();
+        let mut acc: Option<IAccessible> = None;
+        let mut child = VARIANT::default();
+        if let Err(e) = unsafe { AccessibleObjectFromPoint(pt, &mut acc, &mut child) } {
+            return (
+                format!(
+                    "{} (AccessibleObjectFromPoint)   {}",
+                    describe(&e),
+                    ms(t.elapsed())
+                ),
+                None,
+            );
+        }
+        let Some(acc) = acc else {
+            let _ = unsafe { VariantClear(&mut child) };
+            return (
+                "none (AccessibleObjectFromPoint gave no object)".into(),
+                None,
+            );
+        };
+        let state = unsafe { acc.get_accState(&child) }
+            .ok()
+            .and_then(|v| variant_i4(&v));
+        let protected = state.map(|s| s as u32 & STATE_PROTECTED != 0);
+        let role = match unsafe { acc.get_accRole(&child) } {
+            Ok(v) => match variant_i4(&v) {
+                Some(role) => format!("{} {role}", role_text(role as u32)),
+                None => "non-standard role".into(),
+            },
+            Err(e) => describe(&e),
+        };
+        let text = format!(
+            "name {:?}  role {role}  child {}  state {}   {}",
+            bstr(unsafe { acc.get_accName(&child) }),
+            variant_i4(&child).map_or("?".to_string(), |c| {
+                if c == CHILDID_SELF as i32 {
+                    "self".into()
+                } else {
+                    c.to_string()
+                }
+            }),
+            state.map_or("?".into(), |s| state_names(s as u32)),
+            ms(t.elapsed())
+        );
+        let _ = unsafe { VariantClear(&mut child) };
+        (text, protected)
+    }
+
+    fn variant_i4(v: &VARIANT) -> Option<i32> {
+        // SAFETY: the union field read is the one `vt` says is set.
+        unsafe {
+            let inner = &*v.Anonymous.Anonymous;
+            if inner.vt == VT_I4 {
+                Some(inner.Anonymous.lVal)
+            } else {
+                None
+            }
+        }
+    }
+
+    fn role_text(role: u32) -> String {
+        let mut buf = [0u16; 128];
+        let len = unsafe { GetRoleTextW(role, Some(&mut buf)) } as usize;
+        String::from_utf16_lossy(&buf[..len.min(buf.len())])
+    }
+
+    fn state_names(state: u32) -> String {
+        if state == 0 {
+            return "normal".into();
+        }
+        let mut names = Vec::new();
+        for bit in (0..32).map(|i| 1u32 << i).filter(|bit| state & bit != 0) {
+            let mut buf = [0u16; 64];
+            let len = unsafe { GetStateTextW(bit, Some(&mut buf)) } as usize;
+            names.push(String::from_utf16_lossy(&buf[..len.min(buf.len())]));
+        }
+        names.join(",")
+    }
+
+    // ── Windows ──────────────────────────────────────────────────────────────────
+
+    fn window_line(hwnd: HWND) -> String {
+        if hwnd.is_invalid() {
+            return "none".into();
+        }
+        let root = unsafe { GetAncestor(hwnd, GA_ROOT) };
+        let mut pid = 0;
+        unsafe { GetWindowThreadProcessId(hwnd, Some(&mut pid)) };
+        let mut line = format!(
+            "{} {} class {:?}",
+            hex(hwnd),
+            process_name(pid),
+            class_name(hwnd)
+        );
+        if !root.is_invalid() && root != hwnd {
+            line.push_str(&format!(
+                "  root {} \"{}\" class {:?}",
+                hex(root),
+                window_text(root),
+                class_name(root)
+            ));
+        } else {
+            line.push_str(&format!(" \"{}\"", window_text(hwnd)));
+        }
+        line
+    }
+
+    fn window_text(hwnd: HWND) -> String {
+        let mut buf = [0u16; 256];
+        let len = unsafe { GetWindowTextW(hwnd, &mut buf) }.max(0) as usize;
+        clip(&String::from_utf16_lossy(&buf[..len]))
+    }
+
+    fn class_name(hwnd: HWND) -> String {
+        let mut buf = [0u16; 256];
+        let len = unsafe { GetClassNameW(hwnd, &mut buf) }.max(0) as usize;
+        String::from_utf16_lossy(&buf[..len])
+    }
+
+    fn process_name(pid: u32) -> String {
+        let Ok(process) = (unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) })
+        else {
+            return "?".into();
+        };
+        let mut buf = [0u16; 1024];
+        let mut len = buf.len() as u32;
+        let queried = unsafe {
+            QueryFullProcessImageNameW(
+                process,
+                PROCESS_NAME_WIN32,
+                PWSTR(buf.as_mut_ptr()),
+                &mut len,
+            )
+        };
+        let _ = unsafe { CloseHandle(process) };
+        match queried {
+            Ok(()) => {
+                let path = String::from_utf16_lossy(&buf[..len as usize]);
+                path.rsplit('\\').next().unwrap_or(&path).to_string()
+            }
+            Err(_) => "?".into(),
+        }
+    }
+
+    // ── Pure helpers ─────────────────────────────────────────────────────────────
+
+    /// May text read through `holder`'s Text pattern be printed? Only when the element under the
+    /// pointer and the holder both say they are not a password, and MSAA does not say it is.
+    fn text_allowed(point: Option<bool>, holder: Option<bool>, msaa: Option<bool>) -> bool {
+        cv_core::focus::value_allowed(point, msaa) && cv_core::focus::value_allowed(holder, msaa)
+    }
+
+    /// What to print in place of text or a value that may not be shown.
+    fn withheld(own: Option<bool>, other: Option<bool>) -> &'static str {
+        if own == Some(true) || other == Some(true) {
+            "<withheld: password>"
+        } else {
+            "<withheld: can't tell>"
+        }
+    }
+
+    /// Whether one of the rectangles contains the point (left and top edges inclusive).
+    fn hit(rects: &[ScreenRect], p: ScreenPoint) -> bool {
+        rects.iter().any(|r| r.contains(p))
+    }
+
+    /// The text quoted with Rust escapes (so `\r`, `\n` and `\t` show), cut at `cap` characters
+    /// and marked `...` when longer.
+    fn quote(text: &str, cap: usize) -> String {
+        if text.chars().count() > cap {
+            let cut: String = text.chars().take(cap).collect();
+            format!("{cut:?}...")
+        } else {
+            format!("{text:?}")
+        }
+    }
+
+    /// One line, at most `MAX_TEXT` characters: control characters become spaces and a cut is
+    /// marked with `...`.
+    fn clip(s: &str) -> String {
+        let flat: String = s
+            .chars()
+            .map(|c| if c.is_control() { ' ' } else { c })
+            .collect();
+        if flat.chars().count() > MAX_TEXT {
+            let mut cut: String = flat.chars().take(MAX_TEXT).collect();
+            cut.push_str("...");
+            cut
+        } else {
+            flat
+        }
+    }
+
+    fn yes_no(b: Option<bool>) -> &'static str {
+        match b {
+            Some(true) => "yes",
+            Some(false) => "no",
+            None => "?",
+        }
+    }
+
+    /// UI Automation control type ids 50000 to 50040, by name.
+    fn control_type_name(id: i32) -> &'static str {
+        const NAMES: [&str; 41] = [
+            "Button",
+            "Calendar",
+            "CheckBox",
+            "ComboBox",
+            "Edit",
+            "Hyperlink",
+            "Image",
+            "ListItem",
+            "List",
+            "Menu",
+            "MenuBar",
+            "MenuItem",
+            "ProgressBar",
+            "RadioButton",
+            "ScrollBar",
+            "Slider",
+            "Spinner",
+            "StatusBar",
+            "Tab",
+            "TabItem",
+            "Text",
+            "ToolBar",
+            "ToolTip",
+            "Tree",
+            "TreeItem",
+            "Custom",
+            "Group",
+            "Thumb",
+            "DataGrid",
+            "DataItem",
+            "Document",
+            "SplitButton",
+            "Window",
+            "Pane",
+            "Header",
+            "HeaderItem",
+            "Table",
+            "TitleBar",
+            "Separator",
+            "SemanticZoom",
+            "AppBar",
+        ];
+        usize::try_from(id - 50000)
+            .ok()
+            .and_then(|i| NAMES.get(i))
+            .copied()
+            .unwrap_or("?")
+    }
+
+    fn fmt_rect(r: ScreenRect) -> String {
+        format!("{},{} {}x{}", r.left, r.top, r.width, r.height)
+    }
+
+    fn ms(d: Duration) -> String {
+        format!("{:.1} ms", d.as_secs_f64() * 1000.0)
+    }
+
+    fn bstr(r: Result<BSTR>) -> String {
+        match r {
+            Ok(b) => clip(&b.to_string()),
+            Err(e) => format!("?({:#x})", e.code().0),
+        }
+    }
+
+    fn hex(hwnd: HWND) -> String {
+        format!("{:#x}", hwnd.0 as usize)
+    }
+
+    fn describe(e: &Error) -> String {
+        format!("error {:#010x} {}", e.code().0, e.message())
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        const REST: Duration = Duration::from_millis(300);
+
+        fn p(x: i32, y: i32) -> ScreenPoint {
+            ScreenPoint { x, y }
+        }
+
+        #[test]
+        fn a_still_pointer_is_read_once_after_the_rest() {
+            let t0 = Instant::now();
+            let mut rest = Rest::new(REST);
+            assert_eq!(rest.tick(p(10, 10), t0), Step::Still);
+            assert_eq!(
+                rest.tick(p(10, 10), t0 + Duration::from_millis(200)),
+                Step::Still
+            );
+            assert_eq!(
+                rest.tick(p(10, 10), t0 + Duration::from_millis(300)),
+                Step::Rested(Duration::from_millis(300))
+            );
+            assert_eq!(
+                rest.tick(p(10, 10), t0 + Duration::from_millis(900)),
+                Step::Still
+            );
+        }
+
+        #[test]
+        fn a_moving_pointer_is_never_read() {
+            let t0 = Instant::now();
+            let mut rest = Rest::new(REST);
+            assert_eq!(rest.tick(p(0, 0), t0), Step::Still);
+            for i in 1..50 {
+                let step = rest.tick(p(i * 10, 0), t0 + Duration::from_millis(20 * i as u64));
+                assert_eq!(step, Step::Moved, "poll {i}");
+            }
+        }
+
+        #[test]
+        fn jitter_inside_the_radius_counts_as_still() {
+            let t0 = Instant::now();
+            let mut rest = Rest::new(REST);
+            rest.tick(p(100, 100), t0);
+            assert_eq!(
+                rest.tick(
+                    p(100 + RADIUS, 100 - RADIUS),
+                    t0 + Duration::from_millis(100)
+                ),
+                Step::Still
+            );
+            assert_eq!(
+                rest.tick(p(100 - RADIUS, 100), t0 + Duration::from_millis(200)),
+                Step::Still
+            );
+            assert!(matches!(
+                rest.tick(p(100, 100 + RADIUS), t0 + Duration::from_millis(300)),
+                Step::Rested(_)
+            ));
+        }
+
+        #[test]
+        fn moving_away_rearms_the_read() {
+            let t0 = Instant::now();
+            let mut rest = Rest::new(REST);
+            rest.tick(p(0, 0), t0);
+            assert!(matches!(rest.tick(p(0, 0), t0 + REST), Step::Rested(_)));
+            let t1 = t0 + Duration::from_millis(500);
+            assert_eq!(rest.tick(p(RADIUS + 1, 0), t1), Step::Moved);
+            assert_eq!(
+                rest.tick(p(RADIUS + 1, 0), t1 + Duration::from_millis(299)),
+                Step::Still
+            );
+            assert!(matches!(
+                rest.tick(p(RADIUS + 1, 0), t1 + REST),
+                Step::Rested(_)
+            ));
+        }
+
+        #[test]
+        fn text_is_shown_only_when_both_elements_say_not_password() {
+            assert!(text_allowed(Some(false), Some(false), None));
+            assert!(text_allowed(Some(false), Some(false), Some(false)));
+            assert!(!text_allowed(Some(true), Some(false), None));
+            assert!(!text_allowed(Some(false), Some(true), None));
+            assert!(!text_allowed(Some(false), Some(false), Some(true)));
+        }
+
+        #[test]
+        fn cant_tell_on_either_element_withholds() {
+            assert!(!text_allowed(None, Some(false), Some(false)));
+            assert!(!text_allowed(Some(false), None, Some(false)));
+            assert_eq!(withheld(None, None), "<withheld: can't tell>");
+            assert_eq!(withheld(None, Some(true)), "<withheld: password>");
+            assert_eq!(withheld(Some(true), None), "<withheld: password>");
+        }
+
+        #[test]
+        fn hit_is_yes_only_when_a_rect_contains_the_point() {
+            let r = ScreenRect {
+                left: 10,
+                top: 20,
+                width: 30,
+                height: 10,
+            };
+            assert!(hit(&[r], p(10, 20)), "top-left edge is inside");
+            assert!(hit(&[r], p(39, 29)));
+            assert!(!hit(&[r], p(40, 25)), "right edge is outside");
+            assert!(!hit(&[r], p(5, 25)));
+            let second = ScreenRect {
+                left: 0,
+                top: 40,
+                width: 50,
+                height: 10,
+            };
+            assert!(
+                hit(&[r, second], p(1, 45)),
+                "any rect of a wrapped line counts"
+            );
+            assert!(!hit(&[], p(10, 20)));
+        }
+
+        #[test]
+        fn a_long_line_is_cut_at_the_cap_and_marked() {
+            assert_eq!(quote("hello", 8), "\"hello\"");
+            assert_eq!(quote("a\r\n", 8), "\"a\\r\\n\"");
+            assert_eq!(quote("abcdefghij", 8), "\"abcdefgh\"...");
+            assert_eq!(clip("a\r\nb"), "a  b");
+            assert_eq!(
+                clip(&"x".repeat(MAX_TEXT + 1)),
+                format!("{}...", "x".repeat(MAX_TEXT))
+            );
+        }
+
+        #[test]
+        fn control_types_are_named_and_unknown_ids_are_marked() {
+            assert_eq!(control_type_name(50000), "Button");
+            assert_eq!(control_type_name(50020), "Text");
+            assert_eq!(control_type_name(50030), "Document");
+            assert_eq!(control_type_name(50041), "?");
+            assert_eq!(control_type_name(-1), "?");
+        }
+
+        #[test]
+        fn empty_rects_are_no_rect() {
+            assert_eq!(
+                screen_rect(RECT {
+                    left: 5,
+                    top: 5,
+                    right: 5,
+                    bottom: 9
+                }),
+                None
+            );
+            assert_eq!(
+                screen_rect(RECT {
+                    left: 1,
+                    top: 2,
+                    right: 4,
+                    bottom: 6
+                }),
+                Some(ScreenRect {
+                    left: 1,
+                    top: 2,
+                    width: 3,
+                    height: 4
+                })
+            );
+        }
+    }
+}
+
+#[cfg(windows)]
+#[path = "common/outline.rs"]
+mod outline;
