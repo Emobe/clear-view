@@ -138,6 +138,23 @@ Current roadmap:
 - 10.2a cv-core typing echo (ADR 0020; branch step/10.2a-typing-core, PR #121): `typing` (`KeyStroke`, `StrokeKey`, `TypedKey` with character-free `Debug`, the `TypingGate` password gate, `NO_ECHO`, `TypingEchoMode` saved as `tts_typing_echo` default Characters, `TypingEcho` for Characters), `CoreEvent::KeyTyped` and the `Tracker` arm that ignores it. Approved 2026-12-20 ("I approve. Mark them as approved too"). Nothing speaks it until 10.2b2.
 - 10.2b1 Typing keystrokes and the gate in cv-platform-win (ADR 0020; branch step/10.2b1-typing-keys, PR #122): `keys.rs` (`KeyState`, `classify`, one `ToUnicodeEx` with bit 2), the hotkey thread's `wanted()` and `on_key`, `FocusWaker::typed`, the `TypingGate` on the focus thread publishing `KeyTyped`, app's `typing_wanted` atomic, `AppState::typing_echo_on`, `TypingGate::take_any_dropped`. Approved 2026-12-20 ("I approve") after your hand run. ADR 0020's stop check failed for elevated windows (Finding 41); you chose to go on without them. Nothing is spoken until 10.2b2.
 - 10.2b2 Typing echo spoken (ADR 0020; branch step/10.2b2-typing-echo-spoken, PR #123): the speech thread keeps `TypingEcho` next to `FocusMemory` and speaks accepted `KeyTyped` events as `Kind::Typing` by `tts_typing_echo`; the panel's Typing echo selector; the `[keys] typed <kind>` line behind `CV_FOCUS_LOG`. Approved 2026-12-20 ("approve") after your hand test. Words says nothing until 10.3.
+- 6.2 Cursor enhancement per ADR 0010 (6.2a to 6.2c3). Recorded 2026-12-21, confirmed by owner, built before flow. Nothing was tested for this entry; it is not in "Works".
+- 6.2c Enhanced pointer in the magnified view (6.2c1 to 6.2c3). Recorded 2026-12-21, confirmed by owner, built before flow. Nothing was tested for this entry; it is not in "Works".
+- 7.2 Docked pan built per ADR 0011 (7.2a to 7.2c). Recorded 2026-12-21, confirmed by owner, built before flow. Nothing was tested for this entry; it is not in "Works".
+- 8.4 Voice engine ADR (ADR 0012, Accepted). Recorded 2026-12-21, confirmed by owner, built before flow. Nothing was tested for this entry; it is not in "Works".
+- 8.5 Speech pipeline ADR (ADR 0013, Accepted). Recorded 2026-12-21, confirmed by owner, built before flow. Nothing was tested for this entry; it is not in "Works".
+- 8.6 Speech hotkeys ADR (ADR 0014, Accepted). Recorded 2026-12-21, confirmed by owner, built before flow. Nothing was tested for this entry; it is not in "Works".
+- 8.7 Engine per 8.4 (8.7a to 8.7d). Recorded 2026-12-21, confirmed by owner, built before flow. Nothing was tested for this entry; it is not in "Works".
+- 8.8 Pipeline per 8.5 and hotkeys per 8.6 (8.8a, 8.8b). Recorded 2026-12-21, confirmed by owner, built before flow. Nothing was tested for this entry; it is not in "Works".
+- 9.3 Focus events ADR (ADR 0015, Accepted). Recorded 2026-12-21, confirmed by owner, built before flow. Nothing was tested for this entry; it is not in "Works".
+- 9.4 Core focus events per 9.3 (9.4a, 9.4b). Recorded 2026-12-21, confirmed by owner, built before flow. Nothing was tested for this entry; it is not in "Works".
+- 9.6 Window and dialog changes (9.6a to 9.6c3). Recorded 2026-12-21, confirmed by owner, built before flow. Nothing was tested for this entry; it is not in "Works".
+- 9.6b Speak a dialog's text (9.6b1, 9.6b2; ADR 0016). Recorded 2026-12-21, confirmed by owner, built before flow. Nothing was tested for this entry; it is not in "Works".
+- 9.6c Dialogs outside the foreground window and prompts inside a window (ADRs 0017 and 0018; 9.6c2 and 9.6c3 not hand-tested). Recorded 2026-12-21, confirmed by owner, built before flow. Nothing was tested for this entry; it is not in "Works".
+- 9.8 Reading commands on hotkeys (9.8a, 9.8b1, 9.8b2; not hand-tested). Recorded 2026-12-21, confirmed by owner, built before flow. Nothing was tested for this entry; it is not in "Works".
+- 9.8b Read the whole active window or dialog (ADR 0019; not hand-tested). Recorded 2026-12-21, confirmed by owner, built before flow. Nothing was tested for this entry; it is not in "Works".
+- 10.1 Typing echo ADR (ADR 0020, Accepted). Recorded 2026-12-21, confirmed by owner, built before flow. Nothing was tested for this entry; it is not in "Works".
+- 10.2 Character echo (10.2a, 10.2b1, 10.2b2). Recorded 2026-12-21, confirmed by owner, built before flow. Nothing was tested for this entry; it is not in "Works".
 
 
 Audit note (2026-12-20): every entry above was checked against the code; the code, tests and files they name exist on master (spot checks by name, and every file path STATUS cites, see Finding A7). Kept as you recorded them. Six were recorded without your hand test, by your instruction: 9.6c2, 9.6c3, 9.7, 9.8a, 9.8b1 (nothing to hand-test) and 9.8b2; their Verify lists are under "Needs your run". 10.3 is approved but on the unmerged branch step/10.3-word-echo, so it is not in this list on master (see "Other work").
@@ -625,14 +642,6 @@ Hand tests owed (moved here from NEXT.md "Hand tests owed" on 2026-12-20, unchan
 
 Looks built, confirm (record with /flow:approve if you agree; the audit records nothing as done). Gate passes on master for all of these:
 - [ ] 10.3 Word echo: built and approved by you 2026-12-20 on step/10.3-word-echo (PR #124, open, not merged). Evidence on that branch: commits e69ea67 and e4c39dd, its STATUS Done entry. Not on master until #124 is merged.
-- [ ] 8.4 (ADR first) Voice engine: ADR 0012 Accepted; built by 8.7a to 8.7d (all Done).
-- [ ] 8.5 (ADR first) Speech pipeline: ADR 0013 Accepted; built by 8.8a and 8.8b (Done).
-- [ ] 8.6 (ADR first) Speech hotkeys: ADR 0014 Accepted; built by 8.6a and 8.6b (Done).
-- [ ] 9.3 (ADR first) Focus events: ADR 0015 Accepted; built by 9.4a and 9.4b (Done).
-- [ ] 9.6c (ADR first) Dialogs outside the foreground and prompts inside a window: ADRs 0017 and 0018 Accepted; 9.6c1 to 9.6c3 Done (9.6c2 and 9.6c3 not hand-tested).
-- [ ] 9.8b (ADR first) Read the whole window: ADR 0019 Accepted; 9.8b1 and 9.8b2 Done (not hand-tested).
-- [ ] 10.1 (ADR first) Typing echo: ADR 0020 Accepted; built by 10.2a to 10.2b2 (Done).
-- [ ] Parent items whose sub-items are all Done: 6.2 and 6.2c (6.2a, 6.2b, 6.2c1 to 6.2c3), 7.2 (7.2a to 7.2c), 8.7 (8.7a to 8.7d), 8.8 (8.8a, 8.8b), 9.4 (9.4a, 9.4b), 9.6 and 9.6b (9.6a, 9.6b1, 9.6b2, 9.6c1 to 9.6c3; ADR 0016 Accepted), 9.8 (9.8a, 9.8b1, 9.8b2), 10.2 (10.2a, 10.2b1, 10.2b2). 5.5 is split into 5.5a and 5.5b (Done) and 5.5c (yours, held).
 
 Items marked (you) that are not in Done:
 - [ ] Held by your recorded decisions (docs/HISTORY.md, 2026-10-11 and 2026-10-12): 1.8, 3.6, 4.9, 5.5c, 5.6 (not yours, held with performance work), 6.3 to 6.6 (not yours, held), 6.7, 6.8, 7.3, 8.3. Repo evidence they are not done: no docs/FEEDBACK.md (1.8, 3.6, 4.9), no tag v0.2.0 (3.6), no docs/prototypes/zoomtext-speech-usage.md (8.3).
