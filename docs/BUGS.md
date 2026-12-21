@@ -59,6 +59,16 @@ Severity: minor
 Repro: not given (not reproduced). Seen once at the end of the fullscreen run: release build, mouse echo and speech on, magnifier toggled with Ctrl+Alt+Shift+Z.
 Notes: The log line was `[focus] uia timed out in 14672; skipped until the foreground changes`.
 
+### B-008 The MSAA dialog read never releases the child objects from AccessibleChildren
+
+Found: 2026-12-21, during B-002
+Severity: minor
+Area: cv-platform-win `focus/dialog.rs` `MsaaSource::children` (ADR 0018)
+
+`children` fills a `Vec<VARIANT>` with `AccessibleChildren` and lets it drop. Each `VT_DISPATCH` child holds an `IDispatch` reference that the caller must release (Microsoft: "Clients must call the IUnknown::Release method for any IDispatch interfaces retrieved by this function"). The comment says "Dropping the VARIANTs releases the IDispatch pointers", but the Win32 `VARIANT` in windows 0.62.2 has no `Drop` (its fields are `ManuallyDrop`), so nothing is released. One COM reference leaks per child object on every MSAA dialog read, which keeps those objects alive in the target process too.
+
+Repro (by reading): crates/cv-platform-win/src/focus/dialog.rs, `MsaaSource::children`: no `VariantClear` on the `children` vector after the loop. By hand: with speech on, open and close a Win32 dialog (for example Notepad's Save changes prompt) many times and watch the handle and private byte counts of clear-view.exe grow.
+
 ## Fixed
 
 None yet.
