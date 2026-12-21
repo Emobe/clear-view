@@ -1,8 +1,8 @@
 # Next
 
-State: ready
+State: in-progress
 Item: 10.4a Probe, dev only: `caret_probe` prints the character, word and line at the caret (only when `IsPassword` is false), then you run it (ADR 0021).
-Branch: none
+Branch: step/10.4a-caret-text-probe
 ADR: 0021
 Last approved: ADR 0021, step/10.4-caret-speech-adr, 2026-12-21
 Stacking: off
