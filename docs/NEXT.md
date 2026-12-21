@@ -1,6 +1,6 @@
 # Next
 
-State: in-progress
+State: awaiting-approval
 Item: B-004 Mouse echo says no words in LibreOffice Writer
 Branch: fix/B-004-libreoffice-mouse-echo
 ADR: 0025
@@ -10,14 +10,23 @@ Integration branch: integration/bugs
 
 ## Resume
 
-- B-004 in progress (plan approved 2026-12-21, ADR 0025 Accepted, option 1). fix/B-003 and fix/B-006a are merged into this branch (read.rs taken from integration/bugs, where the two were already resolved). Plan: hover/ia2_iface.rs (hand-written `IAccessibleText`, shared with `hover_probe` by `#[path]`), hover/ia2.rs (`text_at`, ADR steps 1 to 8), read.rs calls it when `find_holder` gives `None` under a `SALFRAME` root, map.rs rules and tests, the probe's `ia2` line, CLAUDE.md. Your decisions at plan review: `, ia2 <miss>` is added to `element` lines too when IA2 was tried; the stop condition (`hover_probe` over Writer) runs as step 1 of B-004's Verify in the full integration test, and if it fails ADR 0025 is raised again and B-004 comes out of integration/bugs.
+- B-004 coded (2026-12-21, ADR 0025 option 1), merged into integration/bugs for the full test; PR #138 against master. Stacking on: no test of this fix alone. Its Verify (below, and in integration/bugs' NEXT.md) runs with the full test; step 1 is ADR 0025's stop condition, and if it fails ADR 0025 is raised again and B-004 comes out of integration/bugs. fix/B-003 and fix/B-006a are merged into this branch, so PR #138 shows their commits until #133 and #137 merge.
+- What changed: hover/ia2_iface.rs (hand-written `IAccessibleText`, vtable in AccessibleText.idl order, declared with `unsafe impl windows::core::Interface` rather than the `#[windows::core::interface]` macro the ADR names: the macro's expansion names the `windows_core` crate, which would be a new direct dependency; shared with `hover_probe` by `#[path]`). hover/ia2.rs `text_at` (ADR steps 1 to 8). read.rs: `root_at` gives the root's class; with no Text element under a `SALFRAME` root, `ia2::text_at` runs before the element fallback; `NoChar` is blank space. map.rs: `IA2_CLASSES`, `ia2_class`, `Ia2Facts`, `ia2_allowed`, `ia2_boundary`, `ia2_refuses_text`, `cut_to_cap`, `Ia2Miss`, `NoText::Ia2`, `Outcome::Text { via_ia2 }` and `Outcome::Element { ia2 }` (log `, via ia2` and `, ia2 <miss>`). `hover_probe` `ia2` line. CLAUDE.md hover thread line and Invariant 9.
 - Stacking: after B-004, the next in the planned order is /flow:adr B-005 (the list is in integration/bugs' NEXT.md).
 - 11.5 is yours: the app list run with mouse echo on (Word and Line), a tester build, feedback into docs/FEEDBACK.md (named by ROADMAP 1.8; it does not exist yet). Record it with /flow:approve 11.5.
 - Open from 11.4b's test: an admin Notepad, desktop icons, the voice heard, and the panel's selector and slider were not checked.
 
 ## Verify
 
-Nothing waiting.
+Run on integration/bugs with the full test. Use test text in Writer; the probe prints it.
+
+1. Stop condition (ADR 0025): LibreOffice Writer with a document of test text, `cargo run -p cv-platform-win --example hover_probe`, rest on several words. The `ia2` line says `QueryService ok`, the chain ends in a document with `reached yes`, `offset` is not -1 with `hit yes`, and `allowed`, followed by the word and the line. If QueryService fails, offsets are -1 over text, or the chain never reaches a document, tell me: ADR 0025 is raised again.
+2. The bug's repro: debug build, `$env:CV_HOVER_LOG=1; $env:CV_TTS_LOG=1; cargo run`, speech on, mouse echo Word. Rest on words in Writer: each word is spoken, and the line reads `[hover] text (word) in soffice.bin at x,y, via ia2, N ms`. Rest on blank space past a line's end: `[hover] none (word) … blank (0 rects)`, nothing spoken. Ctrl+Alt+Shift+M to Line: the line is spoken.
+3. Writer's menus and toolbar: spoken as elements as before; where IA2 was tried and gave nothing the `element` line ends `, ia2 <miss>` (for example `ia2 none`).
+4. Password: a password box in Writer (File > Save As with "Save with password" ticked, then the password dialog), rest on the box after typing: you never hear the characters; the line is `element` or `none`, never `text … via ia2`.
+5. No change elsewhere: Notepad and a Brave paragraph still speak their words, with no `via ia2` in the line.
+6. Speech off: no `[hover]` lines; the magnifier behaves as before.
+7. `cargo run -p app --no-default-features`: the overlay works, no `[hover]`, `[tts]` or `[focus]` lines.
 
 ## Notes
 
