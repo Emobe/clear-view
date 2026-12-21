@@ -61,3 +61,46 @@ This differs from the 4.2 result above, where no blue outline ever showed in the
 - Every app that had a caret position had it from uia.
 - The Explorer XAML boxes need a non-caret fallback.
 - Word is unmeasured and stays so for now (no copy available). 4.8 runs without it.
+
+## Text at the caret (roadmap 10.4a, ADR 0021)
+
+Run by you on 2026-12-21 with `caret_probe`'s `text` and `[key]` lines (PR #126), from a non-elevated terminal: a first run of about 75 seconds, and a second of 25 seconds for Explorer's address bar and Settings search. The raw log (`probe-10.4a.txt`, UTF-16 from the PowerShell redirect; the second run overwrote the first) stays out of git. The read is the one 10.4c will make: one `GetFocusedElementBuildCache` (`IsPassword`, control type, pid, `ValueIsReadOnly`, both Text patterns), the caret range, and each unit from a copy collapsed to its start.
+
+| Where | Control type | `ValueIsReadOnly` | Caret method | Text | Read cost |
+|---|---|---|---|---|---|
+| Notepad, text area (non-elevated) | Document | no | `GetCaretRange`, active | yes, all three units | 3–6 ms typical, 22–54 ms spikes (almost all in the element+caret part); each unit 0.4–1.5 ms |
+| Brave address bar (`BraveOmniboxViewViews`) | Edit | no | `GetSelection[0]` (no TextPattern2, so no `isActive`) | yes, all three units | 7 ms, 25–52 ms spikes |
+| Brave page text box (a login form's user name) | Edit | no | `GetSelection[0]` | `"\u{fffc}"` (U+FFFC, the object replacement character) for every unit, in what looked like an empty box | 9 ms |
+| Brave password field | Edit | no | `GetSelection[0]` | withheld: password, every block | 2–43 ms |
+| Brave page, no edit box focused | Document (page body) or Hyperlink / Button (a focused link) | yes | none: "TextPattern, no selection range" on the document; no Text pattern on links and buttons | none | 1.5–28 ms |
+| Discord (Electron), chat area | Document | yes | `GetSelection[0]` | U+FFFC | 4–36 ms |
+| Windows Terminal (`TermControl`) | Text | yes | `GetSelection[0]` | yes (the buffer); on the no-echo list anyway | 4–13 ms |
+| Explorer (XAML `InputSite` pane, one block) | Pane | yes | none (no Text pattern) | none | 3.5 ms |
+| Explorer address bar (XAML `TextBox`, second run) | Edit | no | `GetCaretRange`, active | yes, all three units | 4–6 ms, one 27 ms |
+| Windows Search box (`SearchHost.exe`, XAML `RichEditBox`, second run) | Edit | no | `GetCaretRange`, active | yes | 16 ms |
+| Settings search (XAML `TextBox`, second run) | Edit | no | `GetCaretRange`, active | yes; empty box gives `""` for every unit | 3–12 ms, one 61 ms (first read) |
+
+What the units give in Notepad (test text `test test test`, an empty line, `dfds`):
+- Character: the character after the caret (`"t"`, `"e"`, `" "`); `"\r"` at a line end and on an empty line; `""` at the end of the text.
+- Word: the word that starts at or contains the caret, with its trailing space (`"test "`); the last word of a line without one (`"test"`); `"\r"` on an empty line.
+- Line: the line with its `"\r"` (`"test test test\r"`); `"\r"` for an empty line; the last line without one (`"dfds"`).
+
+Key timing (`[key]` lines, 29 presses, all in Notepad, plus 6 on a Brave link):
+- At 100 ms the caret had moved and the text read was the new position's, every time: the char readings follow the moves exactly (for example Right, Right, Left, Left, Right gave `t`, `e`, `t`, `" "`, `t` along `test test`).
+- From 100 ms to 300 ms the caret stayed put in 28 of 29 presses. The one "no" was a Right pressed less than 300 ms before the next Right.
+- The `moved` column said "no" every time. It isn't usable: the probe polls keys every 10 ms, so its "at the press" read came after Notepad had already moved the caret. So the caret moves within about 10 ms of the key in Notepad, well before `HOLD` (100 ms).
+- The table's units, read at 100 ms: Left, Right, Home and End gave characters; Ctrl+Left and Ctrl+Right gave words; Up, Down, Page Up and Page Down gave lines; Shift+Left and Shift+Right gave nothing, as designed.
+- On a focused Brave link, arrows gave "no text pattern" (nothing to speak).
+
+ADR 0021's stop condition: **passes**.
+- Non-elevated Notepad gives text by every unit.
+- The control type plus `ValueIsReadOnly` tells a page from an edit box: a Brave page body is Document with read-only yes, while the address bar and a page text box are Edit with read-only no. Notepad's text area is Document with read-only no, so ADR 0021's condition 2 ("Edit, or Document that is not read-only") holds for every app measured.
+
+For 10.4b and 10.4c:
+- Brave's Edit fields answer only through `GetSelection[0]`, with no TextPattern2, so condition 4 (`isActive`) can't apply to them. ADR 0021 already says "where TextPattern2 answers".
+- U+FFFC came back where there was no visible text (Brave's text box, Discord). The wording should treat a unit that is only U+FFFC (and whitespace) as "blank", or say nothing.
+- Notepad's line and word carry `"\r"` and trailing spaces; the wording trims them, as ADR 0021 says. A character of `"\r"` or `""` is "blank".
+- At the end of the text (where typing happens), XAML boxes give `""` for the character and the last word and line for Word and Line (`"Bin"`, `"Recycle Bin"`): a degenerate range at the end expands back to the unit before it.
+- Most reads take under 6 ms, with spikes up to about 54 ms. All well under the 500 ms UIA timeout.
+
+Not measured: your admin Notepad (Finding 41 says no keys reach clear-view there anyway); Word (not installed); `[key]` lines in a Brave field, Explorer's address bar and Settings search (no navigation key was pressed there, so only the once-a-second reads).
