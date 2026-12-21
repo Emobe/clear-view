@@ -691,7 +691,7 @@ mod probe {
         refused_at_hover_walk: usize,
         most_steps: usize,
         most_children: usize,
-        /// Paragraphs over the cap, chunks still over it after 8 lines, and the restarts after
+        /// Chunks with more than the cap left in their paragraph, chunks still over it after 8 lines, and the restarts after
         /// those that did not match.
         over_cap: usize,
         cut: usize,
@@ -772,7 +772,7 @@ mod probe {
             totals.most_children,
         );
         println!(
-            "        paragraphs over {READ_CHUNK_MAX}: {}, still over after {CHUNK_LINES} lines: \
+            "        chunks with over {READ_CHUNK_MAX} left in the paragraph: {}, still over after {CHUNK_LINES} lines: \
              {}, restarts by Character that did not match: {}",
             totals.over_cap, totals.cut, totals.cut_mismatch,
         );
