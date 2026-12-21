@@ -1,15 +1,17 @@
 # Next
 
-State: ready
-Item: 11.5 (you) App list run with mouse echo. Tester build. Feedback into docs/FEEDBACK.md.
-Branch: none
-ADR: none
+State: blocked-on-adr
+Item: B-004 Mouse echo says no words in LibreOffice Writer
+Branch: fix/B-004-libreoffice-mouse-echo
+ADR: 0025
 Last approved: 11.4b, step/11.4b-mouse-echo-wiring, 2026-12-21
 Stacking: on
 Integration branch: integration/bugs
 
 ## Resume
 
+- B-004: ADR 0025 "Mouse echo reads LibreOffice text through IAccessible2" proposed on 2026-12-21. It recommends option 1: when UIA finds no Text element under a `SALFRAME` root, the hover thread reads the word or line through a hand-written `IAccessibleText` (Windows 11 ships and registers the IA2 proxy, `ia2comproxy.dll`), with an MSAA chain check (no `STATE_SYSTEM_PROTECTED` up to the document, "can't tell" refuses) and U+FFFC refused. Accept with /flow:approve 0025 or set Status: Rejected. Option 4 (defer, as for LibreOffice caret in 4.8) is listed. Once accepted, /flow:step B-004; its first step is the stop condition (`hover_probe` over Writer text). The code needs fix/B-003 (PR #133) and fix/B-006a (PR #137) merged in first: it builds on their `text_at` and `NoText`.
+- Stacking: after 0025, the next in the planned order is /flow:adr B-005 (the list is in integration/bugs' NEXT.md).
 - Merge step/11.4b-mouse-echo-wiring (PR #132) with /flow:merge 132, then /clear and /flow:next.
 - 11.5 is yours: the app list run with mouse echo on (Word and Line), a tester build, feedback into docs/FEEDBACK.md (named by ROADMAP 1.8; it does not exist yet). Record it with /flow:approve 11.5.
 - Open from 11.4b's test: an admin Notepad, desktop icons, the voice heard, and the panel's selector and slider were not checked.
