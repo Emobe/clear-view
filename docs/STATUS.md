@@ -1,10 +1,49 @@
 # STATUS
 
-Audited 2026-10-08 on Windows, master at 89cc84c plus uncommitted docs changes. Replaces the static draft. "Works" holds only what a command proved or what you verified by hand and approved. Runtime behaviour you have not verified is under "Not tested" or "Needs your run".
+"Works" holds only what a command proved or what you verified by hand and approved. Runtime behaviour you have not verified is under "Not tested" or "Needs your run". Nothing is recorded as done by an audit: you do that with /flow:approve.
+
+## Last audit
+
+2026-12-20, /flow:audit on Windows, branch master at 2686490 (two commits ahead of origin/master: the flow setup 9ae3238, e502b03 and 2686490 are local and not pushed). Working tree: no tracked changes; untracked `focus-log.txt`, `probe-9.6c1.txt`, `probe-desktop.txt`, `probe-taskbar.txt`, `probe.txt` (your probe runs, cited by Findings 25 to 38, never committed).
+
+Gate, run on master at 2686490:
+- `cargo build`: pass.
+- `cargo clippy --workspace --all-targets`: pass, 0 warnings.
+- `cargo test --workspace`: pass, 749 passed, 0 failed, 8 ignored (app 28, cv-core 455, cv-magnifier 106 with 3 ignored, cv-platform-win 124 with 3 ignored, the `focus_probe` example 11, cv-tts 25 with 2 ignored).
+- `cargo build -p app --no-default-features` (speech-off build): pass.
+
+Git:
+- Unmerged into master: step/10.3-word-echo (2026-12-20; 10.3 built and approved on it, PR #124 open; its NEXT.md: Item 10.4, State ready), step/10.4-caret-speech-adr (2026-12-20; cut from step/10.3-word-echo; ADR 0021 Proposed, PR #125 open; its NEXT.md: Item 10.4, State ready once you accept ADR 0021), step/3.1-overlay-prototype (2026-10-09; prototype code, never to be merged by design; its NEXT.md is from 3.1). On GitHub only: origin/docs/record-1-1-done (2026-10-08, unmerged; its NEXT.md points at an old 2.1 that was done another way): a dead end.
+- Every other local branch (109 step/* and docs/* branches, 2026-10-09 to 2026-12-20) is merged into master and could be deleted. Nothing was deleted or merged.
+- No two branches claim the same item, except that step/10.3-word-echo and step/10.4-caret-speech-adr both name 10.4 as their next Item (one stacked on the other). Every Branch named in a NEXT.md exists.
+- Open PRs: #124 (10.3 word echo, step/10.3-word-echo) and #125 (ADR 0021, step/10.4-caret-speech-adr).
+
+Invariants (CLAUDE.md), searched on master:
+1. `windows` dependency: `cargo tree -i windows@0.62.2 --workspace -e normal --depth 1` lists cv-platform-win and cv-tts as the only workspace crates (gpu-allocator and wgpu-hal are external). No violations found.
+2. `grep -rn "windows::" crates/cv-core crates/cv-magnifier crates/app`: nothing. No violations found.
+3. `winapi` or `windows-sys` in Cargo.toml files: nothing. No violations found.
+4. `#![cfg(windows)]` is at crates/cv-platform-win/src/lib.rs:6. No violations found.
+5. cv-tts is optional in crates/app/Cargo.toml:14, `tts = ["dep:cv-tts"]` at line 29, and the `--no-default-features` build passes. No violations found.
+6. `tts_enabled: false` in the default at crates/cv-core/src/lib.rs:195. No violations found.
+7. `IUIAutomation`, `IAccessible`, `AccessibleObjectFrom` in crates/cv-magnifier/src/*.rs and crates/cv-platform-win/src/overlay.rs: nothing. No violations found.
+8. `Add[A-Za-z]*EventHandler` in crates/: nothing. No violations found.
+9. Password rule: the only value reads are `read::uia_value` and `read::msaa_value`, called only at crates/cv-platform-win/src/focus/mod.rs:736 and :756, each behind `value_allowed(...)` (else `Value::Withheld`); the dev example crates/cv-platform-win/examples/focus_probe.rs reads values too (roadmap 9.1, gated by its own rule, not re-read in this audit). No violations found in the app's code paths.
+10. No typed character logged: read every `eprintln!` in crates/cv-platform-win/src/keys.rs (none), crates/cv-platform-win/src/hotkey.rs (raw vkey only for Ctrl and Alt, Caps Lock state) and crates/cv-platform-win/src/focus/ (`[keys]` prints `CoreEvent::describe`, which gives `TypedKey::name`, "char" and never the character, crates/cv-core/src/events.rs:111, crates/cv-core/src/typing.rs:128). `CV_TTS_LOG` logs an utterance's character count, never its text (crates/cv-tts/src/speech.rs:499). No violations found.
+11. Spoken text in cv-core: no utterance text is built in cv-tts or cv-platform-win. One fixed phrase lives in app: `TEST_SENTENCE` (crates/app/src/app.rs:41), the panel's "Test voice" sentence, spoken at app.rs:311. Not built from any control; see Finding A6.
+12. Overlay flags at crates/cv-platform-win/src/overlay.rs:402, `WDA_EXCLUDEFROMCAPTURE` at :417, and no `WS_VISIBLE` anywhere in crates/. No violations found.
+13. to 15. `SHAppBarMessage`, `ClipCursor`, `SPI_SETWORKAREA`, `MOD_WIN`, `StretchBlt` in crates/: nothing. No violations found.
+16. Capture: staging texture at crates/cv-platform-win/src/capture.rs:247 (`D3D11_USAGE_STAGING`), CPU readback; no `GetImmediateContext` in crates/. Thread use of the context was not traced further.
+17. Exit paths: `teardown` (overlay.rs:137) shows the cursor and destroys both windows; the console handler (overlay.rs:104), the shutdown timeout fallback (overlay.rs:86) and the `Drop` guards in crates/app/src/main.rs:26, :43, :63 are present. Behaviour needs a run; your earlier runs are under "Needs your run" [x].
+18. `wnd_proc` (overlay.rs:446) touches only the `DISPLAY_CHANGED` atomic and posts quit messages. No violations found there; calls into the magnifier from `apply_layout` were not searched.
+19. Panel repaint: no `request_repaint_after` in crates/app/src/; the only spawned thread in app is the settings saver (crates/app/src/settings.rs:109), which polls the state to save it, not to repaint. Not searched further.
+
+Scope doc and Accepted ADRs: no contradiction found. Every dependency is covered (wgpu, eframe and egui: ADR 0004 and items 2.6, 2.7; `windows-future` in cv-tts: ADR 0013; naga in tests: ADR 0006). Every dev example and script belongs to a roadmap item (caret_probe and caret_events 4.1 and 4.4, pointer_probe 6.2a, focus_probe 9.1, the cv-tts probes 8.7b to 8.8b, scripts/perf-sample.ps1 5.5a). Nothing built was found that no roadmap item, finding or recorded instruction asked for. The magnifier following keyboard focus (9.9) is in PRODUCT.md "Not in v1"; PRODUCT.md "Later" 1 says ROADMAP 9.9 may pull it into the speech track, and it is off by default.
+
+ADRs and bugs: no duplicate ADR numbers across branches (0021 exists only on step/10.4-caret-speech-adr). No approved item relies on a Proposed ADR: 0001 to 0020 are Accepted on master. docs/BUGS.md is new (2026-12-20) and empty; bugs so far are the numbered Findings below.
 
 ## Done
 
-Roadmap items you have approved after testing. Added only when you say "I approve".
+Roadmap items you have approved after testing. Added only when you run `/flow:approve <number>`.
 
 The roadmap was rewritten on 2026-10-08. These three come from the previous roadmap and are not the same items as 1.1, 2.1 and 2.2 in docs/ROADMAP.md now.
 
@@ -99,13 +138,33 @@ Current roadmap:
 - 10.2a cv-core typing echo (ADR 0020; branch step/10.2a-typing-core, PR #121): `typing` (`KeyStroke`, `StrokeKey`, `TypedKey` with character-free `Debug`, the `TypingGate` password gate, `NO_ECHO`, `TypingEchoMode` saved as `tts_typing_echo` default Characters, `TypingEcho` for Characters), `CoreEvent::KeyTyped` and the `Tracker` arm that ignores it. Approved 2026-12-20 ("I approve. Mark them as approved too"). Nothing speaks it until 10.2b2.
 - 10.2b1 Typing keystrokes and the gate in cv-platform-win (ADR 0020; branch step/10.2b1-typing-keys, PR #122): `keys.rs` (`KeyState`, `classify`, one `ToUnicodeEx` with bit 2), the hotkey thread's `wanted()` and `on_key`, `FocusWaker::typed`, the `TypingGate` on the focus thread publishing `KeyTyped`, app's `typing_wanted` atomic, `AppState::typing_echo_on`, `TypingGate::take_any_dropped`. Approved 2026-12-20 ("I approve") after your hand run. ADR 0020's stop check failed for elevated windows (Finding 41); you chose to go on without them. Nothing is spoken until 10.2b2.
 - 10.2b2 Typing echo spoken (ADR 0020; branch step/10.2b2-typing-echo-spoken, PR #123): the speech thread keeps `TypingEcho` next to `FocusMemory` and speaks accepted `KeyTyped` events as `Kind::Typing` by `tts_typing_echo`; the panel's Typing echo selector; the `[keys] typed <kind>` line behind `CV_FOCUS_LOG`. Approved 2026-12-20 ("approve") after your hand test. Words says nothing until 10.3.
-- 10.3 Word echo (ADR 0020; branch step/10.3-word-echo, PR #124): `TypingEcho` speaks Words and Both (an apostrophe after a letter stays in the word; Both says the word in place of the key that ended it; Backspace and Delete silent in Words), clears the word on Escape, navigation, breaks, focus changes and a `CaretMoved` no key explains (`CARET_KEY_WINDOW` 150 ms, checked before the first key after the move); `Action::CycleTypingEcho` on Ctrl+Alt+Shift+K, announced as "Typing echo, <mode>"; and the fix for Finding 43 (`FocusFilter::finish_forced_read`). Approved 2026-12-20 ("I approve") after your hand test.
+- 10.3 Word echo (ADR 0020; branch step/10.3-word-echo, PR #124): `TypingEcho` speaks Words and Both (an apostrophe after a letter stays in the word; Both says the word in place of the key that ended it; Backspace and Delete silent in Words), clears the word on Escape, navigation, breaks, focus changes and a `CaretMoved` no key explains (`CARET_KEY_WINDOW` 150 ms, checked before the first key after the move); `Action::CycleTypingEcho` on Ctrl+Alt+Shift+K, announced as "Typing echo, <mode>"; and the fix for Finding 43 (`FocusFilter::finish_forced_read`). Approved 2026-12-20 ("I approve") after your hand test. Merged into master as PR #124 on 2026-12-21 (step/10.3-word-echo, the base branch of step/10.4-caret-speech-adr).
+- 6.2 Cursor enhancement per ADR 0010 (6.2a to 6.2c3). Recorded 2026-12-21, confirmed by owner, built before flow. Nothing was tested for this entry; it is not in "Works".
+- 6.2c Enhanced pointer in the magnified view (6.2c1 to 6.2c3). Recorded 2026-12-21, confirmed by owner, built before flow. Nothing was tested for this entry; it is not in "Works".
+- 7.2 Docked pan built per ADR 0011 (7.2a to 7.2c). Recorded 2026-12-21, confirmed by owner, built before flow. Nothing was tested for this entry; it is not in "Works".
+- 8.4 Voice engine ADR (ADR 0012, Accepted). Recorded 2026-12-21, confirmed by owner, built before flow. Nothing was tested for this entry; it is not in "Works".
+- 8.5 Speech pipeline ADR (ADR 0013, Accepted). Recorded 2026-12-21, confirmed by owner, built before flow. Nothing was tested for this entry; it is not in "Works".
+- 8.6 Speech hotkeys ADR (ADR 0014, Accepted). Recorded 2026-12-21, confirmed by owner, built before flow. Nothing was tested for this entry; it is not in "Works".
+- 8.7 Engine per 8.4 (8.7a to 8.7d). Recorded 2026-12-21, confirmed by owner, built before flow. Nothing was tested for this entry; it is not in "Works".
+- 8.8 Pipeline per 8.5 and hotkeys per 8.6 (8.8a, 8.8b). Recorded 2026-12-21, confirmed by owner, built before flow. Nothing was tested for this entry; it is not in "Works".
+- 9.3 Focus events ADR (ADR 0015, Accepted). Recorded 2026-12-21, confirmed by owner, built before flow. Nothing was tested for this entry; it is not in "Works".
+- 9.4 Core focus events per 9.3 (9.4a, 9.4b). Recorded 2026-12-21, confirmed by owner, built before flow. Nothing was tested for this entry; it is not in "Works".
+- 9.6 Window and dialog changes (9.6a to 9.6c3). Recorded 2026-12-21, confirmed by owner, built before flow. Nothing was tested for this entry; it is not in "Works".
+- 9.6b Speak a dialog's text (9.6b1, 9.6b2; ADR 0016). Recorded 2026-12-21, confirmed by owner, built before flow. Nothing was tested for this entry; it is not in "Works".
+- 9.6c Dialogs outside the foreground window and prompts inside a window (ADRs 0017 and 0018; 9.6c2 and 9.6c3 not hand-tested). Recorded 2026-12-21, confirmed by owner, built before flow. Nothing was tested for this entry; it is not in "Works".
+- 9.8 Reading commands on hotkeys (9.8a, 9.8b1, 9.8b2; not hand-tested). Recorded 2026-12-21, confirmed by owner, built before flow. Nothing was tested for this entry; it is not in "Works".
+- 9.8b Read the whole active window or dialog (ADR 0019; not hand-tested). Recorded 2026-12-21, confirmed by owner, built before flow. Nothing was tested for this entry; it is not in "Works".
+- 10.1 Typing echo ADR (ADR 0020, Accepted). Recorded 2026-12-21, confirmed by owner, built before flow. Nothing was tested for this entry; it is not in "Works".
+- 10.2 Character echo (10.2a, 10.2b1, 10.2b2). Recorded 2026-12-21, confirmed by owner, built before flow. Nothing was tested for this entry; it is not in "Works".
+
+
+Audit note (2026-12-20): every entry above was checked against the code; the code, tests and files they name exist on master (spot checks by name, and every file path STATUS cites, see Finding A7). Kept as you recorded them. Six were recorded without your hand test, by your instruction: 9.6c2, 9.6c3, 9.7, 9.8a, 9.8b1 (nothing to hand-test) and 9.8b2; their Verify lists are under "Needs your run". 10.3 is approved but on the unmerged branch step/10.3-word-echo, so it is not in this list on master (see "Other work").
 
 ## Works (a command proved it, or you verified it)
 
 - Old plans archived: PLAN.md, PHASE2PLAN.md, handoff.md and magnify.hlsl are in docs/archive/; magnify.hlsl had no references in .rs, .toml or .wgsl. Approved by you (old 1.1).
-- Docs for the new roadmap (0.1, approved by you 2026-10-08): the Done list labels the previous roadmap's items "old 1.1, old 2.1, old 2.2"; speech-only items are gone from "Needs your run"; tts-plan.md is at docs/later/tts-plan.md with a parked note.
-- cv-tts behind the `tts` feature (0.2, approved by you 2026-10-08): the step's Verify list was no "clear-view ready" on launch and the magnifier unchanged. Plain `cargo build` and `cargo run` skip cv-tts; `--workspace` still builds it.
+- Docs for the new roadmap (0.1, approved by you 2026-10-08): the Done list labels the previous roadmap's items "old 1.1, old 2.1, old 2.2"; speech-only items are gone from "Needs your run"; tts-plan.md is at docs/later/tts-plan.md with a parked note. (Audit 2026-12-20: tts-plan.md is now docs/archive/tts-plan.md, moved by 8.1; docs/later/tts-plan.md does not exist.)
+- cv-tts behind the `tts` feature (0.2, approved by you 2026-10-08): the step's Verify list was no "clear-view ready" on launch and the magnifier unchanged. Plain `cargo build` and `cargo run` skip cv-tts; `--workspace` still builds it. (Audit 2026-12-20: superseded; `tts` has been a default feature since 2026-10-15, crates/app/Cargo.toml:28, so plain `cargo build` includes cv-tts.)
 - Panel no longer polls (0.3, approved by you 2026-10-08): the repaint thread and `request_repaint_after` are gone; the hotkey thread wakes the panel after a toggle. You ran the step's Verify list (hotkey with the panel unfocused, panel controls, settings saving, idle CPU) and reported that it works; individual items were not itemised.
 - Panel no longer holds the write lock per frame (0.4, approved by you 2026-10-08): `update()` clones `AppState` under a read lock, draws against the copy, and writes back only the fields the panel changed, under one short write lock. You ran the step's Verify list and reported that it works; individual items were not itemised. 4 unit tests cover `apply_changes` (app now has 10 tests).
 - Build and clippy warnings cleared (0.5, approved by you 2026-10-09): `cargo build`, `cargo clippy --workspace --all-targets` and `cargo clippy --workspace --all-targets --features app/tts` report 0 warnings and `cargo test --workspace` passes. You ran the step's Verify list (hotkey on and off, docked work area, second monitor, restart with saved settings, closing the window while magnifying) and reported that it works; individual items were not itemised. The four `MagInitialize`, `MagUninitialize` and `MagShowSystemCursor` results are ignored with `let _ =` on purpose: cursor hiding is best-effort.
@@ -342,7 +401,7 @@ Current roadmap:
 
 ## Broken
 
-Nothing is proven broken by a command. Code-read defects that a run must confirm or clear: none open (Finding 9 resolved by 1.1, Findings 10 and 18 by 5.2).
+Nothing is proven broken by a command: the Gate passes (see "Last audit"). Code-read defects that a run must confirm or clear: none open (Finding 9 resolved by 1.1, Findings 10 and 18 by 5.2).
 
 ## Not tested
 
@@ -355,109 +414,55 @@ Magnifier (read from code, file paths given)
 
 Speech
 
-Reader stages: only stages 1 to 4 of the old plan have code, and no Verify list has been run. The per-stage table moved into "Speech audit (8.1)" below (8.1, 2026-10-12).
+The six Done items recorded without your hand test (9.6c2, 9.6c3, 9.7, 9.8a, 9.8b1, 9.8b2) are not tested; their Verify lists are under "Needs your run". (Corrected 2026-12-20: the old line here said only stages 1 to 4 of the old reader plan have code; cv-tts was rewritten in 8.7b to 8.8b and the old stages are gone.)
 
 ## Missing
 
-- Tests: none in cv-tts, and in cv-platform-win only for the caret tracker's pure logic. cv-core (geometry, state, event hub), app (settings, panel merge) and cv-magnifier (shader checks, capture loop, tick) have them.
-- UIAccess manifest, build script or signing: no build.rs, no manifest, no match for "manifest" or "uiaccess" in the tree.
-- Speech: stages 5 to 9 of the old reader plan have no code, and the plan's extra `AppState` fields and architecture stubs (`AccessibilityBackend`, `AppContext`, `describe_element`, `HotkeyBinding`) do not exist. See "Speech audit (8.1)" below.
+The roadmap (docs/ROADMAP.md) lists what is not built; items not in "Done" above are not done. Audited 2026-12-20:
+- UIAccess manifest, build script or signing (roadmap 6.3 to 6.6, on hold): no build.rs in any crate, no match for "uiaccess" or ".manifest" in crates/ or Cargo.toml.
+- docs/FEEDBACK.md (roadmap 1.8, 3.6, 4.9 and later tester items) does not exist.
+- docs/prototypes/zoomtext-speech-usage.md (roadmap 8.3, held) does not exist.
+- Git tag v0.2.0 (roadmap 3.6) does not exist; only v0.1.0 (1.7).
+- Tests: every crate has unit tests now (counts under "Last audit"). (Corrected 2026-12-20: the old line said none in cv-tts and in cv-platform-win only for the caret tracker; cv-tts has 25 and cv-platform-win 124 plus 11 in `focus_probe`.)
+- (Removed 2026-12-20: "Speech: stages 5 to 9 of the old reader plan have no code ... stubs do not exist." The old plan is archived and replaced by the speech track; the line no longer describes anything missing.)
 
-## Speech audit (8.1)
+## Other work
 
-Read-only audit, 2026-10-12, roadmap 8.1 (branch step/8.1-speech-audit). No code changed and nothing here is a decision: the decisions are the ADR-first items 8.4 (engine), 8.5 (pipeline), 8.6 (hotkeys), 9.3 (focus events), 10.1, 11.3 and 12.1. Read: the old reader plan (now docs/archive/tts-plan.md), ADRs 0003, 0004 and 0008, crates/cv-tts/src/lib.rs (275 lines, no tests) and the `tts_*` fields. Approved by you 2026-10-12 (see Done and Works).
-
-### What exists
-
-| Piece | Where | State |
-|---|---|---|
-| Stage 1 SAPI smoke test | cv-tts lib.rs:92 (MTA first), 98-107 (`SpVoice`), 122 (startup phrase) | Present, never run by you |
-| Stage 2 UIA bootstrap | lib.rs:128-138 (`CUIAutomation8`), 223 (`GetPhysicalCursorPos`), 227-236 (`ElementFromPoint`, `UIA_E_ELEMENTNOTAVAILABLE` handled) | Present, never run |
-| Stage 3 hover into SAPI | lib.rs:195-262 (`Speak` with `SPF_ASYNC \| SPF_PURGEBEFORESPEAK`; volume and rate applied only on change, 199-209) | Present, never run. Turning TTS off does not purge speech already queued |
-| Stage 4 focus change | lib.rs:44-82 (`FocusHandler`, own-process events dropped at 62-66), 142-156 (add), 266 (remove); private `Msg` and `TtsMode` | Present, never run |
-| Stages 5 to 9 (selection, caret, typing echo, AppReader, IA2) | none | No code |
-| Wiring | app Cargo.toml:26 (`tts = ["dep:cv-tts"]`); main.rs:117-121 spawn, 145-149 shutdown; app.rs:171 gates the panel controls | Off by default |
-| Settings | cv-core lib.rs:136-143 (`tts_enabled`, `tts_hover_enabled`, `tts_volume`, `tts_rate`), defaults 163-166 (false, true, 80, 0), clamped 187-188; `apply_changes` lists them (app.rs:236-239, not gated, so they round-trip with the feature off) | Saved and tested in cv-core; the plan's other fields (selection, caret, typing, appreader flags, granularity, char mode, verbosity) do not exist |
-
-### Facts checked (Microsoft docs, archived SAPI 5.4 pages)
-
-- `ISpVoice::Speak` ([docs](https://learn.microsoft.com/en-us/previous-versions/windows/desktop/ee125024(v=vs.85))): `pwcs` may be NULL with `SPF_PURGEBEFORESPEAK`, which discards pending data (a candidate silence call for 8.8). Each queued async call gets an incrementing stream number. Can return `SPERR_DEVICE_BUSY`.
-- `SPEAKFLAGS` ([docs](https://learn.microsoft.com/en-us/previous-versions/windows/desktop/ee431843(v=vs.85))): `SPF_ASYNC` returns once the request is queued; the default is synchronous; `SPF_PURGEBEFORESPEAK` purges all pending requests first.
-- `SetRate` ([docs](https://learn.microsoft.com/en-us/previous-versions/windows/desktop/ee125019(v=vs.85))): -10 to 10, granularity engine dependent, voices differ in default rate. `SetVolume` ([docs](https://learn.microsoft.com/en-us/previous-versions/windows/desktop/ee125022(v=vs.85))): 0 to 100, in real time. Both match the clamps in `sanitize`.
-- UIA threading and timeouts: already cited in ADR 0008 (MTA, no window, one thread adds or removes handlers; connection timeout 2 s and transaction timeout 20 s by default).
-- Not checked, left to 8.4: OneCore and natural voices, and the ranges of any other engine. These pages are archived; no current SAPI page was found for these calls.
-
-### Reusable
-
-| Item | Feeds |
-|---|---|
-| `ISpVoice` call shapes: create `SpVoice`, `Speak` with the async and purge flags, `SetVolume`/`SetRate` only when changed | 8.7 |
-| MTA `CoInitializeEx` first, then COM objects; `CUIAutomation8`, not the unnumbered class | 8.5, 9.3 |
-| `GetPhysicalCursorPos` for anything that asks UIA about the pointer | 11.1 |
-| Drop events from our own process (the settings panel) | 9.4 |
-| `tts_volume` (0 to 100) and `tts_rate` (-10 to 10) settings with tests | 8.9, if 8.4 keeps SAPI |
-| The dead ends and the stage 5 to 9 mechanics, kept below because the plan is archived | 9 to 12 |
-
-### Conflicts with later decisions
-
-| # | Conflict | Evidence | Decided by |
-|---|---|---|---|
-| 1 | ADR 0003 says only the TTS thread owns UIA. ADR 0008 (Accepted) already supersedes the handler rule: the caret thread holds `CUIAutomation8` with 500 ms timeouts and no handlers. cv-tts has its own instance with the 2 s and 20 s defaults and a focus handler. | ADR 0008; lib.rs:128-156 | 9.3 (how focus events share UIA) |
-| 2 | One loop does UIA and SAPI. A hung app blocks `ElementFromPoint` for up to the transaction timeout, so a stop request waits behind it. The speech rules say a hung app must not stop speech from being silenced. | lib.rs:163-264 | 8.5 |
-| 3 | Focus events travel on a private `mpsc` and `Msg`, not `CoreEvent` and `EventHub` (ADR 0004's fan-out rules). | lib.rs:28-32, 142 | 9.3, 9.4 |
-| 4 | The spoken text is `CurrentName()` spoken as is. The rules want the wording as pure logic in cv-core with unit tests. | lib.rs:238-262 | 9.5 |
-| 5 | The startup phrase is spoken even with `tts_enabled` false. The rules say speech off behaves exactly as before. | lib.rs:119-125 | 8.7 |
-| 6 | No password handling anywhere (stage 7 typing echo in the plan has none either). | whole crate | 10.1 |
-| 7 | `tts_rate` is the SAPI scale. A OneCore voice has another scale, so the setting's meaning could change. | cv-core lib.rs:141-143 | 8.4, 8.9 |
-| 8 | The plan's priority order (typing over selection over caret over hover) and "new speech always interrupts" are replaced by the queue and interruption rules. The plan's per-mode booleans are replaced by echo modes (11.4: off, word, line is an enum, not a bool). | tts-plan, Architecture | 8.5, 9 to 11 |
-| 9 | Hover is silenced while a text element has focus (Finding 1), so mouse echo cannot work in a text app. | lib.rs:216 | 11.3 |
-| 10 | ADR 0003's Consequences and ADR 0004 point to `AccessibilityBackend` and `SpeechEngine` interfaces in the plan. Neither was built. | ADR 0003, ADR 0004 line 10 | 8.4, 8.5 |
-
-### Candidates for removal
-
-Nothing is removed in 8.1. These are named so the ADR items can say what they replace: `FocusHandler` and `TtsMode`; the unconditional startup phrase; the hover loop that shares a thread with SAPI; the plan's per-mode booleans. Keep, rewrite or replace for cv-tts as a whole is 8.4's decision. Evidence for it: the crate is a 275-line prototype with no tests, and its reusable parts are the call shapes in the table above.
-
-### Open questions handed on
-
-- 8.4: engine (SAPI, OneCore or both); whether cv-tts is kept; whether `tts_rate` keeps its meaning.
-- 8.5: which thread talks to the engine; how a stop reaches the engine while a UIA call hangs; timeouts.
-- 9.3: whether focus events use the caret thread's UIA instance or a second one (ADR 0008 warns against two threads adding handlers).
-- Yours, not the agent's: ADR 0003's Status line (partly superseded by 0008, probably more by 8.5), as you did for 0007.
-
-### Dead ends carried over from the old reader plan
-
-- `GetCursorPos` for UIA: logical coordinates, wrong element at non-100% scaling. Use `GetPhysicalCursorPos`.
-- STA threading: MTA only (marshalling failures).
-- `AddEventHandler` from more than one thread: one thread, always.
-- Synchronous `ISpVoice::Speak`: blocks. Use `SPF_ASYNC`.
-- `CLSID_CUIAutomation` without the 8: wrong TextPattern on Notepad and others.
-- UIA from the render or egui thread, and COM pointers across threads: send plain data over a channel.
-- `TextPattern2::GetCaretRange` without a fallback: not available everywhere; fall back to `TextPattern::GetSelection()[0]`.
-- LibreOffice document body through UIA: there is no TextPattern; it needs IAccessible2.
-- `GetText(-1)` on a large document: cap at about 500 characters for speech and 200 for diffs.
-
-### Mechanics kept from stages 5 to 9 (for Phases 10 and 12)
-
-- Typing echo: `TextChangedEvent` does not say what changed, so diff against a cached snapshot of the end of the text. Backspace shows as a shorter snapshot. A paste of more than about 3 words is "pasted", not read out. Typing over a selection leaves the selection to speak.
-- Caret moves: a zero-width selection is a caret move; expand it to a word or a character and trim trailing whitespace (word expansion includes it). `ExpandToEnclosingUnit` changes the range in place.
-- Continuous reading: advance when the voice reports done (`GetStatus`, `SPRS_DONE`), never on a timer, or fast and slow rates skip or repeat words. Stop at `Move` returning 0. First press pauses, second resumes, third stops.
-- IA2 for LibreOffice and Firefox: detect by window class (`SALFRAME`, `MozillaWindowClass`); `IAccessible2` and `IAccessibleText` are not in the `windows` crate, so they would be hand-written; `IAccessible2Proxy.dll` must be registered, and its absence must fall back to UIA without failing.
+Work outside master's Done list, recorded so it is not lost:
+- step/10.3-word-echo, PR #124, merged into master on 2026-12-21: 10.3 Word echo, approved by you 2026-12-20, now in Done. It brought Finding 43 (resolved); the audit findings below are numbered A1 to A10 so they do not collide with it.
+- step/10.4-caret-speech-adr, PR #125 open: ADR 0021 "What moving the caret speaks" (Proposed, 2026-12-20), docs only, cut from step/10.3-word-echo. It splits 10.4 into 10.4a to 10.4c and supersedes parts of ADR 0020.
+- master, local only: the flow workflow setup (9ae3238 docs: set up flow workflow; e502b03 model guide, ADR template, NEXT history, old commands removed; 2686490 the Opus retry rule). The old NEXT.md is kept unchanged in docs/HISTORY.md.
 
 ## Findings
 
-1. **Text focus silences hover again.** `TtsMode::TextFocus` is set when the focused element exposes `IUIAutomationTextPattern` (cv-tts/src/lib.rs:69-72) and hover is skipped in that mode (lib.rs:216). Commit 141750c removed the same predicate (`GetFocusedElement` + TextPattern check) because it "silenced hover any time a real app had focus, which is nearly always". Stage 4 brought it back event-driven; the predicate is unchanged, so the risk is unchanged. Two more facts from the code: focus events from our own process are dropped (lib.rs:62-66), so clicking the settings panel while in `TextFocus` leaves the mode at `TextFocus`; and mode starts `Idle` with no initial focus query (lib.rs:161), so an already-focused text box is not seen until focus moves. Nothing else speaks in `TextFocus` until Stage 5 to 7. Still open: hover is redesigned by roadmap 11.3 (see "Speech audit (8.1)", conflict 9).
+### Audit 2026-12-20
+
+A1. **master is behind finished work.** 10.3 (approved) is only on step/10.3-word-echo (PR #124), and the 10.4 ADR is on step/10.4-caret-speech-adr (PR #125), stacked on it. Until #124 is merged, master's STATUS, NEXT and CLAUDE.md lack 10.3, and a branch cut from master for 10.4 would not have the 10.3 code.
+A2. **Docs still name the deleted commands.** .claude/commands (next, step, adr, audit) was removed in e502b03, but CLAUDE.md:26 ("After finishing a `/step` or `/adr`"), CLAUDE.md:42 to 43 ("Commands take the number: `/step 1.1`"; "Commands in .claude/commands: `/next` ..."), docs/PRODUCT.md:20 (principle 4, "Work runs through /next, /step and /adr") and docs/ROADMAP.md:5 and :9 ("How work proceeds") still describe them. The old NEXT.md in docs/HISTORY.md does too (history, fine).
+A3. **ADR status lines.** ADRs 0012 to 0020 say "Accepted (you, date; set by the agent on your instruction)". CLAUDE.md "Working rules" and docs/adr/README.md say only the owner marks an ADR Accepted. Each line records your instruction; fact only, nothing changed.
+A4. **Done without a hand test.** 9.6c2, 9.6c3, 9.7, 9.8a, 9.8b1 and 9.8b2 are in Done but were merged or recorded without your hand test, by your instruction; their Verify lists moved from NEXT.md to "Needs your run".
+A5. **Roadmap items not ticked although their work is done.** ADR-first items whose ADR is Accepted and parent items whose sub-items are all Done are not in the Done list; listed under "Needs your run" as "looks built, confirm".
+A6. **One spoken phrase outside cv-core.** `TEST_SENTENCE` (crates/app/src/app.rs:41) is the panel's Test voice sentence, defined and spoken in app (app.rs:311). Invariant 11 and ROADMAP "Rules for speech steps" ask that spoken text built from a control is in cv-core; this is a fixed phrase, not built from a control. Yours to judge whether it counts.
+A7. **Stale claims corrected in this file.** Every file path STATUS cites was checked: crates/cv-render/src/lib.rs (Findings 5 and 9; the crate became cv-magnifier and cv-platform-win in 2.2 to 2.4) and docs/later/tts-plan.md (Works 0.1, Finding 8; it is docs/archive/tts-plan.md since 8.1) do not exist; both are marked where they appear. Works 0.2 ("Plain `cargo build` and `cargo run` skip cv-tts") is superseded by the 2026-10-15 default feature. Finding 1 cites `TtsMode::TextFocus` in cv-tts, which no longer exists. Finding 4's allocation moved to capture.rs:270. "Not tested" (speech) and "Missing" (tests, speech stubs) were out of date and are corrected. Every backticked name in this file was also checked against the code; the names not found are removed code that entries describe as removed (AppBar, `ClipCursor`, `on_timer`, the old cv-tts types), Windows or SAPI names from docs, and two test names that no longer exist (`failed_reconnect_ends_the_loop`, Finding 16 context, and `docked_monitor_switch_moves_capture_but_not_the_panel`, Finding 18), both in resolved findings.
+A8. **The "Speech audit (8.1)" section is a snapshot of 2026-10-12.** Its tables describe cv-tts before the 8.7b rewrite (for example `FocusHandler` and `TtsMode`, "Present, never run"); none of that code exists now. Kept below as history because CLAUDE.md and ADRs refer to it by name.
+A9. **Branch clutter.** 109 merged local branches remain; step/3.1-overlay-prototype is unmerged by design; origin/docs/record-1-1-done is an unmerged dead end on GitHub. Nothing deleted.
+A10. **NEXT.md format.** master's NEXT.md was an 82 KB log; it is rewritten in the flow format by this audit. The full old text is in docs/HISTORY.md (e502b03), including the hold decisions quoted in the new NEXT.md.
+
+### Findings 1 to 43 (before flow)
+
+1. **Text focus silences hover again.** `TtsMode::TextFocus` is set when the focused element exposes `IUIAutomationTextPattern` (cv-tts/src/lib.rs:69-72) and hover is skipped in that mode (lib.rs:216). Commit 141750c removed the same predicate (`GetFocusedElement` + TextPattern check) because it "silenced hover any time a real app had focus, which is nearly always". Stage 4 brought it back event-driven; the predicate is unchanged, so the risk is unchanged. Two more facts from the code: focus events from our own process are dropped (lib.rs:62-66), so clicking the settings panel while in `TextFocus` leaves the mode at `TextFocus`; and mode starts `Idle` with no initial focus query (lib.rs:161), so an already-focused text box is not seen until focus moves. Nothing else speaks in `TextFocus` until Stage 5 to 7. Still open: hover is redesigned by roadmap 11.3 (see "Speech audit (8.1)", conflict 9). (Audit 2026-12-20: the code this cites is gone; no `TtsMode` or `TextFocus` in crates/, removed by the cv-tts rewrite in 8.7b. Hover is roadmap 11.)
 2. **The repaint thread's stated cause was wrong. Resolved by 0.3.** The old comment said the write lock from `update()` "is never released"; the guard drops when the `CentralPanel::show` closure returns. It also said `request_repaint_after` inside `update()` is dropped as stale. In eframe 0.29.1 the pass-number check runs when the `RequestRepaint` event arrives, not when the delay ends, so it is accepted. The thread and the polling are removed. The real cause of speech stopping with the panel unfocused (if there was one) is still unproven; speech is parked.
 3. **`update()` took `state.write()` every frame. Resolved by 0.4.** The panel now snapshots under a read lock, edits a local copy and writes back only changed fields (app.rs `apply_changes`). Side effect from egui 0.29.1: `Slider` re-applies `step_by` rounding every frame, so an off-grid value from a hand-edited settings file is snapped and saved once.
-4. **Capture allocates a full frame per captured frame.** `read_staging` does `vec![0u8; w*h*4]` and a row copy each time (cv-platform-win/src/capture.rs:188-213): about 14.7 MB at 1440p, 33 MB at 4K. Performance is unmeasured. Measured by the 3.1 prototype:
+4. **Capture allocates a full frame per captured frame.** `read_staging` does `vec![0u8; w*h*4]` and a row copy each time (cv-platform-win/src/capture.rs:188-213): about 14.7 MB at 1440p, 33 MB at 4K. Performance is unmeasured. Measured by the 3.1 prototype: (Audit 2026-12-20: still present; the allocation is now crates/cv-platform-win/src/capture.rs:270.)
    - While the mouse moves, 150–210 frames a second are pointer-only (`LastPresentTime` 0): the desktop image is unchanged, but the full frame is still copied and uploaded.
    - That takes the process from about 15% of one core to 100–170%, with the magnifier off or docked.
    - Fullscreen hides the system cursor, so it gets none.
    - Skipping the copy and publish for pointer-only frames would remove it (roadmap 5.6, or earlier if you choose).
-5. **Platform code is not isolated.** crates/cv-render/src/lib.rs mixes the Win32 window, AppBar callback, ClipCursor, Mag cursor, monitor switching and timer with uniform write caching. The pure crop, zoom, lerp and cursor-mapping math moved to cv-core::geometry in old 2.1. Correction to the old claim: gfx.rs is not fully portable, because `WgpuState::new` takes a Win32 `HWND` and builds a `Win32WindowHandle` (gfx.rs:3-6, 28-42). shader.wgsl is portable. cv-core imports only `parking_lot` and `std`. This is the seam ADR 0004 must cut. ADR 0004 is Accepted (2.1); the split is roadmap 2.2 to 2.5. After 2.3: gfx.rs takes raw handles and lives in cv-magnifier; the mixed file is now cv-platform-win/src/overlay.rs, still mixed until 2.5 untangles `on_timer`. After 2.4: the capture loop is in cv-magnifier behind `CaptureSource`, and the seam traits exist. Resolved by 2.5: `on_timer` is gone; the per-tick logic is `Magnifier::tick` in cv-magnifier, and overlay.rs keeps only the Win32 side (`WinHost`, the loop, teardown).
+5. **Platform code is not isolated.** crates/cv-render/src/lib.rs mixes the Win32 window, AppBar callback, ClipCursor, Mag cursor, monitor switching and timer with uniform write caching. The pure crop, zoom, lerp and cursor-mapping math moved to cv-core::geometry in old 2.1. Correction to the old claim: gfx.rs is not fully portable, because `WgpuState::new` takes a Win32 `HWND` and builds a `Win32WindowHandle` (gfx.rs:3-6, 28-42). shader.wgsl is portable. cv-core imports only `parking_lot` and `std`. This is the seam ADR 0004 must cut. ADR 0004 is Accepted (2.1); the split is roadmap 2.2 to 2.5. After 2.3: gfx.rs takes raw handles and lives in cv-magnifier; the mixed file is now cv-platform-win/src/overlay.rs, still mixed until 2.5 untangles `on_timer`. After 2.4: the capture loop is in cv-magnifier behind `CaptureSource`, and the seam traits exist. Resolved by 2.5: `on_timer` is gone; the per-tick logic is `Magnifier::tick` in cv-magnifier, and overlay.rs keeps only the Win32 side (`WinHost`, the loop, teardown). (Audit 2026-12-20: crates/cv-render no longer exists.)
 6. **`shaders/magnify.hlsl` was referenced by nothing** (no match in .rs, .toml or .wgsl). Resolved by old 1.1: moved to docs/archive/magnify.hlsl.
 7. **Old dependencies.** Cargo.toml pins wgpu 22 and egui/eframe 0.29. The upgrade touches the same code as the platform split, so it needs a decision in an ADR. Decided by ADR 0004 (2.1): after the refactor, before 3.1, as roadmap 2.6 (wgpu 30) and 2.7 (eframe 0.36, needs Rust 1.95; local toolchain is 1.93.1). wgpu resolved by 2.6 (wgpu 30.0.1, PR #30). Resolved by 2.7: eframe and egui 0.36.2 (PR #31), toolchain Rust 1.99.0.
-8. **Docs.** Old 1.1 moved PLAN.md, PHASE2PLAN.md, handoff.md and shaders/magnify.hlsl to docs/archive/ (merged). tts-plan.md now lives in docs/later/ (roadmap 0.1) and deliberately has no stage checkboxes; completion is recorded in the Done list above. Two CLAUDE.md claims do not match the code: it lists `ABM_ACTIVATE`, but appbar.rs sends ABM_NEW, QUERYPOS, SETPOS, WINDOWPOSCHANGED and REMOVE only; and it says the AppBar is released "on app exit" (see 9). Both fixed in CLAUDE.md by 0.7.
-9. **No exit cleanup path. Resolved by 1.1 for normal exit, Ctrl+C, console close and panic; kill works in your test.** `cv_render::spawn_overlay` returns an `OverlayHandle`; `shutdown()` posts `WM_CLOSE`, and the render thread runs `teardown` (AppBar remove, cursor, clip, `DestroyWindow`) from a `Drop` guard. A console control handler does the same for Ctrl+C and console close. When the process is killed in Task Manager no code can run and the Microsoft docs for ClipCursor, MagShowSystemCursor and ABM_REMOVE do not say what happens; you tested it by hand (fullscreen and docked, per the Verify list) and reported that it works, so no restore-on-next-start or watchdog is planned. The result is not itemised, so a different kill path (for example a crash of the whole session) is not covered. The original finding: `appbar::unregister`, `MagShowSystemCursor(true)` and `update_clip_cursor(false)` run only after `GetMessageW` returns (cv-render/src/lib.rs:176-194). Nothing posts `WM_QUIT` or `WM_CLOSE` or destroys the overlay window (grep for `WM_CLOSE|WM_QUIT|PostThreadMessage|DestroyWindow|impl Drop` in crates/: no hits), and the render thread is detached (app/src/main.rs:63). When eframe returns, main returns (main.rs:94-97) and the process ends. Whether the work area, system cursor and cursor clip are restored on exit therefore depends on Windows, not on this code.
+8. **Docs.** Old 1.1 moved PLAN.md, PHASE2PLAN.md, handoff.md and shaders/magnify.hlsl to docs/archive/ (merged). tts-plan.md now lives in docs/later/ (roadmap 0.1) and deliberately has no stage checkboxes; completion is recorded in the Done list above. Two CLAUDE.md claims do not match the code: it lists `ABM_ACTIVATE`, but appbar.rs sends ABM_NEW, QUERYPOS, SETPOS, WINDOWPOSCHANGED and REMOVE only; and it says the AppBar is released "on app exit" (see 9). Both fixed in CLAUDE.md by 0.7. (Audit 2026-12-20: tts-plan.md is docs/archive/tts-plan.md since 8.1.)
+9. **No exit cleanup path. Resolved by 1.1 for normal exit, Ctrl+C, console close and panic; kill works in your test.** `cv_render::spawn_overlay` returns an `OverlayHandle`; `shutdown()` posts `WM_CLOSE`, and the render thread runs `teardown` (AppBar remove, cursor, clip, `DestroyWindow`) from a `Drop` guard. A console control handler does the same for Ctrl+C and console close. When the process is killed in Task Manager no code can run and the Microsoft docs for ClipCursor, MagShowSystemCursor and ABM_REMOVE do not say what happens; you tested it by hand (fullscreen and docked, per the Verify list) and reported that it works, so no restore-on-next-start or watchdog is planned. The result is not itemised, so a different kill path (for example a crash of the whole session) is not covered. The original finding: `appbar::unregister`, `MagShowSystemCursor(true)` and `update_clip_cursor(false)` run only after `GetMessageW` returns (cv-render/src/lib.rs:176-194). Nothing posts `WM_QUIT` or `WM_CLOSE` or destroys the overlay window (grep for `WM_CLOSE|WM_QUIT|PostThreadMessage|DestroyWindow|impl Drop` in crates/: no hits), and the render thread is detached (app/src/main.rs:63). When eframe returns, main returns (main.rs:94-97) and the process ends. Whether the work area, system cursor and cursor clip are restored on exit therefore depends on Windows, not on this code. (Audit 2026-12-20: `cv_render` is now crates/cv-platform-win/src/overlay.rs.)
 10. **Docked mode on a second monitor looks unsupported.** Since 3.4 docking uses `geometry::docked_rect` (monitor origin included) and no work-area clip, so the code points below about `panel_rect` and `SPI_GETWORKAREA` no longer apply; the panel still stays on the monitor active when the layout was applied (roadmap 5.1, 5.2). 5.1 decided the behaviour (ROADMAP 5.2): the panel on the primary monitor by default, or on the target's monitor with a setting. Resolved by 5.2 (PR #45, approved by you). Original: `appbar::panel_rect` builds rects from origin (0,0) using the active monitor's width and height (appbar.rs:36-43) and ignores `monitor_left`/`monitor_top`. `update_clip_cursor` uses `SPI_GETWORKAREA`, which is the primary monitor's work area (lib.rs:567-578). While docked, a monitor switch updates `screen_w`/`screen_h` and the capture target but does not move the window (lib.rs:452-463). Fullscreen follow across monitors is implemented, and you saw it work.
 11. **Docking needs to change.** You tested docked mode while approving old 2.1: it works, but you want it changed. Finding 10 is related. Details from you while testing 2.5 (2026-10-09):
     - The AppBar reserves the panel's share of the screen, so everything else is squeezed into what is left. At 20% panel size the desktop and maximised windows get 80%.
@@ -532,6 +537,88 @@ Git (collected by command)
 
 - Commit 89cc84c, "ehh finish later, to come back to", is the tip of master. It added tts-plan.md and changed CLAUDE.md, Cargo.lock and the zip. The Stage 4 code is in 0a96e34.
 
+### Speech audit (8.1)
+
+Snapshot of 2026-10-12, kept as history (Finding A8): it describes cv-tts before the 8.7b rewrite, and much of the code it names no longer exists.
+
+Read-only audit, 2026-10-12, roadmap 8.1 (branch step/8.1-speech-audit). No code changed and nothing here is a decision: the decisions are the ADR-first items 8.4 (engine), 8.5 (pipeline), 8.6 (hotkeys), 9.3 (focus events), 10.1, 11.3 and 12.1. Read: the old reader plan (now docs/archive/tts-plan.md), ADRs 0003, 0004 and 0008, crates/cv-tts/src/lib.rs (275 lines, no tests) and the `tts_*` fields. Approved by you 2026-10-12 (see Done and Works).
+
+#### What exists
+
+| Piece | Where | State |
+|---|---|---|
+| Stage 1 SAPI smoke test | cv-tts lib.rs:92 (MTA first), 98-107 (`SpVoice`), 122 (startup phrase) | Present, never run by you |
+| Stage 2 UIA bootstrap | lib.rs:128-138 (`CUIAutomation8`), 223 (`GetPhysicalCursorPos`), 227-236 (`ElementFromPoint`, `UIA_E_ELEMENTNOTAVAILABLE` handled) | Present, never run |
+| Stage 3 hover into SAPI | lib.rs:195-262 (`Speak` with `SPF_ASYNC \| SPF_PURGEBEFORESPEAK`; volume and rate applied only on change, 199-209) | Present, never run. Turning TTS off does not purge speech already queued |
+| Stage 4 focus change | lib.rs:44-82 (`FocusHandler`, own-process events dropped at 62-66), 142-156 (add), 266 (remove); private `Msg` and `TtsMode` | Present, never run |
+| Stages 5 to 9 (selection, caret, typing echo, AppReader, IA2) | none | No code |
+| Wiring | app Cargo.toml:26 (`tts = ["dep:cv-tts"]`); main.rs:117-121 spawn, 145-149 shutdown; app.rs:171 gates the panel controls | Off by default |
+| Settings | cv-core lib.rs:136-143 (`tts_enabled`, `tts_hover_enabled`, `tts_volume`, `tts_rate`), defaults 163-166 (false, true, 80, 0), clamped 187-188; `apply_changes` lists them (app.rs:236-239, not gated, so they round-trip with the feature off) | Saved and tested in cv-core; the plan's other fields (selection, caret, typing, appreader flags, granularity, char mode, verbosity) do not exist |
+
+#### Facts checked (Microsoft docs, archived SAPI 5.4 pages)
+
+- `ISpVoice::Speak` ([docs](https://learn.microsoft.com/en-us/previous-versions/windows/desktop/ee125024(v=vs.85))): `pwcs` may be NULL with `SPF_PURGEBEFORESPEAK`, which discards pending data (a candidate silence call for 8.8). Each queued async call gets an incrementing stream number. Can return `SPERR_DEVICE_BUSY`.
+- `SPEAKFLAGS` ([docs](https://learn.microsoft.com/en-us/previous-versions/windows/desktop/ee431843(v=vs.85))): `SPF_ASYNC` returns once the request is queued; the default is synchronous; `SPF_PURGEBEFORESPEAK` purges all pending requests first.
+- `SetRate` ([docs](https://learn.microsoft.com/en-us/previous-versions/windows/desktop/ee125019(v=vs.85))): -10 to 10, granularity engine dependent, voices differ in default rate. `SetVolume` ([docs](https://learn.microsoft.com/en-us/previous-versions/windows/desktop/ee125022(v=vs.85))): 0 to 100, in real time. Both match the clamps in `sanitize`.
+- UIA threading and timeouts: already cited in ADR 0008 (MTA, no window, one thread adds or removes handlers; connection timeout 2 s and transaction timeout 20 s by default).
+- Not checked, left to 8.4: OneCore and natural voices, and the ranges of any other engine. These pages are archived; no current SAPI page was found for these calls.
+
+#### Reusable
+
+| Item | Feeds |
+|---|---|
+| `ISpVoice` call shapes: create `SpVoice`, `Speak` with the async and purge flags, `SetVolume`/`SetRate` only when changed | 8.7 |
+| MTA `CoInitializeEx` first, then COM objects; `CUIAutomation8`, not the unnumbered class | 8.5, 9.3 |
+| `GetPhysicalCursorPos` for anything that asks UIA about the pointer | 11.1 |
+| Drop events from our own process (the settings panel) | 9.4 |
+| `tts_volume` (0 to 100) and `tts_rate` (-10 to 10) settings with tests | 8.9, if 8.4 keeps SAPI |
+| The dead ends and the stage 5 to 9 mechanics, kept below because the plan is archived | 9 to 12 |
+
+#### Conflicts with later decisions
+
+| # | Conflict | Evidence | Decided by |
+|---|---|---|---|
+| 1 | ADR 0003 says only the TTS thread owns UIA. ADR 0008 (Accepted) already supersedes the handler rule: the caret thread holds `CUIAutomation8` with 500 ms timeouts and no handlers. cv-tts has its own instance with the 2 s and 20 s defaults and a focus handler. | ADR 0008; lib.rs:128-156 | 9.3 (how focus events share UIA) |
+| 2 | One loop does UIA and SAPI. A hung app blocks `ElementFromPoint` for up to the transaction timeout, so a stop request waits behind it. The speech rules say a hung app must not stop speech from being silenced. | lib.rs:163-264 | 8.5 |
+| 3 | Focus events travel on a private `mpsc` and `Msg`, not `CoreEvent` and `EventHub` (ADR 0004's fan-out rules). | lib.rs:28-32, 142 | 9.3, 9.4 |
+| 4 | The spoken text is `CurrentName()` spoken as is. The rules want the wording as pure logic in cv-core with unit tests. | lib.rs:238-262 | 9.5 |
+| 5 | The startup phrase is spoken even with `tts_enabled` false. The rules say speech off behaves exactly as before. | lib.rs:119-125 | 8.7 |
+| 6 | No password handling anywhere (stage 7 typing echo in the plan has none either). | whole crate | 10.1 |
+| 7 | `tts_rate` is the SAPI scale. A OneCore voice has another scale, so the setting's meaning could change. | cv-core lib.rs:141-143 | 8.4, 8.9 |
+| 8 | The plan's priority order (typing over selection over caret over hover) and "new speech always interrupts" are replaced by the queue and interruption rules. The plan's per-mode booleans are replaced by echo modes (11.4: off, word, line is an enum, not a bool). | tts-plan, Architecture | 8.5, 9 to 11 |
+| 9 | Hover is silenced while a text element has focus (Finding 1), so mouse echo cannot work in a text app. | lib.rs:216 | 11.3 |
+| 10 | ADR 0003's Consequences and ADR 0004 point to `AccessibilityBackend` and `SpeechEngine` interfaces in the plan. Neither was built. | ADR 0003, ADR 0004 line 10 | 8.4, 8.5 |
+
+#### Candidates for removal
+
+Nothing is removed in 8.1. These are named so the ADR items can say what they replace: `FocusHandler` and `TtsMode`; the unconditional startup phrase; the hover loop that shares a thread with SAPI; the plan's per-mode booleans. Keep, rewrite or replace for cv-tts as a whole is 8.4's decision. Evidence for it: the crate is a 275-line prototype with no tests, and its reusable parts are the call shapes in the table above.
+
+#### Open questions handed on
+
+- 8.4: engine (SAPI, OneCore or both); whether cv-tts is kept; whether `tts_rate` keeps its meaning.
+- 8.5: which thread talks to the engine; how a stop reaches the engine while a UIA call hangs; timeouts.
+- 9.3: whether focus events use the caret thread's UIA instance or a second one (ADR 0008 warns against two threads adding handlers).
+- Yours, not the agent's: ADR 0003's Status line (partly superseded by 0008, probably more by 8.5), as you did for 0007.
+
+#### Dead ends carried over from the old reader plan
+
+- `GetCursorPos` for UIA: logical coordinates, wrong element at non-100% scaling. Use `GetPhysicalCursorPos`.
+- STA threading: MTA only (marshalling failures).
+- `AddEventHandler` from more than one thread: one thread, always.
+- Synchronous `ISpVoice::Speak`: blocks. Use `SPF_ASYNC`.
+- `CLSID_CUIAutomation` without the 8: wrong TextPattern on Notepad and others.
+- UIA from the render or egui thread, and COM pointers across threads: send plain data over a channel.
+- `TextPattern2::GetCaretRange` without a fallback: not available everywhere; fall back to `TextPattern::GetSelection()[0]`.
+- LibreOffice document body through UIA: there is no TextPattern; it needs IAccessible2.
+- `GetText(-1)` on a large document: cap at about 500 characters for speech and 200 for diffs.
+
+#### Mechanics kept from stages 5 to 9 (for Phases 10 and 12)
+
+- Typing echo: `TextChangedEvent` does not say what changed, so diff against a cached snapshot of the end of the text. Backspace shows as a shorter snapshot. A paste of more than about 3 words is "pasted", not read out. Typing over a selection leaves the selection to speak.
+- Caret moves: a zero-width selection is a caret move; expand it to a word or a character and trim trailing whitespace (word expansion includes it). `ExpandToEnclosingUnit` changes the range in place.
+- Continuous reading: advance when the voice reports done (`GetStatus`, `SPRS_DONE`), never on a timer, or fast and slow rates skip or repeat words. Stop at `Move` returning 0. First press pauses, second resumes, third stops.
+- IA2 for LibreOffice and Firefox: detect by window class (`SALFRAME`, `MozillaWindowClass`); `IAccessible2` and `IAccessibleText` are not in the `windows` crate, so they would be hand-written; `IAccessible2Proxy.dll` must be registered, and its absence must fall back to UIA without failing.
+
 ## Needs your run (Windows)
 
 Mark each: works, broken, or not tested.
@@ -549,3 +636,17 @@ Mark each: works, broken, or not tested.
 - [x] Second monitor, fullscreen: active monitor switches, circle and capture follow (confirmed while approving old 2.1)
 - [x] Second monitor, docked: the panel stays on the primary, or follows with the setting (Finding 10; 5.2 approved, Verify items not itemised)
 - [ ] Idle CPU and GPU use with the magnifier on, at native resolution
+
+Hand tests owed (moved here from NEXT.md "Hand tests owed" on 2026-12-20, unchanged; nothing here is in "Works" until you run it and say so):
+- [ ] 9.6c2 (PR #111, merged 2026-11-02 on your instruction): speech on: Save As, Alt+Tab and Notepad sound as before. Speech off: the magnifier as before. `cargo run -p app --no-default-features` as before.
+- [ ] 9.8b2 (the window read; 9.8b1 is its cv-core half, PR #117; speech on, `CV_FOCUS_LOG=1` for the `[focus] window read via ...` line with calls, nodes and ms): (1) Ctrl+Alt+Shift+W in Notepad: the title, then the menu items, text area by name and role only (never its text), status bar; (2) Explorer: toolbar, address bar, the navigation tree and the file list by name and role only, no file names from the list; (3) a Brave page: the page title and "document" at most, never the page; (4) Windows Terminal: the tab name, never the buffer; (5) Windows Settings; (6) Save As: how long it takes (ms in the log), whether it ends with "More not read"; (7) a message box or Notepad's save-changes prompt: the text, then its buttons; (8) a file's Properties page: the page's controls; (9) a Brave login form: the password field says "password edit" and the log has nothing from it; (10) Ctrl during a read silences it, Tab to another control cuts it off, W again starts over; (11) Alt+Tab to another window right after W: the old window is not read; and Alt+Tab then W within about 150 ms reads the new window and is not cut off by its focus announcement; (12) the clear-view panel in front: "No window"; (13) speech off: W does nothing and the magnifier is as before (the chord is registered in a `tts` build, so other apps lose it; check Word, Brave, Edge and Explorer keep their Ctrl+Alt+Shift+W if they have one); (14) `cargo run -p app --no-default-features` as before (no speech chords registered). Record the ms per window and which apps end with "More not read"; those set the final `WINDOW_*` constants.
+- [ ] 9.8a (PR #114, merged 2026-11-02 on your instruction after an independent review, not hand-tested): speech on. (1) Ctrl+Alt+Shift+T in Notepad, Explorer, Brave and a Save As says the window title. (2) Tab to a button, a list item, a radio button and a tab, then Ctrl+Alt+Shift+F: it says the same phrase again, at the current Detail level (change it in the panel and repeat). (3) Press either chord while a long announcement is speaking: it is cut off and the answer speaks; a Ctrl tap silences it. (4) A password field: F says the role only, never a value. (5) Alt+Tab to a window, then T and F: they follow the new window. (6) Speech off: the chords do nothing and the magnifier is as before; turn speech off and on again, then T: the focus thread reads once when speech turns on, so it names the current window. (7) Check that no app you use loses a shortcut to Ctrl+Alt+Shift+T or F (Word, Brave, Edge, Explorer); `[keys] read title` and `[keys] repeat focus` appear in the console, and a failed registration shows in the panel. (8) `cargo run -p app --no-default-features` as before.
+- [ ] 9.7 (PR #113, merged 2026-11-02 on your instruction after an independent review, not hand-tested): speech on, `CV_FOCUS_LOG=1` for the `item N of M` in the focus lines. (1) Brave: Tab to a tab strip tab, a list or menu item, a radio button group and a checkbox: item, role, checked or selected, "3 of 7" where the page gives it. (2) Windows Settings (XAML): a navigation list item and a tree or list with a position. (3) Explorer: a file in the list (position probably not given) and a tree item in the navigation pane (expanded or collapsed). (4) Notepad's menus (Alt, arrow keys): menu items, a checked item such as Word wrap. (5) A Win32 dialog with check boxes or radio buttons (Notepad's Find or Replace): a ticked one says "checked"; an unticked one says no state when MSAA alone describes it (ADR 0015, Finding 40), and "not checked" only where UIA gives a toggle state. (6) Detail level: Brief says no position, Normal and Full do. (7) Speech off: the magnifier as before. (8) `cargo run -p app --no-default-features` as before. Record which apps give no position; those are the gap to decide on next.
+- [ ] 9.6c3 (PR #112, merged 2026-11-02 on your instruction after an independent review, not hand-tested): run with `CV_FOCUS_LOG=1`, speech on, and read the `[focus]` lines. (1) Explorer's "Replace or Skip Files": title, then the control; does the log show `foreground event: class "OperationStatusWindow"`, and does `dialog "OperationStatusWindow"` give any text? If it gives nothing useful, `OperationStatusWindow` comes out of `map::is_dialog_class`. (2) Notepad's "save changes" prompt: its text, then the button (`inner dialog via normalize`). (3) A file's Properties: title, page name and text, then the control; Ctrl+Tab speaks the new page; OK says only the button. (4) Save As: not slower than before (ms in the `dialog` line; `panes only` when UIA is cut short); also report whether `DIALOG_MS` 250 cuts anything real. (5) Alt+Tab and a combo box drop-down: no extra titles. (6) "Desktop 1" is no longer spoken. (7) A Settings dialog if one comes up (record whether the foreground changed). (8) Speech off: the magnifier as before, and no `[focus]` lines. (9) `cargo run -p app --no-default-features` as before. (10) A task dialog or a message box: the 9.6b2 dialog text has not regressed (the nested-dialog rule could stop a walk at a DirectUI host). (11) Notepad's save-changes prompt: watch whether `dialog_key` flips between None and Some inside the prompt, which would speak the prompt again.
+
+Looks built, confirm (record with /flow:approve if you agree; the audit records nothing as done). Gate passes on master for all of these:
+
+Items marked (you) that are not in Done:
+- [ ] Held by your recorded decisions (docs/HISTORY.md, 2026-10-11 and 2026-10-12): 1.8, 3.6, 4.9, 5.5c, 5.6 (not yours, held with performance work), 6.3 to 6.6 (not yours, held), 6.7, 6.8, 7.3, 8.3. Repo evidence they are not done: no docs/FEEDBACK.md (1.8, 3.6, 4.9), no tag v0.2.0 (3.6), no docs/prototypes/zoomtext-speech-usage.md (8.3).
+- [ ] 4.2a: skipped, not done, by your decision of 2026-10-11 (no Word; Brave stands in for Chrome).
+- [ ] 9.10 (app list run with program echo on) and 9.11 (tester build with speech stage 1, next minor tag): no record that they are done or held. The old NEXT.md (2026-11-03) said "Then 9.10 and 9.11 are yours"; work moved on to 10.1 the same day. No tag after v0.1.0 exists, so 9.11 is not done. Say whether they are held.
