@@ -86,6 +86,26 @@ impl Drop for HoverGuard {
     }
 }
 
+/// Stops the reader thread when dropped, so a panic in `main` still ends it. Only with `tts`.
+#[cfg(feature = "tts")]
+struct ReaderGuard(Option<platform::ReaderHandle>);
+
+#[cfg(feature = "tts")]
+impl ReaderGuard {
+    fn shutdown(&mut self) {
+        if let Some(handle) = self.0.take() {
+            handle.shutdown();
+        }
+    }
+}
+
+#[cfg(feature = "tts")]
+impl Drop for ReaderGuard {
+    fn drop(&mut self) {
+        self.shutdown();
+    }
+}
+
 fn main() -> eframe::Result {
     // Before any window or thread: everything below works in physical pixels.
     platform::set_dpi_awareness();
@@ -153,6 +173,12 @@ fn main() -> eframe::Result {
     let mut hover = HoverGuard(Some(platform::spawn_hover_source(events.clone(), shared.clone())));
     #[cfg(feature = "tts")]
     let hover_waker = hover.0.as_ref().map(|h| h.waker()).expect("the hover thread was just spawned");
+    // Reader thread (reading a document, ADR 0028), only with `tts`. It sleeps until the read key
+    // is pressed; each silence goes to it before speech.
+    #[cfg(feature = "tts")]
+    let mut reader = ReaderGuard(Some(platform::spawn_reader(events.clone(), shared.clone())));
+    #[cfg(feature = "tts")]
+    let reader_waker = reader.0.as_ref().map(|h| h.waker()).expect("the reader thread was just spawned");
     // Typing echo and caret speech (ADR 0020, 0021): which keys the hotkey thread forwards, and
     // whether it translates them. Nothing without `tts`.
     let key_flags = Arc::new(if cfg!(feature = "tts") {
@@ -178,6 +204,8 @@ fn main() -> eframe::Result {
         let state = shared.clone();
         #[cfg(feature = "tts")]
         let speech = speech.clone();
+        #[cfg(feature = "tts")]
+        let reader_waker = reader_waker.clone();
         let wanted = key_flags.clone();
         #[cfg(feature = "tts")]
         let flags = key_flags.clone();
@@ -201,7 +229,20 @@ fn main() -> eframe::Result {
                     Action::Silence => {
                         eprintln!("[keys] silence");
                         #[cfg(feature = "tts")]
-                        speech.silence();
+                        {
+                            // The reader first, so a press of the read key can tell its own Ctrl
+                            // from an earlier silence (ADR 0028).
+                            reader_waker.command(platform::ReaderCommand::Silence, std::time::Instant::now());
+                            speech.silence();
+                        }
+                        return;
+                    }
+                    // Start, pause or resume reading the document (ADR 0028): the reader thread
+                    // decides which.
+                    Action::ReadToggle => {
+                        eprintln!("[keys] read document");
+                        #[cfg(feature = "tts")]
+                        reader_waker.command(platform::ReaderCommand::Toggle, std::time::Instant::now());
                         return;
                     }
                     Action::ToggleSpeech => eprintln!("[keys] speech on/off"),
@@ -234,6 +275,7 @@ fn main() -> eframe::Result {
                     speech.wake();
                     focus_waker.wake();
                     hover_waker.wake();
+                    reader_waker.wake();
                 }
                 // Typing echo cycle (roadmap 10.3): say the new mode. The speech thread drops it
                 // while speech is off; the panel shows it either way.
@@ -285,7 +327,7 @@ fn main() -> eframe::Result {
                 repaint,
                 hotkey_failures,
                 #[cfg(feature = "tts")]
-                app::SpeechParts { speech: speech_for_panel, focus: focus_waker, hover: hover_waker, key_flags },
+                app::SpeechParts { speech: speech_for_panel, focus: focus_waker, hover: hover_waker, reader: reader_waker, key_flags },
             )))
         }),
     );
@@ -298,6 +340,9 @@ fn main() -> eframe::Result {
     // After the focus thread and before speech (ADR 0022).
     #[cfg(feature = "tts")]
     hover.shutdown();
+    // After the hover thread and before speech (ADR 0028).
+    #[cfg(feature = "tts")]
+    reader.shutdown();
     #[cfg(feature = "tts")]
     speech.shutdown();
 
