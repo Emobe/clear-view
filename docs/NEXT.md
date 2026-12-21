@@ -1,10 +1,10 @@
 # Next
 
 State: ready
-Item: 10.4c cv-platform-win and app: `classify` keeps Ctrl and Shift on navigation keys, `chars_wanted` and `nav_wanted`, the caret text read on the focus thread (same-call `IsPassword`, editable text only, same app, `isActive`), the `[focus]` line without text, the panel checkbox (ADR 0021).
+Item: 10.5 (you) App list run. Tester build, next minor tag. Feedback into docs/FEEDBACK.md.
 Branch: none
 ADR: 0021
-Last approved: 10.4b, step/10.4b-caret-echo-core, 2026-12-21
+Last approved: 10.4c, step/10.4c-caret-echo-platform, 2026-12-21
 Stacking: off
 Integration branch: none
 
@@ -14,6 +14,8 @@ Nothing waiting. Hand tests still owed for 9.6c2, 9.6c3, 9.7, 9.8a and 9.8b2 are
 
 ## Notes
 
+- Holding an arrow key (your test of 10.4c, 2026-12-21): only the line where you let go is spoken. Key repeat sends a stroke about every 33 ms, each passes the gate and is read, and each `Kind::Caret` utterance cuts off the last (ADR 0013, 0021) before the voice has started. Your decision: keep it. Possible later feature, as a setting: a caret utterance is not cut by another caret move until it has played a short time (about 300 ms), so holding a key gives the start of each line (option 2), or a speaking caret line is never cut and only the newest move waits (option 3). Either changes ADR 0021's "each move cuts off the last" and needs a new ADR; not planned.
+- 10.4c built (2026-12-21, ADR 0021): keys.rs `classify` takes `WantedKeys { chars, nav }` and builds `NavKey { key, ctrl, shift }` (`Mods` gains `shift`); Alt, the Windows key and AltGr with a navigation key stay `Shortcut`. With characters not wanted, every stroke that needs no translation (navigation, Tab, Enter, Escape, Backspace, Delete, shortcuts) is still forwarded so the gate keeps its barriers, and nothing is translated (your approval of reading 1). app's `KeyFlags` replaces `typing_wanted`. The focus thread runs the gate while `nav_keys_wanted()`, resets it when (chars, nav) changes, calls `set_caret_reads(caret_echo_on())`, and on `GateStep::caret` runs focus/caret_text.rs (one cached read; `IsPassword` false in the same call, Edit or a Document with `ValueIsReadOnly` false, unknown read-only counts as read-only (reading 2), same pid, `isActive` where TextPattern2 answers; `GetText` capped at `CARET_LINE_MAX` + 1). A timeout marks the window hung. cv-tts's event path passes `tts_caret_echo` (approved). Panel checkbox "Speak caret moves" under Typing echo.
 - 10.4b built (2026-12-21), cv-core only (ADR 0021): `NavKey { key: NavKeyName, ctrl, shift }` in `StrokeKey::Navigation` and `TypedKey::Navigation`; `NavKey::unit()` gives `CaretUnit` by ADR 0021's table (Shift and Ctrl+Shift nothing; Ctrl+Page Up and Ctrl+Page Down nothing, your decision at plan review). The gate keeps a second barrier, `hard` (the newest opened by a non-navigation key), which alone holds navigation strokes; `TypingGate::set_caret_reads` (off by default, kept across `reset`) makes a passed navigation stroke with a unit set `GateStep::caret` to a `CaretRead { at, app, unit }`, the last per poll. `CoreEvent::CaretText { at, app, unit, text: HiddenText }` (no text in `Debug` or `describe`); the `Tracker` ignores it. `wording::caret_text`, `CARET_LINE_MAX` 300, `BLANK`. `AppState::tts_caret_echo` (default true, saved), `caret_echo_on()`, `nav_keys_wanted()`. `SpeechSettings::caret_echo`; `utterances_for` speaks `CaretText` as `Kind::Caret`.
 - Left for 10.4c, by your approval of the plan: keys.rs builds `NavKey::new(key)` with Ctrl and Shift false (`Mods` has no Shift; Ctrl still makes a `Shortcut`), and cv-tts passes `caret_echo: false` in its three `SpeechSettings` literals. 10.4c: `classify` keeps Ctrl and Shift, `chars_wanted`/`nav_wanted` from `typing_echo_on()`/`nav_keys_wanted()`, the focus thread calls `set_caret_reads(caret_echo_on())` and makes the read on `GateStep::caret`, cv-tts passes `tts_caret_echo` (the event path at crates/cv-tts/src/speech.rs about line 343), the panel checkbox.
 - B-001 recorded (docs/BUGS.md, major): a later barrier key replaces the open barrier, so strokes between the two are not held (Enter, "a", Down quickly lets "a" through before Enter's focus event is read). Pre-existing since 10.2b1; not fixed in 10.4b.

@@ -29,10 +29,17 @@
 //!   `CoreEvent::KeyTyped`. The gate may ask for a forced read, which runs as a focus read does.
 //!   No character is ever logged: `[focus] typing` lines give how many keys passed in a window and
 //!   only whether any were dropped, never how many.
+//! - Caret speech (ADR 0021, roadmap 10.4c): the gate also runs while only caret echo is on
+//!   (`AppState::nav_keys_wanted`). When it lets a navigation key through and asks for a
+//!   `CaretRead` (only while `AppState::caret_echo_on`), the thread reads the text at the caret
+//!   (caret_text.rs: same-call `IsPassword`, editable text only, same app, `isActive`) and publishes
+//!   `CoreEvent::CaretText`. `CV_FOCUS_LOG=1` gives one `[focus] caret` line per read, never the
+//!   text.
 //! - It changes nothing system-wide; its hooks are removed when it ends.
 
 mod cache;
 mod dialog;
+mod caret_text;
 mod inner;
 mod map;
 mod read;
@@ -48,8 +55,8 @@ use std::{
 };
 
 use cv_core::{
-    AppId, Control, CoreEvent, EventHub, FocusFilter, GateReading, KeyStroke, Password, Reading, SharedState,
-    TypedKey, TypingGate, Value, WindowInfo,
+    AppId, CaretRead, Control, CoreEvent, EventHub, FocusFilter, GateReading, HiddenText, KeyStroke, Password,
+    Reading, SharedState, TypedKey, TypingGate, Value, WindowInfo,
     focus::{merge, value_allowed},
     typing::no_echo,
 };
@@ -360,7 +367,8 @@ fn verdict(reading: &GateReading) -> &'static str {
 
 /// Runs messages (the WinEvent callbacks run inside `PeekMessageW`), then moves the queued strokes
 /// into the typing gate and the queued events into the filter and the gate. Returns false on
-/// `WM_QUIT`. While speech is off the events are dropped, and while typing echo is off the strokes.
+/// `WM_QUIT`. While speech is off the events are dropped, and while the gate is off (neither typing
+/// echo nor caret echo) the strokes.
 fn pump(session: &mut Session, wanted: bool, typing: bool) -> bool {
     let mut msg = MSG::default();
     while unsafe { PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE) }.as_bool() {
@@ -419,12 +427,13 @@ fn run_loop(hub: &EventHub, state: &SharedState, uia: Option<(&IUIAutomation, &R
     let mut session = Session::default();
     let mut was_wanted = false;
     let mut was_speech = false;
-    let mut was_typing = false;
+    let mut was_keys = (false, false);
 
     loop {
-        let (speech, follow, typing) = {
+        // `typing` is whether the gate runs: for typing echo, and for caret speech (ADR 0021).
+        let (speech, follow, chars, typing, caret_reads) = {
             let s = state.read();
-            (s.tts_enabled, s.follow_focus, s.typing_echo_on())
+            (s.tts_enabled, s.follow_focus, s.typing_echo_on(), s.nav_keys_wanted(), s.caret_echo_on())
         };
         let wanted = speech || follow;
         // Either switch changes what a read does, so the session starts over.
@@ -438,19 +447,21 @@ fn run_loop(hub: &EventHub, state: &SharedState, uia: Option<(&IUIAutomation, &R
                 session.filter.winevent(Instant::now(), true);
             }
         }
-        // The gate forgets what it held when typing echo turns on or off (ADR 0020).
-        if typing != was_typing {
-            was_typing = typing;
+        // The gate forgets what it held when typing echo or caret echo turns on or off (ADR 0020,
+        // 0021): the keys the hotkey thread forwards change with them.
+        if (chars, typing) != was_keys {
+            was_keys = (chars, typing);
             session.typing.flush();
             session.gate.reset();
             session.typing = TypingLog::default();
         }
+        session.gate.set_caret_reads(caret_reads);
         if !pump(&mut session, wanted, typing) {
             return;
         }
 
         // After the pump, so the gate has every WinEvent received so far (ADR 0020, rule 1).
-        let forced = typing && release(&mut session, hub, own_pid);
+        let forced = typing && release(&mut session, hub, own_pid, uia);
         let due = session.filter.due(Instant::now());
         if wanted && (forced || due) {
             let started = Instant::now();
@@ -522,9 +533,15 @@ fn run_loop(hub: &EventHub, state: &SharedState, uia: Option<(&IUIAutomation, &R
     }
 }
 
-/// Lets through or drops what the typing gate can decide now and publishes what passed. Returns
-/// whether the gate asks for a forced read.
-fn release(session: &mut Session, hub: &EventHub, own_pid: u32) -> bool {
+/// Lets through or drops what the typing gate can decide now and publishes what passed, then makes
+/// the caret read the gate asks for, if any (ADR 0021). Returns whether the gate asks for a forced
+/// read.
+fn release(
+    session: &mut Session,
+    hub: &EventHub,
+    own_pid: u32,
+    uia: Option<(&IUIAutomation, &Requests)>,
+) -> bool {
     // Our own windows raise no WinEvent and give no reading (`WINEVENT_SKIPOWNPROCESS`), so this
     // is checked directly, with no cross-process call (ADR 0020, rule 6).
     let ours = foreground().is_some_and(|f| f.pid == own_pid);
@@ -543,7 +560,51 @@ fn release(session: &mut Session, hub: &EventHub, own_pid: u32) -> bool {
         hub.publish(event);
     }
     session.typing.dropped |= session.gate.take_any_dropped();
+    if let Some(request) = step.caret {
+        caret_read(session, hub, uia, &request);
+    }
     step.read
+}
+
+/// The caret text read for a navigation key the gate let through (ADR 0021). Publishes
+/// `CoreEvent::CaretText` only when the read's own checks pass. A timeout marks the foreground
+/// window hung, as a focus read does, and no read is made there until the foreground changes.
+fn caret_read(
+    session: &mut Session,
+    hub: &EventHub,
+    uia: Option<(&IUIAutomation, &Requests)>,
+    request: &CaretRead,
+) {
+    let started = Instant::now();
+    let fg = foreground();
+    let hung = fg.as_ref().is_some_and(|f| session.hung == Some(f.hwnd.0 as isize));
+    let result = match uia.and_then(|(uia, requests)| Some(uia).zip(requests.caret.as_ref())) {
+        _ if hung => Err(caret_text::Outcome::Hung),
+        None => Err(caret_text::Outcome::NoUia),
+        Some((uia, cache)) => caret_text::read(uia, cache, request),
+    };
+    let outcome = match &result {
+        Ok(_) => caret_text::Outcome::Spoken,
+        Err(outcome) => *outcome,
+    };
+    if outcome == caret_text::Outcome::TimedOut
+        && let Some(f) = &fg
+    {
+        eprintln!("[focus] uia timed out in {} (caret read); skipped until the foreground changes", f.pid);
+        session.hung = Some(f.hwnd.0 as isize);
+    }
+    if log_names() {
+        let ms = started.elapsed().as_millis();
+        eprintln!("{}", caret_text::log_line(request.unit, &request.app.exe, outcome, ms));
+    }
+    if let Ok(text) = result {
+        hub.publish(CoreEvent::CaretText {
+            at: request.at,
+            app: request.app.clone(),
+            unit: request.unit,
+            text: HiddenText(text),
+        });
+    }
 }
 
 /// Gives the gate one merged reading from a read that started at `started`.

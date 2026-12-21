@@ -1,6 +1,7 @@
-//! Keystrokes for typing echo (ADR 0020, roadmap 10.2b1). The hotkey thread keeps a [`KeyState`]
-//! from every raw keyboard report and, while typing echo is wanted, turns each key down into a
-//! cv-core `StrokeKey` with [`classify`] and one [`translate`] call.
+//! Keystrokes for typing echo (ADR 0020, roadmap 10.2b1) and caret speech (ADR 0021, roadmap
+//! 10.4c). The hotkey thread keeps a [`KeyState`] from every raw keyboard report and, while
+//! [`WantedKeys`] says so, turns each key down into a cv-core `StrokeKey` with [`classify`] and, only
+//! while characters are wanted, one [`translate`] call.
 //!
 //! Observe only: nothing here can swallow, delay or change a key. `ToUnicodeEx` is only ever called
 //! with bit 2 set, so the foreground app's dead keys and Alt+numpad entry are not disturbed.
@@ -32,13 +33,31 @@ const fn vk(key: VIRTUAL_KEY) -> u16 {
     key.0
 }
 
-/// The modifiers that decide whether a key is a shortcut (ADR 0020).
+/// Which keystrokes the hotkey thread passes on (ADR 0021). app keeps `chars` equal to
+/// `AppState::typing_echo_on` and `nav` to `AppState::nav_keys_wanted`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct WantedKeys {
+    /// Characters for typing echo: only then is a key translated with `ToUnicodeEx`.
+    pub chars: bool,
+    /// Navigation keys, for caret speech and for typing echo, which clears the word on them.
+    pub nav: bool,
+}
+
+impl WantedKeys {
+    pub fn any(self) -> bool {
+        self.chars || self.nav
+    }
+}
+
+/// The modifiers that decide whether a key is a shortcut (ADR 0020), and Shift, which a
+/// navigation key keeps (ADR 0021).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) struct Mods {
     pub win: bool,
     pub left_alt: bool,
     pub right_alt: bool,
     pub ctrl: bool,
+    pub shift: bool,
 }
 
 /// Our own key-down state, rebuilt from raw reports, in the 256-byte form `ToUnicodeEx` takes:
@@ -113,6 +132,7 @@ impl KeyState {
             left_alt: self.is_down(vk(VK_LMENU)),
             right_alt: self.is_down(vk(VK_RMENU)),
             ctrl: self.is_down(vk(VK_CONTROL)),
+            shift: self.is_down(vk(VK_SHIFT)),
         }
     }
 
@@ -162,15 +182,35 @@ fn is_modifier_or_lock(key: u16) -> bool {
     .any(|k| vk(*k) == key)
 }
 
-/// The stroke for a key down, or `None` for a key that makes none. `translate` is called only for
-/// a key that may type something, so no `ToUnicodeEx` call is made for shortcuts or named keys.
+/// The stroke for a key down, or `None` for a key that makes none or that `wanted` leaves out.
+/// `translate` is called only for a key that may type something and only while `wanted.chars`, so
+/// no `ToUnicodeEx` call is made for shortcuts, named keys or navigation keys, or at all while only
+/// caret speech is on.
 ///
-/// A shortcut is any key with a Windows key down, or left Alt, or right Alt without Ctrl, or Ctrl
-/// without right Alt. AltGr arrives as left Ctrl plus right Alt (ADR 0014): its keys are translated,
-/// and one that types nothing is a shortcut too.
-pub(crate) fn classify(key: u16, mods: Mods, translate: impl FnOnce() -> Translation) -> Option<StrokeKey> {
-    if is_modifier_or_lock(key) {
+/// A navigation key with any mix of Ctrl and Shift, and no Alt or Windows key, is `Navigation` with
+/// both kept (ADR 0021); it is passed on only while `wanted.nav`. Otherwise a shortcut is any key
+/// with a Windows key down, or left Alt, or right Alt without Ctrl, or Ctrl without right Alt.
+/// AltGr arrives as left Ctrl plus right Alt (ADR 0014): its keys are translated, and one that types
+/// nothing is a shortcut too; AltGr with a navigation key is a shortcut.
+///
+/// With characters not wanted, every stroke that needs no translation (shortcuts, named keys,
+/// navigation keys) is still passed on, so the gate keeps the barriers they open (ADR 0021).
+pub(crate) fn classify(
+    key: u16,
+    mods: Mods,
+    wanted: WantedKeys,
+    translate: impl FnOnce() -> Translation,
+) -> Option<StrokeKey> {
+    if is_modifier_or_lock(key) || !wanted.any() {
         return None;
+    }
+    if let Some(name) = nav_key(key)
+        && !mods.win
+        && !mods.left_alt
+        && !mods.right_alt
+    {
+        let nav = NavKey { key: name, ctrl: mods.ctrl, shift: mods.shift };
+        return wanted.nav.then_some(StrokeKey::Navigation(nav));
     }
     let alt_gr = mods.ctrl && mods.right_alt;
     if mods.win || mods.left_alt || (mods.right_alt && !mods.ctrl) || (mods.ctrl && !mods.right_alt) {
@@ -182,12 +222,15 @@ pub(crate) fn classify(key: u16, mods: Mods, translate: impl FnOnce() -> Transla
         k if k == vk(VK_RETURN) => Some(StrokeKey::Enter),
         k if k == vk(VK_TAB) => Some(StrokeKey::Tab),
         k if k == vk(VK_ESCAPE) => Some(StrokeKey::Escape),
-        // Ctrl and Shift are not kept yet: Ctrl makes a shortcut above, and 10.4c adds both
-        // (ADR 0021). Nothing reads the caret until then.
-        k => nav_key(k).map(|key| StrokeKey::Navigation(NavKey::new(key))),
+        // AltGr with a navigation key.
+        k if nav_key(k).is_some() => Some(StrokeKey::Shortcut),
+        _ => None,
     };
     if named.is_some() {
         return named;
+    }
+    if !wanted.chars {
+        return None;
     }
     Some(match translate() {
         Translation::Chars(s) if !s.is_empty() && !s.chars().any(char::is_control) => StrokeKey::Char(s),
@@ -295,7 +338,7 @@ mod tests {
         let mut s = KeyState::new(false);
         assert_eq!(down(&mut s, VK_CONTROL, 0x1D, RI_KEY_E0), Some((vk(VK_RCONTROL), true)));
         assert_eq!(down(&mut s, VK_MENU, 0x38, RI_KEY_E0), Some((vk(VK_RMENU), true)));
-        assert_eq!(s.mods(), Mods { win: false, left_alt: false, right_alt: true, ctrl: true });
+        assert_eq!(s.mods(), Mods { win: false, left_alt: false, right_alt: true, ctrl: true, shift: false });
         assert_eq!(down(&mut s, VK_MENU, 0x38, 0), Some((vk(VK_LMENU), true)));
         assert!(s.mods().left_alt);
     }
@@ -349,18 +392,98 @@ mod tests {
         panic!("no translation expected")
     }
 
-    const NONE: Mods = Mods { win: false, left_alt: false, right_alt: false, ctrl: false };
-    const ALT_GR: Mods = Mods { win: false, left_alt: false, right_alt: true, ctrl: true };
+    const NONE: Mods = Mods { win: false, left_alt: false, right_alt: false, ctrl: false, shift: false };
+    const ALT_GR: Mods = Mods { win: false, left_alt: false, right_alt: true, ctrl: true, shift: false };
+    const ALL: WantedKeys = WantedKeys { chars: true, nav: true };
+    const NAV_ONLY: WantedKeys = WantedKeys { chars: false, nav: true };
+
+    /// Every key wanted, as with typing echo on.
+    fn classify_all(key: u16, mods: Mods, translate: impl FnOnce() -> Translation) -> Option<StrokeKey> {
+        classify(key, mods, ALL, translate)
+    }
 
     #[test]
     fn a_letter_is_its_character() {
-        assert_eq!(classify(A, NONE, chars("a")), Some(StrokeKey::Char("a".into())));
+        assert_eq!(classify_all(A, NONE, chars("a")), Some(StrokeKey::Char("a".into())));
+    }
+
+    #[test]
+    fn mods_report_shift() {
+        let mut s = KeyState::new(false);
+        assert!(!s.mods().shift);
+        down(&mut s, VK_SHIFT, 0x36, 0);
+        assert!(s.mods().shift);
+        down(&mut s, VK_SHIFT, 0x36, RI_KEY_BREAK);
+        assert!(!s.mods().shift);
+    }
+
+    const NAV_KEYS: [(VIRTUAL_KEY, NavKeyName); 8] = [
+        (VK_LEFT, NavKeyName::Left),
+        (VK_RIGHT, NavKeyName::Right),
+        (VK_UP, NavKeyName::Up),
+        (VK_DOWN, NavKeyName::Down),
+        (VK_HOME, NavKeyName::Home),
+        (VK_END, NavKeyName::End),
+        (VK_PRIOR, NavKeyName::PageUp),
+        (VK_NEXT, NavKeyName::PageDown),
+    ];
+
+    #[test]
+    fn ctrl_and_shift_are_kept_on_navigation_keys() {
+        for (key, name) in NAV_KEYS {
+            for (ctrl, shift) in [(false, false), (true, false), (false, true), (true, true)] {
+                let mods = Mods { ctrl, shift, ..NONE };
+                let want = Some(StrokeKey::Navigation(NavKey { key: name, ctrl, shift }));
+                assert_eq!(classify_all(vk(key), mods, untranslated), want, "{key:?} ctrl {ctrl} shift {shift}");
+            }
+        }
+    }
+
+    #[test]
+    fn alt_the_windows_key_and_alt_gr_with_navigation_are_shortcuts() {
+        let left_alt = Mods { left_alt: true, ..NONE };
+        let right_alt = Mods { right_alt: true, ..NONE };
+        let win = Mods { win: true, ..NONE };
+        let ctrl_win = Mods { win: true, ctrl: true, shift: true, ..NONE };
+        for (key, _) in NAV_KEYS {
+            for mods in [left_alt, right_alt, win, ctrl_win, ALT_GR, Mods { shift: true, ..ALT_GR }] {
+                assert_eq!(classify_all(vk(key), mods, untranslated), Some(StrokeKey::Shortcut), "{key:?} {mods:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn with_only_navigation_wanted_no_key_is_translated() {
+        // `untranslated` panics if called.
+        assert_eq!(classify(A, NONE, NAV_ONLY, untranslated), None);
+        assert_eq!(classify(0x20, NONE, NAV_ONLY, untranslated), None, "space");
+        assert_eq!(classify(0x70, NONE, NAV_ONLY, untranslated), None, "F1");
+        assert_eq!(classify(A, ALT_GR, NAV_ONLY, untranslated), None, "AltGr needs translating");
+        // What needs no translation still passes, so the gate keeps its barriers.
+        let ctrl = Mods { ctrl: true, ..NONE };
+        assert_eq!(classify(A, ctrl, NAV_ONLY, untranslated), Some(StrokeKey::Shortcut));
+        assert_eq!(classify(vk(VK_TAB), NONE, NAV_ONLY, untranslated), Some(StrokeKey::Tab));
+        assert_eq!(classify(vk(VK_RETURN), NONE, NAV_ONLY, untranslated), Some(StrokeKey::Enter));
+        assert_eq!(classify(vk(VK_BACK), NONE, NAV_ONLY, untranslated), Some(StrokeKey::Backspace));
+        let down = Some(StrokeKey::Navigation(NavKey::new(NavKeyName::Down)));
+        assert_eq!(classify(vk(VK_DOWN), NONE, NAV_ONLY, untranslated), down);
+    }
+
+    #[test]
+    fn navigation_keys_are_not_forwarded_unless_wanted() {
+        let chars_only = WantedKeys { chars: true, nav: false };
+        assert_eq!(classify(vk(VK_DOWN), NONE, chars_only, untranslated), None);
+        assert_eq!(classify(A, NONE, chars_only, chars("a")), Some(StrokeKey::Char("a".into())));
+        let nothing = WantedKeys::default();
+        assert_eq!(classify(vk(VK_DOWN), NONE, nothing, untranslated), None);
+        assert_eq!(classify(vk(VK_TAB), NONE, nothing, untranslated), None);
+        assert_eq!(classify(A, NONE, nothing, untranslated), None);
     }
 
     #[test]
     fn modifiers_and_locking_keys_alone_make_no_stroke() {
         for key in [VK_SHIFT, VK_LSHIFT, VK_RCONTROL, VK_LMENU, VK_RMENU, VK_LWIN, VK_CAPITAL, VK_NUMLOCK, VK_SCROLL] {
-            assert_eq!(classify(vk(key), ALT_GR, untranslated), None, "{key:?}");
+            assert_eq!(classify_all(vk(key), ALT_GR, untranslated), None, "{key:?}");
         }
     }
 
@@ -371,56 +494,47 @@ mod tests {
         let right_alt = Mods { right_alt: true, ..NONE };
         let win = Mods { win: true, ..NONE };
         for mods in [ctrl, left_alt, right_alt, win, Mods { left_alt: true, ..ALT_GR }] {
-            assert_eq!(classify(A, mods, untranslated), Some(StrokeKey::Shortcut), "{mods:?}");
+            assert_eq!(classify_all(A, mods, untranslated), Some(StrokeKey::Shortcut), "{mods:?}");
         }
-        assert_eq!(classify(vk(VK_TAB), left_alt, untranslated), Some(StrokeKey::Shortcut), "Alt+Tab");
-        assert_eq!(classify(vk(VK_BACK), ctrl, untranslated), Some(StrokeKey::Shortcut));
+        assert_eq!(classify_all(vk(VK_TAB), left_alt, untranslated), Some(StrokeKey::Shortcut), "Alt+Tab");
+        assert_eq!(classify_all(vk(VK_BACK), ctrl, untranslated), Some(StrokeKey::Shortcut));
     }
 
     #[test]
     fn alt_gr_is_translated_and_a_key_that_types_nothing_is_a_shortcut() {
-        assert_eq!(classify(0x34, ALT_GR, chars("€")), Some(StrokeKey::Char("€".into())));
-        assert_eq!(classify(A, ALT_GR, || Translation::Nothing), Some(StrokeKey::Shortcut));
+        assert_eq!(classify_all(0x34, ALT_GR, chars("€")), Some(StrokeKey::Char("€".into())));
+        assert_eq!(classify_all(A, ALT_GR, || Translation::Nothing), Some(StrokeKey::Shortcut));
     }
 
     #[test]
     fn named_keys_and_navigation() {
-        let shift = NONE; // Shift is not a shortcut modifier: Shift+Tab is a Tab.
-        assert_eq!(classify(vk(VK_BACK), shift, untranslated), Some(StrokeKey::Backspace));
-        assert_eq!(classify(vk(VK_DELETE), shift, untranslated), Some(StrokeKey::Delete));
-        assert_eq!(classify(vk(VK_RETURN), shift, untranslated), Some(StrokeKey::Enter));
-        assert_eq!(classify(vk(VK_TAB), shift, untranslated), Some(StrokeKey::Tab));
-        assert_eq!(classify(vk(VK_ESCAPE), shift, untranslated), Some(StrokeKey::Escape));
-        for (key, name) in [
-            (VK_LEFT, NavKeyName::Left),
-            (VK_RIGHT, NavKeyName::Right),
-            (VK_UP, NavKeyName::Up),
-            (VK_DOWN, NavKeyName::Down),
-            (VK_HOME, NavKeyName::Home),
-            (VK_END, NavKeyName::End),
-            (VK_PRIOR, NavKeyName::PageUp),
-            (VK_NEXT, NavKeyName::PageDown),
-        ] {
+        let shift = Mods { shift: true, ..NONE }; // Shift is not a shortcut modifier: Shift+Tab is a Tab.
+        assert_eq!(classify_all(vk(VK_BACK), shift, untranslated), Some(StrokeKey::Backspace));
+        assert_eq!(classify_all(vk(VK_DELETE), shift, untranslated), Some(StrokeKey::Delete));
+        assert_eq!(classify_all(vk(VK_RETURN), shift, untranslated), Some(StrokeKey::Enter));
+        assert_eq!(classify_all(vk(VK_TAB), shift, untranslated), Some(StrokeKey::Tab));
+        assert_eq!(classify_all(vk(VK_ESCAPE), shift, untranslated), Some(StrokeKey::Escape));
+        for (key, name) in NAV_KEYS {
             let want = Some(StrokeKey::Navigation(NavKey::new(name)));
-            assert_eq!(classify(vk(key), shift, untranslated), want, "{key:?}");
+            assert_eq!(classify_all(vk(key), NONE, untranslated), want, "{key:?}");
         }
     }
 
     #[test]
     fn a_dead_key_keeps_its_accent() {
-        assert_eq!(classify(0xDE, NONE, || Translation::Dead('\u{B4}')), Some(StrokeKey::Dead('\u{B4}')));
+        assert_eq!(classify_all(0xDE, NONE, || Translation::Dead('\u{B4}')), Some(StrokeKey::Dead('\u{B4}')));
     }
 
     #[test]
     fn keys_that_type_nothing_or_a_control_character_are_other() {
-        assert_eq!(classify(0x70, NONE, || Translation::Nothing), Some(StrokeKey::Other), "F1");
-        assert_eq!(classify(0x43, NONE, chars("\u{3}")), Some(StrokeKey::Other));
-        assert_eq!(classify(0x43, NONE, chars("")), Some(StrokeKey::Other));
+        assert_eq!(classify_all(0x70, NONE, || Translation::Nothing), Some(StrokeKey::Other), "F1");
+        assert_eq!(classify_all(0x43, NONE, chars("\u{3}")), Some(StrokeKey::Other));
+        assert_eq!(classify_all(0x43, NONE, chars("")), Some(StrokeKey::Other));
     }
 
     #[test]
     fn a_space_is_a_character() {
-        assert_eq!(classify(0x20, NONE, chars(" ")), Some(StrokeKey::Char(" ".into())));
+        assert_eq!(classify_all(0x20, NONE, chars(" ")), Some(StrokeKey::Char(" ".into())));
     }
 
     #[test]

@@ -20,8 +20,8 @@ use windows::Win32::UI::{
 };
 
 use crate::keys::{
-    KEYBOARD_OVERRUN_MAKE_CODE, KeyState, RI_KEY_BREAK, RI_KEY_E0, caps_lock_reported, classify, key_down_now,
-    translate,
+    KEYBOARD_OVERRUN_MAKE_CODE, KeyState, RI_KEY_BREAK, RI_KEY_E0, WantedKeys, caps_lock_reported, classify,
+    key_down_now, translate,
 };
 
 // Bindings are data in cv-core (ADR 0014, which extends 0005); every one uses Ctrl+Alt+Shift.
@@ -199,13 +199,14 @@ const MODS: HOT_KEY_MODIFIERS =
 /// speech bindings and watches Ctrl for `Action::Silence` through raw input; app passes true
 /// only with the `tts` feature (ADR 0014). Without it the thread makes no window and reads no keys.
 ///
-/// Typing echo (ADR 0020), only with `speech_keys`: on each key down the thread asks `wanted`
-/// (app keeps it equal to `AppState::typing_echo_on`; it must be cheap, it runs per key). Only when
-/// it says yes is the key translated and passed to `on_key`. Neither is called without
+/// Typing echo and caret speech (ADR 0020, 0021), only with `speech_keys`: on each key down the
+/// thread asks `wanted` (app keeps it equal to `AppState::typing_echo_on` and
+/// `AppState::nav_keys_wanted`; it must be cheap, it runs per key). A key is passed to `on_key` only
+/// when its kind is wanted, and translated only while characters are. Neither is called without
 /// `speech_keys`.
 pub fn spawn_hotkey_thread(
     speech_keys: bool,
-    wanted: impl Fn() -> bool + Send + 'static,
+    wanted: impl Fn() -> WantedKeys + Send + 'static,
     on_key: impl FnMut(KeyStroke) + Send + 'static,
     on_failures: impl FnOnce(Vec<String>) + Send + 'static,
     on_action: impl FnMut(Action) + Send + 'static,
@@ -220,7 +221,7 @@ pub fn spawn_hotkey_thread(
 /// (ADR 0014).
 fn hotkey_loop(
     speech_keys: bool,
-    wanted: impl Fn() -> bool,
+    wanted: impl Fn() -> WantedKeys,
     mut on_key: impl FnMut(KeyStroke),
     on_failures: impl FnOnce(Vec<String>),
     mut on_action: impl FnMut(Action),
@@ -315,9 +316,11 @@ fn hotkey_loop(
                                 on_off(caps_lock_reported())
                             );
                         }
-                        if down && wanted() {
+                        let want = if down { wanted() } else { WantedKeys::default() };
+                        if want.any() {
                             let mods = keys.mods();
-                            let stroke = classify(key, mods, || translate(key, kb.MakeCode, keys.bytes()));
+                            let stroke =
+                                classify(key, mods, want, || translate(key, kb.MakeCode, keys.bytes()));
                             if let Some(key) = stroke {
                                 // `msg.time` is the `GetMessageTime` of this `WM_INPUT`.
                                 on_key(KeyStroke { at: received, time_ms: msg.time, key });
@@ -401,7 +404,7 @@ mod tests {
         };
 
         let (tx, rx) = channel();
-        spawn_hotkey_thread(true, || false, |_| {}, |lines| eprintln!("failures: {lines:?}"), move |a| {
+        spawn_hotkey_thread(true, WantedKeys::default, |_| {}, |lines| eprintln!("failures: {lines:?}"), move |a| {
             let _ = tx.send(a);
         });
         std::thread::sleep(Duration::from_millis(500)); // let the thread set up

@@ -1,5 +1,4 @@
 use std::sync::{Arc, Mutex, OnceLock};
-#[cfg(feature = "tts")]
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use cv_core::{
@@ -18,6 +17,36 @@ pub type RepaintSlot = Arc<OnceLock<egui::Context>>;
 /// by the hotkey thread; never saved.
 pub type HotkeyFailures = Arc<Mutex<Vec<String>>>;
 
+/// Which keystrokes the hotkey thread passes on (ADR 0020, 0021): characters while
+/// `AppState::typing_echo_on`, navigation keys while `AppState::nav_keys_wanted`. Updated wherever
+/// speech, typing echo or caret echo is switched, so the hotkey thread reads two atomics per key and
+/// takes no lock. Both stay false without the `tts` feature.
+#[derive(Debug, Default)]
+pub struct KeyFlags {
+    chars: AtomicBool,
+    nav: AtomicBool,
+}
+
+impl KeyFlags {
+    pub fn new(state: &AppState) -> Self {
+        let flags = Self::default();
+        flags.update(state);
+        flags
+    }
+
+    pub fn update(&self, state: &AppState) {
+        self.chars.store(state.typing_echo_on(), Ordering::Relaxed);
+        self.nav.store(state.nav_keys_wanted(), Ordering::Relaxed);
+    }
+
+    pub fn get(&self) -> crate::platform::WantedKeys {
+        crate::platform::WantedKeys {
+            chars: self.chars.load(Ordering::Relaxed),
+            nav: self.nav.load(Ordering::Relaxed),
+        }
+    }
+}
+
 pub struct ClearViewApp {
     state: SharedState,
     hotkey_failures: HotkeyFailures,
@@ -27,10 +56,9 @@ pub struct ClearViewApp {
     /// Speech on or off wakes the focus thread, which reads `tts_enabled` (ADR 0015).
     #[cfg(feature = "tts")]
     focus: crate::platform::FocusWaker,
-    /// Whether the hotkey thread forwards keystrokes for typing echo (ADR 0020); kept equal to
-    /// `AppState::typing_echo_on`.
+    /// Which keystrokes the hotkey thread forwards (ADR 0020, 0021).
     #[cfg(feature = "tts")]
-    typing_wanted: Arc<AtomicBool>,
+    key_flags: Arc<KeyFlags>,
     /// The voice dropdown was open last frame, so opening it reads the voice list again.
     #[cfg(feature = "tts")]
     voice_list_open: bool,
@@ -48,7 +76,7 @@ impl ClearViewApp {
         hotkey_failures: HotkeyFailures,
         #[cfg(feature = "tts")] speech: cv_tts::SpeechHandle,
         #[cfg(feature = "tts")] focus: crate::platform::FocusWaker,
-        #[cfg(feature = "tts")] typing_wanted: Arc<AtomicBool>,
+        #[cfg(feature = "tts")] key_flags: Arc<KeyFlags>,
     ) -> Self {
         // egui only repaints on input or an explicit request, so the panel does not poll.
         // Anything that changes displayed state from another thread must wake it via `repaint`.
@@ -61,7 +89,7 @@ impl ClearViewApp {
             #[cfg(feature = "tts")]
             focus,
             #[cfg(feature = "tts")]
-            typing_wanted,
+            key_flags,
             #[cfg(feature = "tts")]
             voice_list_open: false,
         }
@@ -302,6 +330,11 @@ impl eframe::App for ClearViewApp {
                                 .response
                                 .on_hover_text("Ctrl+Alt+Shift+K cycles it: off, characters, words, both.");
                         });
+                        // Caret speech (ADR 0021).
+                        ui.checkbox(&mut s.tts_caret_echo, "Speak caret moves").on_hover_text(
+                            "Arrows, Home, End, Page Up and Page Down say the character, word or line at the caret \
+                             in a text box. Not in windows run as administrator.",
+                        );
                     });
 
                     ui.add_space(4.0);
@@ -329,13 +362,14 @@ impl eframe::App for ClearViewApp {
                         self.speech.wake();
                     }
                     // The focus thread reads while speech or following focus is on, and runs the typing
-                    // gate while typing echo is on.
+                    // gate while typing echo or caret echo is on.
                     #[cfg(feature = "tts")]
                     if s.tts_enabled != before.tts_enabled
                         || s.follow_focus != before.follow_focus
                         || s.tts_typing_echo != before.tts_typing_echo
+                        || s.tts_caret_echo != before.tts_caret_echo
                     {
-                        self.typing_wanted.store(self.state.read().typing_echo_on(), Ordering::Relaxed);
+                        self.key_flags.update(&self.state.read());
                         self.focus.wake();
                     }
                 }
@@ -373,6 +407,7 @@ fn apply_changes(live: &mut AppState, before: &AppState, after: &AppState) {
         tts_verbosity,
         follow_focus,
         tts_typing_echo,
+        tts_caret_echo,
     );
     // Not `Copy`, so outside the macro.
     if after.tts_voice != before.tts_voice {
@@ -440,6 +475,41 @@ mod tests {
         let mut live = AppState { enabled: true, ..before.clone() };
         apply_changes(&mut live, &before, &after);
         assert_eq!(live, AppState { enabled: true, ..after });
+    }
+
+    #[test]
+    fn the_caret_echo_setting_is_copied() {
+        let before = AppState::default();
+        let after = AppState { tts_caret_echo: false, ..before.clone() };
+        let mut live = AppState { enabled: true, ..before.clone() };
+        apply_changes(&mut live, &before, &after);
+        assert_eq!(live, AppState { enabled: true, ..after });
+    }
+
+    #[test]
+    fn key_flags_follow_the_state() {
+        use crate::platform::WantedKeys;
+        use cv_core::TypingEchoMode;
+        let flags = |s: AppState| KeyFlags::new(&s).get();
+        let on = AppState { tts_enabled: true, ..AppState::default() };
+        assert_eq!(flags(AppState { tts_enabled: false, ..on.clone() }), WantedKeys::default(), "speech off");
+        assert_eq!(
+            flags(AppState { tts_typing_echo: TypingEchoMode::Off, tts_caret_echo: true, ..on.clone() }),
+            WantedKeys { chars: false, nav: true },
+            "caret speech only: no character is translated"
+        );
+        assert_eq!(
+            flags(AppState { tts_typing_echo: TypingEchoMode::Words, tts_caret_echo: false, ..on.clone() }),
+            WantedKeys { chars: true, nav: true },
+            "typing echo only: navigation keys still clear the word"
+        );
+        assert_eq!(
+            flags(AppState { tts_typing_echo: TypingEchoMode::Off, tts_caret_echo: false, ..on.clone() }),
+            WantedKeys::default()
+        );
+        let live = KeyFlags::new(&on);
+        live.update(&AppState { tts_enabled: false, ..on });
+        assert_eq!(live.get(), WantedKeys::default(), "update follows a change");
     }
 
     #[test]
