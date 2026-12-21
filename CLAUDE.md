@@ -22,8 +22,8 @@ Speech is not part of v1 (docs/PRODUCT.md "Speech (v1.1)"). It is built by the s
 ## Working rules
 
 - You are already in the project root. Do not cd anywhere.
-- Never merge branches to master. Create branches, commit to them, then stop and wait for explicit instruction.
-- After finishing a `/flow:step` or `/flow:adr`, push the branch and open a PR with the `gh` CLI. The `origin` remote is SSH and does not work here, so push over HTTPS with the `gh` credential helper: `git -c credential.helper= -c credential.helper='!gh auth git-credential' push -u https://github.com/Emobe/clear-view.git <branch>`. Then `gh pr create`. Never merge a PR; stop once it is open and give me the URL.
+- Never merge branches to master, except through `/flow:merge` when I run it. Create branches, commit to them, then stop and wait for explicit instruction.
+- After finishing a `/flow:step` or `/flow:adr`, push the branch and open a PR with the `gh` CLI. The `origin` remote is SSH and does not work here, so push over HTTPS with the `gh` credential helper: `git -c credential.helper= -c credential.helper='!gh auth git-credential' push -u https://github.com/Emobe/clear-view.git <branch>`. Then `gh pr create`. Never merge a PR except through `/flow:merge` when I run it; stop once it is open and give me the URL.
 - Plan before code on anything non-trivial and wait for approval.
 - Do the task given. Do not start the next stage or item on your own.
 - When debugging, find the root cause by reading the code. Do not paper over it.
@@ -141,7 +141,8 @@ Use the `windows` crate (not `winapi` or `windows-sys`). Add new features to the
 - Feedback log: docs/FEEDBACK.md (named by ROADMAP 1.8, which creates it; does not exist yet)
 - Extra docs to read when relevant: docs/NEXT.md; docs/STATUS.md "Findings" and "Speech audit (8.1)"; docs/prototypes/ (measured results: caret-sources.md, docked-overlay.md, focus-sources.md, performance.md); docs/archive/tts-plan.md (old reader plan, archived); docs/later/text-smoothing.md; TESTER.md (ships with the tester exe)
 - Default branch: master
-- Hosting: github. The `origin` remote is SSH and does not work here: push over HTTPS with `git -c credential.helper= -c credential.helper='!gh auth git-credential' push -u https://github.com/Emobe/clear-view.git <branch>`, then `gh pr create`. Never merge a PR.
+- Hosting: github. The `origin` remote is SSH and does not work here: push over HTTPS with `git -c credential.helper= -c credential.helper='!gh auth git-credential' push -u https://github.com/Emobe/clear-view.git <branch>`, then `gh pr create`. Never merge a PR except through `/flow:merge` when I run it.
+- Merge: claude
 - Item numbers look like: 1.3, 4.8a, 6.2c1 (letters and digits mark sub-items)
 - Branches: step/<number>-<short-name> for items, fix/<bug id>-<short-name> for bugs, adr/<short-name> for phase ADRs, work/<short-name> for free text
 - ADR policy: every item that makes a design decision needs an Accepted ADR before it is built. Only mechanical items (rename, copy change, config tweak) skip one. A change that contradicts an Accepted ADR needs a new ADR first.
