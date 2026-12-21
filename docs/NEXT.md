@@ -3,7 +3,7 @@
 State: blocked-on-adr
 Item: 11.3 (ADR first) Mouse echo: hover delay; word, line or element; not repeating the same text; fast pointer movement; what happens over our own docked panel and during docked pan; how it shares the queue with program echo.
 Branch: step/11.3-mouse-echo
-ADR: 0022 (Proposed)
+ADR: 0022 (Accepted 2026-12-21)
 Last approved: 11.2 (owner task), 2026-12-21
 Stacking: off
 Integration branch: none
@@ -15,7 +15,7 @@ Nothing waiting. Hand tests still owed for 9.6c2, 9.6c3, 9.7, 9.8a and 9.8b2 are
 ## Notes
 
 - ADR 0022 "Mouse echo" proposed on 2026-12-21 (branch step/11.3-mouse-echo). It recommends a new hover thread (A1), hover with one read per rest (B1), and repeats suppressed in the speech thread by spoken key only (C1). No special case for the docked panel or pan, because the real pointer is what is drawn and clicked. Default `Word` with a 300 ms delay (placeholders until 8.3). It splits 11.4 into 11.4a (cv-core) and 11.4b (cv-platform-win, cv-tts, app). 11.4b's first step is a stop condition: if `hover_probe` sees our overlay instead of what lies under it, raise 0022 again. 11.2 recorded no probe results, so nothing in 0022 is measured beyond the 11.1 smoke run.
-- Review it on this branch, then /flow:approve 0022 (or set Status: Rejected yourself).
+- Accepted by your /flow:approve 0022 on 2026-12-21. 11.3 itself is decided by it; the next build item is 11.4a.
 
 - 11.2 (you) recorded done on 2026-12-21 by your /flow:approve 11.2, with no notes. docs/prototypes/pointer-text.md was not created and no `probe-11.1.txt` is in the working tree, so 11.3's ADR has no recorded probe results to draw on unless you add them. 11.3 needs an ADR first; none exists yet.
 - 11.1 built (2026-12-21): new dev-only example `crates/cv-platform-win/examples/hover_probe.rs` (`test = true`, 10 unit tests: rest detection, the two-element password rule, hit, caps, control type names, empty rects). No app, crate or dependency change. Smoke-run here over a full-screen SDL window: element and MSAA lines print, `text none (no Text pattern up to the root)`, `ElementFromPointBuildCache` 45 to 90 ms there. Text over Notepad and Brave needs your run. Results go in docs/prototypes/pointer-text.md at 11.2 (not created yet). Approved 2026-12-21 with no notes; PR #129 not merged yet.

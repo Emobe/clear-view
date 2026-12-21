@@ -1,6 +1,6 @@
 # 0022: Mouse echo
 
-Status: Proposed
+Status: Accepted
 Date: 2026-12-21
 Item: 11.3
 Supersedes: none
