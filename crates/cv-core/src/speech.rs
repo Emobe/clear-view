@@ -229,6 +229,19 @@ impl SpeechQueue {
         }
     }
 
+    /// The reader thread ended or paused `session` itself (`CoreEvent::ReadingStop`): stops its
+    /// sentences and notes. Nothing when that session is not open any more: whatever cut it off
+    /// goes on speaking. Unlike [`silence`](Self::silence) it refuses no later event.
+    pub fn stop_reading(&mut self, now: Instant, session: u32) -> Vec<SpeechOp> {
+        let mut ops = Vec::new();
+        if self.session == Some(session) {
+            self.close_session();
+            self.cut_off(&mut ops, |k, _| k == Kind::Reading);
+            ops.extend(self.start_next(now));
+        }
+        ops
+    }
+
     /// What has happened to reading since the last call, oldest first, with the session each report
     /// is about. The speech thread publishes them as `CoreEvent::ReadingState` (ADR 0028).
     pub fn take_reading_states(&mut self) -> Vec<(u32, ReadProgress)> {
@@ -406,10 +419,12 @@ pub fn utterances_for(event: &CoreEvent, settings: &SpeechSettings) -> Vec<Utter
         // `PointerEcho` with the queue's `pointer_blocked` (ADR 0022).
         CoreEvent::PointerText { .. } => Vec::new(),
         // Reading a document is a session in the queue, so the speech thread passes these to
-        // `push_reading` and `push_reading_note` (ADR 0028). The states are for the reader thread.
-        CoreEvent::ReadingText { .. } | CoreEvent::ReadingState { .. } | CoreEvent::ReadingNote { .. } => {
-            Vec::new()
-        }
+        // `push_reading`, `stop_reading` and `push_reading_note` (ADR 0028). The states are for the
+        // reader thread.
+        CoreEvent::ReadingText { .. }
+        | CoreEvent::ReadingState { .. }
+        | CoreEvent::ReadingStop { .. }
+        | CoreEvent::ReadingNote { .. } => Vec::new(),
     }
 }
 
@@ -1059,6 +1074,53 @@ mod tests {
         assert_eq!(q.push_reading(b, 8, 0, "New.", false), vec![SpeechOp::Stop, speak(2, "New.")]);
         assert_eq!(q.waiting(), 0, "the old session's note goes with it");
         assert_eq!(q.take_reading_states(), vec![(7, CutOff), (8, Started(0))]);
+    }
+
+    #[test]
+    fn stop_reading_cuts_only_its_session() {
+        let b = Instant::now();
+        let mut q = SpeechQueue::new();
+        q.push_reading(b, 7, 0, "One.", false);
+        q.push_reading(b, 7, 1, "Two.", false);
+        assert_eq!(q.stop_reading(b, 6), vec![], "an older session");
+        assert!(q.is_speaking());
+        assert_eq!(q.stop_reading(b, 7), vec![SpeechOp::Stop]);
+        assert_eq!(q.waiting(), 0);
+        assert!(!q.pointer_blocked(), "mouse echo speaks again");
+        assert_eq!(q.push_reading(b, 7, 2, "Three.", false), vec![], "a late sentence");
+        // No silence: a press made before the stop is not refused.
+        assert!(q.accepts_event(b));
+        assert_eq!(q.push_reading(b, 8, 0, "New.", false), vec![speak(2, "New.")]);
+    }
+
+    #[test]
+    fn stop_reading_keeps_foreground_speech() {
+        let b = Instant::now();
+        let mut q = SpeechQueue::new();
+        q.push_reading(b, 7, 0, "One.", false);
+        q.push(b, u(Kind::Focus, "Save, button"));
+        assert_eq!(q.stop_reading(b, 7), vec![], "the announcement goes on");
+        assert!(q.is_speaking());
+
+        // A session still waiting behind foreground speech goes without touching it.
+        let mut q = SpeechQueue::new();
+        q.push(b, u(Kind::Focus, "Save, button"));
+        q.push_reading(b, 7, 0, "One.", false);
+        assert_eq!(q.stop_reading(b, 7), vec![]);
+        assert!(q.is_speaking());
+        assert_eq!(q.waiting(), 0);
+    }
+
+    #[test]
+    fn stop_reading_reports_one_cut_off() {
+        let b = Instant::now();
+        let mut q = SpeechQueue::new();
+        q.push_reading(b, 7, 0, "One.", false);
+        q.take_reading_states();
+        q.stop_reading(b, 7);
+        q.stop_reading(b, 7);
+        q.silence(b);
+        assert_eq!(q.take_reading_states(), vec![(7, ReadProgress::CutOff)]);
     }
 
     #[test]

@@ -55,7 +55,7 @@ const fn letter(c: char) -> Chord {
 
 // The Win key is avoided: the shell owns those combinations (Win+= is Windows Magnifier).
 // Silence is not here: it is a lone Ctrl, not a chord (`SilenceKey`).
-pub const DEFAULT_BINDINGS: [Binding; 9] = [
+pub const DEFAULT_BINDINGS: [Binding; 10] = [
     Binding { chord: letter('Z'), action: Action::Toggle, label: "Ctrl+Alt+Shift+Z", speech: false },
     Binding {
         chord: Chord { key: Key::Up },
@@ -90,6 +90,8 @@ pub const DEFAULT_BINDINGS: [Binding; 9] = [
         label: "Ctrl+Alt+Shift+M",
         speech: true,
     },
+    // Start, pause or resume reading the document (roadmap 12.2c, ADR 0028): ADR 0014's R.
+    Binding { chord: letter('R'), action: Action::ReadToggle, label: "Ctrl+Alt+Shift+R", speech: true },
 ];
 
 /// The magnifier on/off binding, for the settings panel.
@@ -268,6 +270,12 @@ mod tests {
         assert_eq!(by_action(Action::RepeatFocus), Some(("Ctrl+Alt+Shift+F", true)));
         assert_eq!(by_action(Action::ReadWindow), Some(("Ctrl+Alt+Shift+W", true)));
         assert_eq!(by_action(Action::CycleTypingEcho), Some(("Ctrl+Alt+Shift+K", true)));
+    }
+
+    #[test]
+    fn read_toggle_is_bound_to_r() {
+        let b = DEFAULT_BINDINGS.iter().find(|b| b.action == Action::ReadToggle).expect("bound");
+        assert_eq!((b.chord, b.label, b.speech), (letter('R'), "Ctrl+Alt+Shift+R", true));
     }
 
     #[test]
