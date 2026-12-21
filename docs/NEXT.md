@@ -1,10 +1,10 @@
 # Next
 
-State: blocked-on-adr
-Item: 11.3 (ADR first) Mouse echo: hover delay; word, line or element; not repeating the same text; fast pointer movement; what happens over our own docked panel and during docked pan; how it shares the queue with program echo.
-Branch: step/11.3-mouse-echo
+State: ready
+Item: 11.4a cv-core mouse echo: `CoreEvent::PointerText`, `wording::pointer_text`, `speech::PointerEcho`, `SpeechQueue::pointer_blocked`, `MouseEchoMode` and the delay setting, `Action::CycleMouseEcho` (ADR 0022).
+Branch: none
 ADR: 0022 (Accepted 2026-12-21)
-Last approved: 11.2 (owner task), 2026-12-21
+Last approved: ADR 0022, step/11.3-mouse-echo, 2026-12-21
 Stacking: off
 Integration branch: none
 
