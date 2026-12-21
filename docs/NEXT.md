@@ -21,7 +21,7 @@ Integration branch: none
 
 Then send me the log, or the lines that matter, with your notes. I write the results into docs/prototypes/caret-sources.md and docs/STATUS.md on this branch, before `/flow:approve 10.4a`.
 
-Run done 2026-12-21: results written (caret-sources.md "Text at the caret", STATUS "Other work"). The stop condition passes. Steps 3 (admin Notepad, Explorer's address bar, Settings search) and 6 weren't in the log. Run them, or approve without them; they're listed as not measured.
+Run done 2026-12-21: results written (caret-sources.md "Text at the caret", STATUS "Other work"). The stop condition passes. A second run covered Explorer's address bar and Settings search (both give text). Your admin Notepad was not run and is listed as not measured.
 
 ## Notes
 

@@ -64,7 +64,7 @@ This differs from the 4.2 result above, where no blue outline ever showed in the
 
 ## Text at the caret (roadmap 10.4a, ADR 0021)
 
-Run by you on 2026-12-21 with `caret_probe`'s `text` and `[key]` lines (PR #126), from a non-elevated terminal, about 75 seconds. The raw log (`probe-10.4a.txt`, UTF-16 from the PowerShell redirect) stays out of git. The read is the one 10.4c will make: one `GetFocusedElementBuildCache` (`IsPassword`, control type, pid, `ValueIsReadOnly`, both Text patterns), the caret range, and each unit from a copy collapsed to its start.
+Run by you on 2026-12-21 with `caret_probe`'s `text` and `[key]` lines (PR #126), from a non-elevated terminal: a first run of about 75 seconds, and a second of 25 seconds for Explorer's address bar and Settings search. The raw log (`probe-10.4a.txt`, UTF-16 from the PowerShell redirect; the second run overwrote the first) stays out of git. The read is the one 10.4c will make: one `GetFocusedElementBuildCache` (`IsPassword`, control type, pid, `ValueIsReadOnly`, both Text patterns), the caret range, and each unit from a copy collapsed to its start.
 
 | Where | Control type | `ValueIsReadOnly` | Caret method | Text | Read cost |
 |---|---|---|---|---|---|
@@ -76,6 +76,9 @@ Run by you on 2026-12-21 with `caret_probe`'s `text` and `[key]` lines (PR #126)
 | Discord (Electron), chat area | Document | yes | `GetSelection[0]` | U+FFFC | 4–36 ms |
 | Windows Terminal (`TermControl`) | Text | yes | `GetSelection[0]` | yes (the buffer); on the no-echo list anyway | 4–13 ms |
 | Explorer (XAML `InputSite` pane, one block) | Pane | yes | none (no Text pattern) | none | 3.5 ms |
+| Explorer address bar (XAML `TextBox`, second run) | Edit | no | `GetCaretRange`, active | yes, all three units | 4–6 ms, one 27 ms |
+| Windows Search box (`SearchHost.exe`, XAML `RichEditBox`, second run) | Edit | no | `GetCaretRange`, active | yes | 16 ms |
+| Settings search (XAML `TextBox`, second run) | Edit | no | `GetCaretRange`, active | yes; empty box gives `""` for every unit | 3–12 ms, one 61 ms (first read) |
 
 What the units give in Notepad (test text `test test test`, an empty line, `dfds`):
 - Character: the character after the caret (`"t"`, `"e"`, `" "`); `"\r"` at a line end and on an empty line; `""` at the end of the text.
@@ -97,6 +100,7 @@ For 10.4b and 10.4c:
 - Brave's Edit fields answer only through `GetSelection[0]`, with no TextPattern2, so condition 4 (`isActive`) can't apply to them. ADR 0021 already says "where TextPattern2 answers".
 - U+FFFC came back where there was no visible text (Brave's text box, Discord). The wording should treat a unit that is only U+FFFC (and whitespace) as "blank", or say nothing.
 - Notepad's line and word carry `"\r"` and trailing spaces; the wording trims them, as ADR 0021 says. A character of `"\r"` or `""` is "blank".
+- At the end of the text (where typing happens), XAML boxes give `""` for the character and the last word and line for Word and Line (`"Bin"`, `"Recycle Bin"`): a degenerate range at the end expands back to the unit before it.
 - Most reads take under 6 ms, with spikes up to about 54 ms. All well under the 500 ms UIA timeout.
 
-Not measured in this run: your admin Notepad (Finding 41 says no keys reach clear-view there anyway); Explorer's address bar (the one Explorer block was an `InputSite` pane, not the box); Settings search; Word (not installed); `[key]` lines in a Brave text field.
+Not measured: your admin Notepad (Finding 41 says no keys reach clear-view there anyway); Word (not installed); `[key]` lines in a Brave field, Explorer's address bar and Settings search (no navigation key was pressed there, so only the once-a-second reads).
