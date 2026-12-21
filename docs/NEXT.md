@@ -1,23 +1,16 @@
 # Next
 
-State: awaiting-approval
-Item: 10.4b cv-core: `NavKey` in `TypedKey::Navigation`, the key-to-unit table, the gate's navigation barrier rule and caret read request (last per poll), `CoreEvent::CaretText` (no text in `Debug` or `describe`), the `Tracker` arm, wording (character names, "blank", word trimming, `CARET_LINE_MAX`), `tts_caret_echo` (default on, saved), `utterances_for` as `Kind::Caret`. Unit tests. No Windows code (ADR 0021).
-Branch: step/10.4b-caret-echo-core
+State: ready
+Item: 10.4c cv-platform-win and app: `classify` keeps Ctrl and Shift on navigation keys, `chars_wanted` and `nav_wanted`, the caret text read on the focus thread (same-call `IsPassword`, editable text only, same app, `isActive`), the `[focus]` line without text, the panel checkbox (ADR 0021).
+Branch: none
 ADR: 0021
-Last approved: 10.4a, step/10.4a-caret-text-probe, 2026-12-21
+Last approved: 10.4b, step/10.4b-caret-echo-core, 2026-12-21
 Stacking: off
 Integration branch: none
 
 ## Verify
 
-10.4b is cv-core only, so it speaks nothing new; caret speech arrives with 10.4c. Check that nothing changed:
-
-1. `cargo test -p cv-core` passes.
-2. `cargo run`, speech off: the magnifier behaves as before (fullscreen and docked, caret following in Notepad).
-3. Speech on, typing echo Characters, in a non-elevated Notepad: letters echo as before; arrows, Home, End, Page Up and Page Down say nothing; in Words mode, type "ab", press Left, type "c" and space: only "c" is said (the arrow still clears the word).
-4. `cargo run -p app --no-default-features` runs as before (no speech controls).
-
-Hand tests still owed for 9.6c2, 9.6c3, 9.7, 9.8a and 9.8b2 are in docs/STATUS.md "Needs your run".
+Nothing waiting. Hand tests still owed for 9.6c2, 9.6c3, 9.7, 9.8a and 9.8b2 are in docs/STATUS.md "Needs your run".
 
 ## Notes
 
