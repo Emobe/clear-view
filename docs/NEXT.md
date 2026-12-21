@@ -1,6 +1,6 @@
 # Next
 
-State: in-progress
+State: awaiting-approval
 Item: B-003 Mouse echo reads text inside a password field in Brave
 Branch: fix/B-003-hover-password-range
 ADR: 0024 (Accepted 2026-12-21 by your /flow:approve 0024; supersedes in part 0022 step 4 and 0023's "0022 step 4 is unchanged")
@@ -8,19 +8,29 @@ Last approved: 11.4b, step/11.4b-mouse-echo-wiring, 2026-12-21 (PR #132 merged)
 Stacking: off
 Integration branch: none
 
-## Plan (approved 2026-12-21)
+## Built
 
-ADR 0024 option E2 in crates/cv-platform-win/src/hover/: `find_holder` records its path; `text_at` runs the range guard (cast to `IUIAutomationTextRange3`, enclosing chain up to the holder or joined to the path, children capped at 16, `FindFirstBuildCache` for `IsPassword` true under each) after the hit test and before `GetText`; a refusal falls to the element `refusal_pick` chooses. Pure rules in map.rs (`range_allowed`, `refusal_pick`, `chain_join`) with tests. `hover_probe` gets the same guard per unit and one `guard` line per rest. CLAUDE.md hover line and Invariant 9 note updated.
+ADR 0024 option E2, in crates/cv-platform-win/src/hover/ and examples/hover_probe.rs:
+- map.rs: `RANGE_CHILDREN_MAX` (16), `RangeFacts`, `range_allowed`, `chain_join`, `Guarded`, `Pick`, `refusal_pick`, with 12 new tests.
+- read.rs: the cache request gains BoundingRectangle; `Reader` makes the `IsPassword == true` condition once; `find_holder` records its path (runtime ids); `text_at` runs `guard` after the hit test and before `GetText` (cast to `IUIAutomationTextRange3`, `GetEnclosingElementBuildCache`, chain up to the holder or joined to the path within `HOVER_WALK`, `GetChildrenBuildCache` capped at 16, `FindFirstBuildCache` Descendants under each child). A refused range speaks the element `refusal_pick` chose (its own `IsPassword` gives the password mark), else the element under the point. Unreadable runtime id, no enclosing element or a failed cast: refused. The `[hover]` line is unchanged.
+- hover_probe: the same guard on each unit's range, a `guard` line per rest (one part per unit: enclosing type and pw, chain values, how many joined from the path, reached, children and values, found, allowed or refused, ms); a unit's text is printed only when its guard allows it (`<withheld: range guard>` otherwise). Test `guard_refuses_like_the_app`.
+- CLAUDE.md: the hover thread line and Invariant 9's check note name the range guard.
+- Gate: build, clippy 0 warnings, tests all pass, `--no-default-features` builds. Not run here: anything by hand (no app, probe or pointer runs).
 
 ## Resume
 
-- Check `git log` on this branch for what is committed; continue the plan above.
-- The bug's Repro is the test: Brave with `<label>PIN <input type="password" value="secret"></label>`, rests on the field in Word and Line. Nothing is spoken but "PIN, password edit".
-- 11.5 (yours) stays open until B-003 is fixed. Also still unchecked from 11.4b: an admin Notepad, desktop icons, the voice heard, the panel's selector and slider.
+- If your test fails: /flow:step B-003 followed by what is wrong.
+- Stop condition (ADR 0024): if the probe's guard says `no IUIAutomationTextRange3` in Notepad or Brave, or ordinary Brave paragraph words are refused, raise ADR 0024 again rather than patching.
+- 11.5 (yours) stays open until B-003 is approved. Also still unchecked from 11.4b: an admin Notepad, desktop icons, the voice heard, the panel's selector and slider.
 
 ## Verify
 
-Nothing waiting.
+1. Repro (the bug's own): Brave, a test page with `<label>PIN <input type="password" value="secret"></label>`, speech on, Mouse echo Word, run with `CV_HOVER_LOG=1 CV_TTS_LOG=1`. Rest several times on the field, on "PIN" and on the gap between them. You hear "PIN, password edit" (or the word "PIN" over the label text), never 6 characters; `[hover]` says `element` or `none` on the field, never `text`. Then Mouse echo Line (Ctrl+Alt+Shift+M): the line holding the field gives `element`, never its text.
+2. Probe at the same points: `cargo run -p cv-platform-win --example hover_probe`. Each `guard` part that covers the field says `refused`, and that unit's text shows `<withheld: range guard>`.
+3. Stop condition: in Notepad and on an ordinary Brave paragraph (no password field on the line), words and lines are still spoken, and the probe's `guard` says `allowed` for word and line, never `no IUIAutomationTextRange3`. If either fails, tell me: ADR 0024 is raised again.
+4. Cost: note the guard ms the probe shows in Brave for line (ADR 0024 revisits the cap after this).
+5. Speech off: no `[hover]` lines; the magnifier behaves as before.
+6. Feature off: `cargo run -p app --no-default-features`: overlay works, no `[hover]`, `[tts]` or `[focus]` lines.
 
 ## Notes
 
