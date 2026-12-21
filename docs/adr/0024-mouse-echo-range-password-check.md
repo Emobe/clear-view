@@ -1,6 +1,6 @@
 # 0024: Mouse echo checks the range for password fields
 
-Status: Proposed
+Status: Accepted
 Date: 2026-12-21
 Item: B-003 (docs/BUGS.md)
 Supersedes: in part 0022 (read step 4: "`value_allowed` passes on both it and the element under the point" as the whole check) and 0023's "0022 step 4 is unchanged"

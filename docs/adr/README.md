@@ -58,4 +58,4 @@ What gets easier, what gets harder, what to revisit and when.
 - 0021 What moving the caret speaks (Accepted; extends 0004, 0015 and 0020, supersedes only 0020's content of `TypedKey::Navigation`, Ctrl+navigation as `Shortcut`, rule 3 for navigation after navigation, and the single "wanted" flag)
 - 0022 Mouse echo (Accepted; extends 0004, 0013 and 0014, supersedes nothing)
 - 0023 What mouse echo says over a password field (Accepted; supersedes in part 0022: "role only" for a password field, and the order of its read steps 1 and 2)
-- 0024 Mouse echo checks the range for password fields (Proposed; would supersede in part 0022 read step 4 and 0023's "0022 step 4 is unchanged")
+- 0024 Mouse echo checks the range for password fields (Accepted; supersedes in part 0022 read step 4 and 0023's "0022 step 4 is unchanged")

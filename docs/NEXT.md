@@ -1,9 +1,9 @@
 # Next
 
-State: blocked-on-adr
+State: ready
 Item: B-003 Mouse echo reads text inside a password field in Brave
 Branch: fix/B-003-hover-password-range
-ADR: 0024 (Proposed, on this branch; supersedes in part 0022 step 4 and 0023's "0022 step 4 is unchanged")
+ADR: 0024 (Accepted 2026-12-21 by your /flow:approve 0024; supersedes in part 0022 step 4 and 0023's "0022 step 4 is unchanged")
 Last approved: 11.4b, step/11.4b-mouse-echo-wiring, 2026-12-21 (PR #132 merged)
 Stacking: off
 Integration branch: none
@@ -23,7 +23,7 @@ ADR 0024 (proposed 2026-12-21) recommends E2: after the hit test and before `Get
 
 ## Resume
 
-- Review ADR 0024 on this branch, then /flow:approve 0024 (or set Status: Rejected yourself).
+- ADR 0024 accepted by your /flow:approve 0024 on 2026-12-21.
 - Then /flow:step B-003: the code is in crates/cv-platform-win/src/hover/read.rs (`read_uia`, `find_holder`, `text_at`) and map.rs (`text_allowed`, new `range_allowed`, `refusal_pick` and their tests), with the same check and a `guard` line in examples/hover_probe.rs.
 - The bug's Repro is the test: Brave with `<label>PIN <input type="password" value="secret"></label>`, rests on the field in Word and Line. Nothing is spoken but "PIN, password edit".
 - 11.5 (yours) stays open until B-003 is fixed. Also still unchecked from 11.4b: an admin Notepad, desktop icons, the voice heard, the panel's selector and slider.
