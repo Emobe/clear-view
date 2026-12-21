@@ -1,15 +1,16 @@
 # Next
 
-State: awaiting-approval
-Item: 12.2b cv-core: the reading events, `reading` (sentences, clean text, `Session`), the queue's reading session, wording, `Action::ReadToggle`. Unit tests, no Windows code.
-Branch: step/12.2b-reading-core
+State: ready
+Item: 12.2c The reader thread in cv-platform-win, cv-tts reporting started, finished and cut off, app wiring, Ctrl+Alt+Shift+R to start, pause and resume.
+Branch: none
 ADR: 0028 (Accepted 2026-12-21)
-Last approved: 12.2a, step/12.2a-read-probe, 2026-12-21
+Last approved: 12.2b, step/12.2b-reading-core, 2026-12-21
 Stacking: off
 Integration branch: none
 
 ## Resume
 
+- 12.2b approved by your /flow:approve 12.2b on 2026-12-21, with no notes (PR #142). Before 12.2c, B-010 (major, open) is worth fixing: SAPI's early "finished" would make `ReadingState::Finished` come too soon. It is not marked blocks, so /flow:next names 12.2c; run /flow:step B-010 yourself to take it first.
 - 12.2b built (2026-12-21, ADR 0028), cv-core only; nothing publishes or handles the new events yet, so nothing is audible until 12.2c. events: `ReadingText`, `ReadingState` (`ReadProgress`), `ReadingNote` (`ReadNote`), no text in `Debug` or `describe`. reading.rs: `clean`, `sentences`, `sentence_start`, `Session` (`press`, `silence`, `pause`, `stop`, `open`, `resume`, `chunk`, `gap`, `skipped`, `end`, `progress`, `step`). Queue: `push_reading`, `push_reading_note`, `take_reading_states`. `wording::reading_note`, `Action::ReadToggle`.
 - Readings of ADR 0028 you approved with the plan (2026-12-21): a sentence cut by a chunk's end is held and joined to the next chunk; a sentence is handed out only once it is known whether another follows (one more chunk read), so `last` is right before trailing blank lines; "Part not read" and "End of text" queue in order and never cut reading off, also just before sentence 0; a silence pauses `Session` itself, not only `CutOff`; a pause between two sentences resumes at the next; nothing after the start point says "End of text"; abbreviations match whole words as written, closing quotes after a CJK mark stay with it, 400 is UTF-16 units.
 - For 12.2c: (1) with Ctrl+Alt+Shift kept down, a second R sends no second silence, so `Press::Pause` must stop the voice itself. (2) app sends each silence to the reader before speech, and the reader handles commands before hub events. (3) cv-tts passes `ReadingText` to `push_reading` and `ReadingNote` to `push_reading_note` (after `accepts_event`), and publishes `take_reading_states`, also after a silence and when speech goes off. (4) The R binding and its test line, `SPF_IS_NOT_XML`, the chunk cap and guard choices, and `CV_READ_LOG` are 12.2c's. (5) A chunk needs `gap()` when it does not follow on from the last, and `end()` when the last part was refused. (6) No answer yet to the first press in a new browser window (docs/prototypes/reading.md), nor to the ADR 0028 gaps listed below.
@@ -27,13 +28,7 @@ Integration branch: none
 
 ## Verify
 
-Run by Claude at your request on 2026-12-21, debug builds, own test window (WinForms), settings.json restored: all 3 as expected. 1: docked and fullscreen, on and off, zoom 7.7 to 8.7 and back, exit code 0, no window left, system cursor shown. 2: focus, word echo ("hello"), mouse echo and Ctrl (stopped the title in the middle), a password box ("value withheld", nothing typed there was spoken), speech off; Ctrl+Alt+Shift+R logged only its own Ctrl, and the chord was still free for another program; the log has the same lines as a run of master's build. 3: the same as 1 docked, no speech, focus or hover lines. Not checked: the picture, the panel's look, hearing the voice; caret move speech said nothing in the test window (no Text pattern), on master too. Found B-010 (not from this branch).
-
-Nothing new can be heard yet; this checks that nothing changed.
-
-1. Speech off: `cargo run`, then the magnifier on and off, zoom, and docked mode. Everything is as before.
-2. Speech on: focus, typing echo, mouse echo and Ctrl to silence are as before. Ctrl+Alt+Shift+R does nothing yet.
-3. Speech left out: `cargo run -p app --no-default-features`. The magnifier works and there are no speech controls.
+None.
 
 ## Notes
 
