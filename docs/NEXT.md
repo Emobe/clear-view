@@ -1,6 +1,6 @@
 # Next
 
-State: blocked-on-adr
+State: in-progress
 Item: 11.4b cv-platform-win, cv-tts and app mouse echo: first the `hover_probe` run with clear-view on (stop condition), then the hover thread, app spawn, wake and shutdown, Ctrl+Alt+Shift+M, the panel selector and delay slider, cv-tts feeding `PointerEcho` (ADR 0022).
 Branch: step/11.4b-mouse-echo-wiring
 ADR: 0022 (Accepted 2026-12-21), 0023 (Accepted 2026-12-21 by your /flow:approve 0023)
@@ -8,21 +8,14 @@ Last approved: 11.4a, step/11.4a-mouse-echo-core, 2026-12-21
 Stacking: off
 Integration branch: none
 
-## Decision needed
+## Plan (approved 2026-12-21)
 
-ADR 0023 "What mouse echo says over a password field", Proposed on this branch (written here at your request: same step, same branch). It decides:
-- P2: a password field (`IsPassword` true or unreadable) says its name and "password edit" ("PIN, password edit"), as focus speech does, never its text. Your choice at the plan review. `PointerTarget::Element` gains `password: bool`; an unnamed password Edit says "password edit"; any other unnamed element stays silent.
-- O2: the root window under the point is checked for our own process before any UIA call (the focus thread's `Plan::Own` reason), and 0022's element check stays. Proposed by Claude at the plan review; you had not ruled on it, so it is in the ADR for your review.
-
-Gap it closes: as built in 11.4a, `PointerTarget::Element { name, role }` has no password mark and an empty name speaks nothing, so 0022's "role only" could not be said.
-
-Review 0023, then /flow:approve 0023 (or set Status: Rejected yourself).
+- Step 0, the stop condition: Claude runs `hover_probe > probe-11.4b.txt` with clear-view on (fullscreen, docked over the panel, docked over the pan area), moving the pointer with `SetPhysicalCursorPos`. **Not until you ask** (your instruction at approval). Stop and raise ADR 0022/0023 again if the `window` root or the `uia` pid is clear-view: O2's own-root check would then silence fullscreen.
+- Then, in order: cv-core (`Element.password`, `pointer_text`, `pointer_text_is_blank`, the M binding), `hover/` (mod.rs, rest.rs, read.rs, map.rs; focus/map.rs helpers to `pub(crate)`), cv-tts `PointerEcho` and `pointer_items`, app (spawn, wake, M arm, shutdown order overlay, caret, focus, hover, speech; panel selector, slider, merge list), docs (ROADMAP 0023 Accepted, CLAUDE.md hover thread).
 
 ## Resume
 
-- After 0023 is Accepted: /flow:step 11.4b on this branch. The plan from the review stands, with 0023's two changes: the `password` field and its wording tests in cv-core, and the own-root check first in `hover/map.rs`'s read plan.
-- Still owed by you: who makes the stop-condition run (you hover over Notepad text in fullscreen, docked over the panel and docked over the pan area with `hover_probe > probe-11.4b.txt` running; or Claude moves the pointer with `SetPhysicalCursorPos` for about 30 s).
-- Plan order: stop-condition run, then `hover/` (mod.rs, rest.rs, read.rs, map.rs), app wiring and shutdown order overlay, caret, focus, hover, speech, the M binding, the panel selector and slider, cv-tts `PointerEcho`.
+- Waiting for you to ask for the stop-condition run. No code written yet.
 - This branch already has `style: restore LF line endings` (speech.rs, wording.rs, NEXT.md), the fix your 2026-12-21 decision put on 11.4b's branch. Mention it in the PR.
 - Not pushed and no PR yet: the PR comes at the end of the step, with the code.
 
