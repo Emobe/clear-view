@@ -1,18 +1,17 @@
 # Next
 
-State: ready
-Item: 11.5 (you) App list run with mouse echo. Tester build. Feedback into docs/FEEDBACK.md.
-Branch: none
-ADR: none
+State: in-progress
+Item: B-006a The first mouse echo rest after turning the magnifier on gives nothing: log why a rest says none
+Branch: fix/B-006a-hover-none-reason
+ADR: 0022 (mouse echo, its log line); Accepted, unchanged (the line keeps "never text or names")
 Last approved: 11.4b, step/11.4b-mouse-echo-wiring, 2026-12-21
 Stacking: on
 Integration branch: integration/bugs
 
 ## Resume
 
-- Merge step/11.4b-mouse-echo-wiring (PR #132) with /flow:merge 132, then /clear and /flow:next.
-- 11.5 is yours: the app list run with mouse echo on (Word and Line), a tester build, feedback into docs/FEEDBACK.md (named by ROADMAP 1.8; it does not exist yet). Record it with /flow:approve 11.5.
-- Open from 11.4b's test: an admin Notepad, desktop icons, the voice heard, and the panel's selector and slider were not checked.
+- Plan approved 2026-12-21: B-006's cause can't be shown from the code, so it is split. B-006a (this branch) adds to the `[hover]` line the point, the reason for `none` (`blank` with the rectangle count, or `unnamed <role>`) and `fg ours` when the foreground window is in our process. No text, no names. B-006b fixes the cause once your run of B-006a's Verify shows it (if `fg ours`: `SW_SHOW` to `SW_SHOWNA` at overlay.rs, with B-007 checked in the same run).
+- Branch cut from master (so the PR against master carries no other fix); merged locally into integration/bugs with `git merge --no-ff` when ready.
 
 ## Verify
 
