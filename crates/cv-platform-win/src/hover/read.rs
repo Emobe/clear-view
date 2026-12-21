@@ -7,8 +7,9 @@
 //! point when both elements say `IsPassword` false, a rectangle of it contains the point and the
 //! range guard allows it (ADR 0024: the range's enclosing chain up to the Text element and its
 //! children say `IsPassword` false and hold no password field); with no Text element under a
-//! LibreOffice root, the word or line through IAccessible2 (ia2.rs, ADR 0025); else the element by
-//! name, role and password mark. Never a value.
+//! LibreOffice root, the word or line through IAccessible2 (ia2.rs, ADR 0025); with no Text
+//! element and an Edit under the point whose cached `IsPassword` is false, its value (ADR 0026);
+//! else the element by name, role and password mark. No other value is read.
 
 use std::time::Instant;
 
@@ -28,7 +29,7 @@ use windows::{
                 TextPatternRangeEndpoint_End, TextPatternRangeEndpoint_Start, TextUnit_Line, TextUnit_Word,
                 TreeScope_Descendants, UIA_BoundingRectanglePropertyId, UIA_ControlTypePropertyId,
                 UIA_IsPasswordPropertyId, UIA_NamePropertyId, UIA_ProcessIdPropertyId, UIA_RuntimeIdPropertyId,
-                UIA_TextPatternId,
+                UIA_TextPatternId, UIA_ValueValuePropertyId,
             },
             WindowsAndMessaging::{
                 GA_ROOT, GetAncestor, GetClassNameW, GetWindowThreadProcessId, WindowFromPhysicalPoint,
@@ -40,11 +41,11 @@ use windows::{
 
 use super::{
     ia2,
-    map::{self, Guarded, HOVER_WALK, Ia2Miss, NoText, Outcome, Pick, Plan, RANGE_CHILDREN_MAX, RangeFacts, Why},
+    map::{self, Guarded, HOVER_WALK, Ia2Miss, NoText, Outcome, Pick, Plan, RANGE_CHILDREN_MAX, RangeFacts, Via, Why},
 };
 use crate::{
     caret::{UIA_TIMEOUT_MS, exe_name},
-    focus::map::{is_hung, uia_role},
+    focus::map::{cut_value, is_hung, uia_role},
 };
 
 /// The UI Automation object, the one cache request every element read uses, the control-view
@@ -202,13 +203,30 @@ fn read_uia(
             Ok(found) => {
                 let target = PointerTarget::Text { unit, text: HiddenText(found.text) };
                 let found = Found { app, target, key: found.key };
-                return Ok(Read { outcome: Outcome::Text { via_ia2: true }, exe, found: Some(found) });
+                return Ok(Read { outcome: Outcome::Text { via: Via::Ia2 }, exe, found: Some(found) });
             }
             // No character under the point: blank space, as UI Automation's (ADR 0025).
             Err(Ia2Miss::NoChar) => return Ok(Read::nothing(Outcome::Nothing(Why::Blank { rects: 0 }), exe)),
             Err(miss) => {
                 ia2_miss = Some(miss);
                 no_text = NoText::Ia2(miss);
+            }
+        }
+    }
+    // An Edit with no Text element: its value, once the password check allows it (ADR 0026).
+    if holder.is_none() {
+        let role = uia_role(unsafe { element.CachedControlType() }.map_or(0, |t| t.0));
+        if map::value_echo_allowed(role, point_password) {
+            match edit_value(&element)? {
+                Some(value) if !wording::pointer_text_is_blank(&value) => {
+                    let value = cut_value(&value);
+                    let rect = cached_rect(&element).unwrap_or(ScreenRect { left: 0, top: 0, width: 0, height: 0 });
+                    let key = map::text_key(runtime_id(&element).as_deref(), rect, &value);
+                    let target = PointerTarget::Text { unit, text: HiddenText(value) };
+                    let found = Found { app, target, key };
+                    return Ok(Read { outcome: Outcome::Text { via: Via::Value }, exe, found: Some(found) });
+                }
+                _ => no_text = NoText::NoValue,
             }
         }
     }
@@ -220,7 +238,7 @@ fn read_uia(
                 TextAt::Text(text, rect) if !wording::pointer_text_is_blank(&text) => {
                     let key = map::text_key(holder.id.as_deref(), rect, &text);
                     let target = PointerTarget::Text { unit, text: HiddenText(text) };
-                    return Ok(Read { outcome: Outcome::Text { via_ia2: false }, exe, found: Some(Found { app, target, key }) });
+                    return Ok(Read { outcome: Outcome::Text { via: Via::Uia }, exe, found: Some(Found { app, target, key }) });
                 }
                 // Only spaces, line ends or an object character: an image in a page says its name.
                 TextAt::Text(..) => no_text = NoText::BlankText,
@@ -247,6 +265,15 @@ fn read_uia(
         return Ok(Read::nothing(Outcome::Nothing(Why::Unnamed { role, text: no_text }), exe));
     }
     Ok(Read { outcome: Outcome::Element { ia2: ia2_miss }, exe, found: Some(Found { app, target, key }) })
+}
+
+/// The element's value (`UIA_ValueValuePropertyId`, one call); `None` when it is not a string.
+/// Called only after `map::value_echo_allowed` (ADR 0026). The variant is cleared after.
+fn edit_value(element: &IUIAutomationElement) -> std::result::Result<Option<String>, Failed> {
+    let mut variant = timed(|| unsafe { element.GetCurrentPropertyValue(UIA_ValueValuePropertyId) })?;
+    let value = map::bstr_value(&variant);
+    let _ = unsafe { VariantClear(&mut variant) };
+    Ok(value)
 }
 
 /// What `find_holder` found on the element holding a Text pattern: the pattern, `IsPassword`, the
