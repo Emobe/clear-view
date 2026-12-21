@@ -10,12 +10,12 @@ Integration branch: none
 
 ## Plan (approved 2026-12-21)
 
-- Step 0, the stop condition: Claude runs `hover_probe > probe-11.4b.txt` with clear-view on (fullscreen, docked over the panel, docked over the pan area), moving the pointer with `SetPhysicalCursorPos`. **Not until you ask** (your instruction at approval). Stop and raise ADR 0022/0023 again if the `window` root or the `uia` pid is clear-view: O2's own-root check would then silence fullscreen.
+- Step 0, the stop condition: **passed** (2026-12-21, run by Claude at your request, `probe-11.4b.txt`, untracked). clear-view debug build on, Notepad full-width on the primary monitor, `hover_probe --no-outline`, pointer moved with `SetPhysicalCursorPos`, overlay checked visible with `EnumWindows`. Docked top (23%): 6 rests inside the panel, 5 in the uncovered area with no pan, 5 with the pan window showing (0,331 to 2560,1440). Fullscreen (overlay 0,0 to 2560,1440): 7 rests. In all 23 the `window` and its root were Notepad.exe and the `uia` element was Notepad's Document (pid 14672), `ElementFromPointBuildCache` 2.5 to 7.3 ms (122 ms on the first call). So `WindowFromPhysicalPoint` and `ElementFromPoint` both skip our `WS_EX_LAYERED | WS_EX_TRANSPARENT` overlay and pan window; O2's root check holds. One rest over the settings panel gave root clear-view.exe and a uia Window in clear-view's pid: the `own` case. Words hit as expected (`hit yes` on words, `hit no` past a line's end).
 - Then, in order: cv-core (`Element.password`, `pointer_text`, `pointer_text_is_blank`, the M binding), `hover/` (mod.rs, rest.rs, read.rs, map.rs; focus/map.rs helpers to `pub(crate)`), cv-tts `PointerEcho` and `pointer_items`, app (spawn, wake, M arm, shutdown order overlay, caret, focus, hover, speech; panel selector, slider, merge list), docs (ROADMAP 0023 Accepted, CLAUDE.md hover thread).
 
 ## Resume
 
-- Waiting for you to ask for the stop-condition run. No code written yet.
+- Stop condition passed; next is the code, in the order above.
 - This branch already has `style: restore LF line endings` (speech.rs, wording.rs, NEXT.md), the fix your 2026-12-21 decision put on 11.4b's branch. Mention it in the PR.
 - Not pushed and no PR yet: the PR comes at the end of the step, with the code.
 
