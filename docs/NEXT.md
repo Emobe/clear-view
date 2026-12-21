@@ -1,27 +1,22 @@
 # Next
 
-State: awaiting-approval
-Item: B-002 The inner dialog read leaks each runtime id array
-Branch: fix/B-002-inner-runtime-id-leak
-ADR: 0018 (the inner dialog key); Accepted, unchanged by this fix
-Last approved: 11.4b, step/11.4b-mouse-echo-wiring, 2026-12-21 (PR #132 merged)
+State: ready
+Item: 11.5 (you) App list run with mouse echo on, tester build, feedback into docs/FEEDBACK.md
+Branch: none
+ADR: none
+Last approved: B-002, fix/B-002-inner-runtime-id-leak, 2026-12-21
 Stacking: on
 Integration branch: integration/bugs
 
 ## Resume
 
-- Plan approved 2026-12-21: focus/inner.rs `runtime_id` clears the `VARIANT` from `GetCachedPropertyValue` (`take_int_array` reads the array, then `VariantClear` always), as hover/read.rs does. Two unit tests. Also record B-008 (focus/dialog.rs never releases the `IDispatch` children from `AccessibleChildren`), not fixed here.
-- Branch cut from master (not integration/bugs, so the PR against master carries no other fix); merged locally into integration/bugs with `git merge --no-ff` when ready.
-- 11.5 (yours) stays open until B-003 is approved.
+- B-003, B-001, B-002 and B-006a approved 2026-12-21 (PRs #133, #135, #136, #137), each on its own branch; merge all four before the 11.5 tester build.
+- B-004 failed ADR 0025's stop condition: raise it again with /flow:adr B-004. B-005 passed but is stacked on fix/B-004, so PR #139 waits for it. Results in integration/bugs' NEXT.md.
+- B-006 and B-007 stay open: during 11.5 run with `CV_HOVER_LOG=1` and `CV_FOCUS_LOG=1` and keep the lines if the first rest after turning the magnifier on says nothing.
 
 ## Verify
 
-### B-002
-
-1. By reading: crates/cv-platform-win/src/focus/inner.rs `runtime_id` now passes its `VARIANT` to `take_int_array`, which calls `VariantClear` after reading, as hover/read.rs `runtime_id` does. The unit tests `take_int_array_reads_and_clears` and `take_int_array_wrong_shape_is_none_and_cleared` check the variant is `VT_EMPTY` after.
-2. Optional, debug build, speech on, `CV_FOCUS_LOG=1`: open a XAML prompt (for example a confirmation in Settings) and Tab around in it. The `[focus]` lines name the inner dialog as before, and clear-view.exe's private bytes do not climb steadily over a few minutes of this.
-3. Speech off: no `[focus]` lines; the magnifier behaves as before.
-4. `cargo run -p app --no-default-features`: the overlay works, no `[tts]`, `[focus]` or `[keys]` lines.
+None.
 
 ## Notes
 
