@@ -9,7 +9,7 @@ use std::time::Instant;
 
 use crate::ScreenRect;
 use crate::focus::{Control, DialogNode, ReadOutcome, Value, WindowInfo};
-use crate::typing::TypedKey;
+use crate::typing::{CaretUnit, TypedKey};
 
 /// Something the core saw happen. New kinds (element, text) are added as new variants.
 #[non_exhaustive]
@@ -58,6 +58,34 @@ pub enum CoreEvent {
         app: AppId,
         key: TypedKey,
     },
+    /// The text at the caret after a navigation key moved it (ADR 0021): the character, word or
+    /// line the key's unit names, read from a control that said it is not a password field.
+    /// Its `Debug` and [`describe`](Self::describe) never show the text.
+    CaretText {
+        /// When the navigation key was received, not when the read ended.
+        at: Instant,
+        app: AppId,
+        unit: CaretUnit,
+        /// As read, capped by the reader at `wording::CARET_LINE_MAX` plus one character.
+        text: HiddenText,
+    },
+}
+
+/// Text read from another app, kept out of logs: its `Debug` shows only that there is text.
+#[derive(Clone, PartialEq, Eq, Default)]
+pub struct HiddenText(pub String);
+
+impl HiddenText {
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+/// Never the text.
+impl std::fmt::Debug for HiddenText {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("HiddenText")
+    }
 }
 
 impl CoreEvent {
@@ -68,7 +96,8 @@ impl CoreEvent {
             | Self::CaretLost { at, .. }
             | Self::FocusChanged { at, .. }
             | Self::WindowRead { at, .. }
-            | Self::KeyTyped { at, .. } => *at,
+            | Self::KeyTyped { at, .. }
+            | Self::CaretText { at, .. } => *at,
         }
     }
 
@@ -109,6 +138,7 @@ impl CoreEvent {
                 app.as_ref().map_or("no program", |a| a.exe.as_str())
             ),
             Self::KeyTyped { app, key, .. } => format!("typed {} in {}", key.name(), app.exe),
+            Self::CaretText { app, unit, .. } => format!("caret {} in {}", unit.name(), app.exe),
         }
     }
 }
@@ -240,6 +270,21 @@ mod tests {
         let e = CoreEvent::KeyTyped { at, app: app(), key: TypedKey::Enter };
         assert_eq!(e.at(), at);
         assert_eq!(e.describe(), "typed enter in notepad.exe");
+    }
+
+    #[test]
+    fn caret_text_debug_and_describe_hide_the_text() {
+        let at = Instant::now();
+        let e = CoreEvent::CaretText {
+            at,
+            app: app(),
+            unit: CaretUnit::Line,
+            text: HiddenText("secret line".into()),
+        };
+        assert_eq!(e.at(), at);
+        assert_eq!(e.describe(), "caret line in notepad.exe");
+        assert!(!format!("{e:?}").contains("secret"));
+        assert_eq!(HiddenText("x".into()).as_str(), "x");
     }
 
     #[test]

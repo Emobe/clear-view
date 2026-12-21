@@ -275,6 +275,7 @@ pub fn utterances_for(event: &CoreEvent, settings: &SpeechSettings) -> Vec<Utter
         // Typing echo keeps state (the word, a dead key), so the speech thread passes these to
         // `typing::TypingEcho` (ADR 0020).
         CoreEvent::KeyTyped { .. } => Vec::new(),
+        CoreEvent::CaretText { .. } => Vec::new(),
     }
 }
 

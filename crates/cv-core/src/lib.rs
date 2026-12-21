@@ -8,7 +8,7 @@ pub mod typing;
 pub mod voice;
 pub mod wording;
 
-pub use events::{AppId, CaretSource, CoreEvent, EventHub};
+pub use events::{AppId, CaretSource, CoreEvent, EventHub, HiddenText};
 pub use focus::{
     Checked, Control, DialogNode, FocusFilter, FocusSource, Password, Position, ReadOutcome,
     Reading, Role, States, Value, WindowInfo,
