@@ -237,10 +237,17 @@ The 9.6c1 run fired the first stop condition (STATUS Findings 35 to 38), so ADR 
 ## Phase 12: Reading documents (speech stage 4, AppReader-style)
 
 12.1 (ADR first) Reading: where reading starts (caret, pointer, top of document); continuous reading and pausing; stepping by word, line, sentence and paragraph; which apps come first; how the magnifier follows and highlights the spoken word.
-12.2 Continuous reading from the caret in Notepad, stopped by the silence key.
-12.3 Step by word, line, sentence and paragraph.
-12.4 The magnifier follows the word being spoken, in fullscreen and docked.
-12.5 Highlight the spoken word in the magnified view, with colour and shape settings.
+12.2 Continuous reading from the caret in Notepad, stopped by the silence key. Split (pending ADR 0028):
+12.2a `read_probe`, dev only: paragraph and line chunks, the password guard, `Move` to the end, visible ranges and the start point, with ms, per app. (you) run it. Stop condition in ADR 0028 (pending ADR 0028).
+12.2b cv-core: the reading events, `reading` (sentences, clean text, `Session`), the queue's reading session, wording, `Action::ReadToggle`. Unit tests, no Windows code (pending ADR 0028).
+12.2c The reader thread in cv-platform-win, cv-tts reporting started, finished and cut off, app wiring, Ctrl+Alt+Shift+R to start, pause and resume (pending ADR 0028).
+12.3 Step by word, line, sentence and paragraph. Split (pending ADR 0029):
+12.3a cv-core: `ReadUnit` and its setting, the actions and bindings, sentence stepping, wording (pending ADR 0029).
+12.3b cv-platform-win and app: the steps, Ctrl+Alt+Shift+Left, Right and U, the panel selector (pending ADR 0029).
+12.4 The magnifier follows the word being spoken, in fullscreen and docked. Split (pending ADR 0030):
+12.4a cv-tts word progress from SAPI and OneCore, checked with `speech_probe`. Stop condition in ADR 0030 (pending ADR 0030).
+12.4b The reader maps words to rectangles, `ReadingWord`, the `Tracker` rule, scrolling text into view, the follow setting (pending ADR 0030).
+12.5 Highlight the spoken word in the magnified view, with colour and shape settings (pending ADR 0030).
 12.6 Word, Edge, Chrome and the tester's email app. Failures become sub-items.
 12.7 (you) Tester build. Feedback into docs/FEEDBACK.md.
 
