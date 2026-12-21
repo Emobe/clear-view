@@ -174,6 +174,10 @@ pub struct AppState {
     pub follow_focus: bool,
     /// Which typing echo is on when speech is on (ADR 0020). Old files load `Characters`.
     pub tts_typing_echo: TypingEchoMode,
+    /// Moving the caret with a navigation key speaks the character, word or line at it, when speech
+    /// is on (ADR 0021). On by default, a placeholder until 8.3; speech itself is off by default.
+    /// Old files load it on.
+    pub tts_caret_echo: bool,
 }
 
 impl Default for AppState {
@@ -200,6 +204,7 @@ impl Default for AppState {
             tts_verbosity: Verbosity::default(),
             follow_focus: false,
             tts_typing_echo: TypingEchoMode::default(),
+            tts_caret_echo: true,
         }
     }
 }
@@ -209,6 +214,18 @@ impl AppState {
     /// an echo mode other than Off. The hotkey thread's `wanted()` and the focus thread both use it.
     pub fn typing_echo_on(&self) -> bool {
         self.tts_enabled && self.tts_typing_echo != TypingEchoMode::Off
+    }
+
+    /// Whether caret moves are read and spoken (ADR 0021): speech on and `tts_caret_echo`.
+    pub fn caret_echo_on(&self) -> bool {
+        self.tts_enabled && self.tts_caret_echo
+    }
+
+    /// Whether navigation keys are run through the typing gate (ADR 0021): for caret speech, and for
+    /// typing echo, which clears the word on them. Characters are translated only while
+    /// [`typing_echo_on`](Self::typing_echo_on).
+    pub fn nav_keys_wanted(&self) -> bool {
+        self.caret_echo_on() || self.typing_echo_on()
     }
 
     /// Repair values loaded from disk: clamp to the documented ranges and
@@ -427,6 +444,7 @@ mod tests {
             tts_verbosity: Verbosity::Full,
             follow_focus: true,
             tts_typing_echo: TypingEchoMode::Both,
+            tts_caret_echo: false,
         }
     }
 
@@ -437,6 +455,35 @@ mod tests {
         assert_eq!(s.tts_typing_echo, TypingEchoMode::Characters);
         let s: AppState = serde_json::from_str(r#"{"tts_typing_echo": "Off"}"#).unwrap();
         assert_eq!(s.tts_typing_echo, TypingEchoMode::Off);
+    }
+
+    #[test]
+    fn caret_echo_defaults_on_and_old_files_load_it() {
+        assert!(AppState::default().tts_caret_echo);
+        let s: AppState = serde_json::from_str(r#"{"tts_enabled": true}"#).unwrap();
+        assert!(s.tts_caret_echo);
+        let s: AppState = serde_json::from_str(r#"{"tts_caret_echo": false}"#).unwrap();
+        assert!(!s.tts_caret_echo);
+    }
+
+    #[test]
+    fn caret_echo_on_and_nav_keys_wanted() {
+        let mut s = AppState::default();
+        assert!(!s.caret_echo_on() && !s.nav_keys_wanted(), "speech is off by default");
+        s.tts_enabled = true;
+        assert!(s.caret_echo_on() && s.nav_keys_wanted());
+        // Caret speech alone: navigation keys wanted, characters not.
+        s.tts_typing_echo = TypingEchoMode::Off;
+        assert!(s.nav_keys_wanted() && !s.typing_echo_on());
+        // Typing echo alone still wants navigation keys, to clear the word.
+        s.tts_caret_echo = false;
+        s.tts_typing_echo = TypingEchoMode::Words;
+        assert!(!s.caret_echo_on() && s.nav_keys_wanted());
+        s.tts_typing_echo = TypingEchoMode::Off;
+        assert!(!s.nav_keys_wanted());
+        s.tts_caret_echo = true;
+        s.tts_enabled = false;
+        assert!(!s.nav_keys_wanted());
     }
 
     #[test]
