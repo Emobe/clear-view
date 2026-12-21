@@ -1,22 +1,22 @@
 # Next
 
-State: ready
-Item: 11.5 (you) App list run with mouse echo. Tester build. Feedback into docs/FEEDBACK.md.
-Branch: none
-ADR: none
-Last approved: 11.4b, step/11.4b-mouse-echo-wiring, 2026-12-21
+State: in-progress
+Item: B-001 A later barrier key frees strokes held by an earlier barrier
+Branch: fix/B-001-barrier-per-stroke
+ADR: 0020 (the barrier, rule 3), 0021 (option y); both Accepted, followed as written
+Last approved: 11.4b, step/11.4b-mouse-echo-wiring, 2026-12-21 (PR #132 merged)
 Stacking: on
 Integration branch: integration/bugs
 
 ## Resume
 
-- Merge step/11.4b-mouse-echo-wiring (PR #132) with /flow:merge 132, then /clear and /flow:next.
-- 11.5 is yours: the app list run with mouse echo on (Word and Line), a tester build, feedback into docs/FEEDBACK.md (named by ROADMAP 1.8; it does not exist yet). Record it with /flow:approve 11.5.
-- Open from 11.4b's test: an admin Notepad, desktop icons, the voice heard, and the panel's selector and slider were not checked.
+- Plan approved 2026-12-21: each held stroke records the newest open barrier that can hold it (`hard` for navigation, `barrier` otherwise) when it arrives; `reading` clears it with the same test; `next_deadline` and the forced read use it. cv-core typing.rs only.
+- Branch cut from master (not integration/bugs, so the PR against master carries no B-003 commits); merged locally into integration/bugs with `git merge --no-ff` when ready.
+- 11.5 (yours) stays open until B-003 is approved.
 
 ## Verify
 
-Nothing waiting.
+Nothing waiting yet.
 
 ## Notes
 
