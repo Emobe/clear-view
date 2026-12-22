@@ -1,9 +1,9 @@
 # Next
 
-State: awaiting-approval
-Item: 12.6b Reading starts at the visible part of a scrolled web page (ADR 0036).
-Branch: step/12.6b-page-start
-ADR: 0036 (Accepted)
+State: ready
+Item: 12.7 (you) Tester build. Feedback into docs/FEEDBACK.md. First the full test of the stack below.
+Branch: none
+ADR: none needed
 Last approved: 12.4c, step/12.4c-follow-step, 2026-12-22
 Stacking: on
 Integration branch: integration/reading
@@ -12,11 +12,11 @@ Integration branch: integration/reading
 
 - 12.5 Highlight the spoken word: step/12.5-spoken-word-highlight, PR #153 (against master, stays open until approved).
 - 12.6a Wait for a browser page that is not ready: step/12.6a-browser-not-ready, PR #155 (against master, stays open until approved). Built before its first check.
-- 12.6b Reading starts at the visible part of a scrolled web page: step/12.6b-page-start, merged into integration/reading. Built before its measurements.
+- 12.6b Reading starts at the visible part of a scrolled web page: step/12.6b-page-start, PR #156 (against master, stays open until approved). Built before its measurements.
 
 Your decision, 2026-12-22: these are tested together at the end, then approved. No item asks for its own test. Nothing is merged to master before that test, so master's NEXT.md still says Stacking: off; this file is the true one, and new branches are cut from integration/reading. Each item's Verify list goes under "Verify" below.
 
-Next: /flow:step 12.6b (ADR 0036, Accepted). Its first part is measurements in `read_probe`, which need a run in Brave and Edge, and it has a stop condition. All checks wait for the full test (your decision, 2026-12-22), so whether the rest of 12.6b is built before that run, as 12.6a was, is for you to say when its plan comes. After it only 12.7 (you) is left in Phase 12.
+Next: the full test on integration/reading, with the Verify lists of 12.5, 12.6a and 12.6b below. 12.6b is the last coded item of Phase 12, so nothing is left to stack. Then /flow:approve each item, or /flow:step with the item and what is wrong. After that 12.7 (you), the tester build.
 
 ## Notes
 
