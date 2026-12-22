@@ -1,6 +1,6 @@
 # 0034: The view and the mark follow a step
 
-Status: Proposed
+Status: Accepted
 Date: 2026-12-22
 Item: 12.4b (built as 12.4c; the mark in 12.5)
 Supersedes: in part 0029 (how `ReadingStep` reaches the queue: "turned by `utterances_for`") and 0030 (OneCore's word option "for `Kind::Reading` utterances only"). Extends 0030's mapping to steps. What a step says and does is unchanged.

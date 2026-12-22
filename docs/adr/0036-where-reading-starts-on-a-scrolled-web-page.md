@@ -1,6 +1,6 @@
 # 0036: Where reading starts on a scrolled web page
 
-Status: Proposed
+Status: Accepted
 Date: 2026-12-22
 Item: 12.6
 Supersedes: in part 0028 (the "Start, first that applies" list: one start point is added between 2, the pointer, and 3, `GetVisibleRanges`)

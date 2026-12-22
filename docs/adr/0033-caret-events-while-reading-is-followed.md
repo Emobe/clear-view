@@ -1,6 +1,6 @@
 # 0033: Caret events while reading is followed
 
-Status: Proposed
+Status: Accepted
 Date: 2026-12-22
 Item: 12.4b
 Supersedes: in part 0030 ("Following": "`None` changes nothing", and the caret rules deciding on their own between a word and a caret). Extends 0008: what the caret thread reads and publishes doesn't change.

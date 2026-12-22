@@ -1,9 +1,9 @@
 # Next
 
-State: blocked-on-adr
+State: ready
 Item: 12.4b The reader maps words to rectangles, `ReadingWord`, the `Tracker` rule, scrolling text into view, the follow setting (ADR 0030).
-Branch: adr/reading-12.4b-to-12.7 (ADRs only; no step branch yet)
-ADR: 0030 (Accepted), 0032 and 0033 (Proposed) for 12.4b; also proposed here: 0034, 0035, 0036
+Branch: none
+ADR: 0030, 0032, 0033 (Accepted)
 Last approved: 12.4a, step/12.4a-word-progress, 2026-12-22
 Stacking: off
 Integration branch: none
@@ -11,7 +11,7 @@ Integration branch: none
 ## Notes
 
 - ADRs proposed on 2026-12-22 for what was still open from 12.4b up to Phase 13: 0032 scrolling to the word (12.4b), 0033 caret events while following (12.4b), 0034 the view and the mark follow a step (new 12.4c), 0035 the first press in a new browser window (new 12.6a), 0036 where reading starts on a scrolled web page (new 12.6b). Written from the code, Microsoft's docs and Chromium's source; nothing was run.
-- 12.4b needs 0032 and 0033 only. 0034 to 0036 can be decided later without holding it up.
+- All five accepted by your /flow:approve on 2026-12-22 (typed "00322 0033 0034 0035 0036"; 00322 read as 0032). PR #150 holds them. 12.4b is built from 0030, 0032 and 0033; 12.4c from 0034; 12.6a from 0035; 12.6b from 0036.
 - No new ADR for 12.5 (ADR 0030 covers it; 0034 adds steps without extra code) or for 12.7 (a tester build). The sentence gap measured 20 to 37 ms (12.2c), under ADR 0028's 200 ms, so that needs none either. Phase 13 is not covered: 13.1's defaults wait for 8.3 and 12.7's feedback.
 - Not covered: LibreOffice reading (ADR 0028 says it needs its own ADR; not in 12.6's list), Word and the email app (nothing measured), and the open password bugs B-014, B-015 and B-016 (B-014 and B-015 need an ADR to fix).
 
