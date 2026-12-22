@@ -28,6 +28,7 @@
 //! - It changes nothing system-wide, and never moves the app's caret.
 
 mod map;
+mod page;
 mod read;
 
 use std::{
@@ -667,7 +668,7 @@ impl ReaderThread {
 
     fn start_in(&mut self, at: Instant, began: Instant, front: Front, holder: Holder) {
         let Some(reader) = &self.reader else { return };
-        match reader.start(&holder) {
+        match reader.start(&holder, front.window) {
             Ok((from, start)) => {
                 let session = self.session.open();
                 let open = Open::new(at, &front, holder, start);
@@ -783,7 +784,7 @@ impl ReaderThread {
         let opening = from.is_none();
         let from = match from {
             Some(from) => from,
-            None => reader.start(&holder).map_err(failed_note)?.1,
+            None => reader.start(&holder, front.window).map_err(failed_note)?.1,
         };
         let unit = self.state.read().tts_read_unit;
         let moves = waiting_moves(steps, opening);

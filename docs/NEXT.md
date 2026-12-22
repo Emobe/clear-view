@@ -1,8 +1,8 @@
 # Next
 
-State: ready
+State: awaiting-approval
 Item: 12.6b Reading starts at the visible part of a scrolled web page (ADR 0036).
-Branch: none
+Branch: step/12.6b-page-start
 ADR: 0036 (Accepted)
 Last approved: 12.4c, step/12.4c-follow-step, 2026-12-22
 Stacking: on
@@ -12,6 +12,7 @@ Integration branch: integration/reading
 
 - 12.5 Highlight the spoken word: step/12.5-spoken-word-highlight, PR #153 (against master, stays open until approved).
 - 12.6a Wait for a browser page that is not ready: step/12.6a-browser-not-ready, PR #155 (against master, stays open until approved). Built before its first check.
+- 12.6b Reading starts at the visible part of a scrolled web page: step/12.6b-page-start, merged into integration/reading. Built before its measurements.
 
 Your decision, 2026-12-22: these are tested together at the end, then approved. No item asks for its own test. Nothing is merged to master before that test, so master's NEXT.md still says Stacking: off; this file is the true one, and new branches are cut from integration/reading. Each item's Verify list goes under "Verify" below.
 
@@ -19,6 +20,7 @@ Next: /flow:step 12.6b (ADR 0036, Accepted). Its first part is measurements in `
 
 ## Notes
 
+- 12.6b plan approved in chat on 2026-12-22, **built before its measurements** (your decision; ADR 0036 puts `read_probe` first). The probe and the feature are separate commits: if ADR 0036's stop condition fires, only the feature comes out. Five readings: (1) the pure rules are in `reading/page.rs`, not map.rs, so `read_probe` shares them by `#[path]`; (2) at 0% the log says `top` and the session line says `Page`; (3) a failed rectangle call skips the point and is not weak; (4) when the 150 ms run out, a weak place already found is used; (5) the probe measures all 7 points and times the search as the app would run it.
 - 12.6a plan approved in chat on 2026-12-22, **built before its first check** (your decision: all checks wait for the full test; ADR 0035 puts the check before the code). If the check finds that no first press needs the wait, the code comes out again. Five readings of ADR 0035: (1) a call that fails without timing out during the wait ends it with "Nothing to read here"; (2) no foreground window counts as another window; (3) the first try always runs, however old the key press, and the 2 s limits only later ones; (4) one foreground reading serves both the window comparison and the search; (5) a focused Document without a Text pattern still says "Nothing to read here" at once. An empty web document said "End of text" and now says "Nothing to read here" after 2 s, by ADR 0035.
 - 12.5 plan approved in chat on 2026-12-22, with six readings of ADR 0030 and 0034: (1) words are looked up and the document scrolls while follow or the highlight is on, so follow off alone no longer stops scrolling; (2) after a scroll in a browser the mark can sit on the wrong text for about a word, or longer in a paragraph taller than the window, because sending "no word" would release the caret events ADR 0033 holds; (3) the mark goes after `READING_FOR` (10 s) without a new word; (4) the underline is just below the word's rectangle; (5) thickness does nothing for Block; (6) switching the magnifier off drops the mark, and it comes back with the next word.
 - 12.4c plan approved in chat on 2026-12-22, with four readings of ADR 0034: (1) for a Word step the queue drops words SAPI reports unasked; (2) any failed lookup, not only a timeout, ends following for that step; (3) a word still waiting from the step before is dropped when a new one starts; (4) steps use the `[read]` word line, with "whole unit" for Word. B-018 may show more often, because every finished step publishes `rect: None`; it is left alone.
@@ -30,6 +32,7 @@ Next: /flow:step 12.6b (ADR 0036, Accepted). Its first part is measurements in `
 
 ## Resume
 
+- 12.6b built (2026-12-22, ADR 0036), gate passed, with `cargo build -p app --no-default-features`; neither the app nor the probe was run, so nothing is known yet about a scrolled page (Verify 12.6b, 1). `reading/page.rs`: `scrolled`, `visible_box`, `page_points`, `on_screen`, `search`, `page_line`; read.rs: `page_start`, `scroll_percent`, `page_box`, `at_page_point`; `Reader::start` takes the foreground window; hover/read.rs gains `screen_rect`. `read_probe`: the `page` lines and `--page`. To take the feature out again: revert the commit "feat(read): start at the visible part of a scrolled web page"; the probe keeps page.rs.
 - 12.6a built (2026-12-22, ADR 0035), gate passed, with `cargo build -p app --no-default-features`; the app was not run, and the first check is still to do (Verify 12.6a, 1). cv-platform-win `reading/`: `not_ready`, `wait_step`, `wait_line` (map.rs), `Found::NotReady`, `is_empty` (read.rs), `Missed`, `Waiting`, `Want`, `wait`, `try_again`, `missed`, `cancel_wait`, `step_in` (mod.rs); `focus::dialog::window_class` is `pub(crate)`. The window is compared once more before giving up, so a switch in the last 100 ms is silent. To take it out again: revert its merge into integration/reading.
 - 12.5 built (2026-12-22, ADR 0030), gate passed, with `cargo build -p app --no-default-features`; the app was not run. The two mark tests on the GPU (`cargo test -p cv-magnifier mark_ -- --ignored`) pass on this machine: every pixel of each style, the filters, the pointer on top, style 0. cv-core: `HighlightStyle`, three settings, `spoken_word_wanted`, `rect_in_output`. cv-magnifier: `View::word`, `note_word`, `mark_draw`, `MarkDraw`, `draw_mark`, 144-byte uniforms. The reader's `follows()` uses `spoken_word_wanted`. TESTER.md is unchanged: it does not describe reading documents yet, so that waits for the tester build (12.7).
 - 12.4c approved by your /flow:approve 12.4c on 2026-12-22, with no notes and no test results of your own given. PR #152 not merged yet. Next is 12.5: ADR 0030 "Highlight" covers it (the shader, the 144-byte uniforms, the settings, the panel), and ADR 0034 adds two Verify points: the mark goes when a step has been spoken, and on Ctrl. B-017 (normal) and B-018 (minor) are open; neither blocks.
@@ -124,6 +127,18 @@ Speech on, `CV_READ_LOG=1`. A new browser process each time: `brave.exe` or `mse
 4. A blank page (`about:blank`), the focus in the page: "Nothing to read here" after about 2 s. During those 2 s, Ctrl and Alt+Tab each end it and nothing is said; R starts again.
 5. A page with a password field focused: "Password field".
 6. File Explorer's file list and Terminal: the answer comes at once, as before.
+7. Speech off: the magnifier looks and behaves as before.
+8. `cargo run -p app --no-default-features`: the same as 7.
+
+### 12.6b
+
+1. **The measurements of ADR 0036, done late.** Close clear-view. `cargo run -p cv-platform-win --example read_probe -- --page`, in Brave and in Edge, the pointer outside the page. Click in the page, scroll it, press Ctrl+Alt+Shift+R (again if `elem` finds no Document), and leave it alone for 6 s. Five pages: a Wikipedia article scrolled halfway, one with a fixed header, one with a side menu, one that scrolls inside a panel, one not scrolled.
+   **On the Wikipedia article, in the block "3 s later", in both browsers:** the scroll is above 0%, `page start` says `hit`, the blue outline is on text you can see, and it took under 150 ms. If any of these fails, the feature comes out and ADR 0036 is raised again.
+2. clear-view with speech on and `CV_READ_LOG=1`, the Wikipedia article scrolled halfway, the pointer outside the page: Ctrl+Alt+Shift+R starts near the top of what you see, and the log says `page start: scrolled N%, point ... hit`.
+3. The same with Ctrl+Alt+Shift+Right as the first key, by word, line, sentence and paragraph (Ctrl+Alt+Shift+U).
+4. The pointer inside the page: reading starts at the pointer, with no `page start` line.
+5. The article not scrolled: reading starts at the top, and the log says `top`.
+6. Notepad: reading starts at the caret, with no `page start` line.
 7. Speech off: the magnifier looks and behaves as before.
 8. `cargo run -p app --no-default-features`: the same as 7.
 
