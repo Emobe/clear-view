@@ -1,6 +1,6 @@
 # Next
 
-State: in-progress
+State: awaiting-approval
 Item: B-013 Reading and stepping speak the bullets of a password field that is a paragraph of its own (blocks).
 Branch: fix/B-013-password-paragraph
 ADR: 0031 (Accepted)
@@ -10,6 +10,7 @@ Integration branch: none
 
 ## Resume
 
+- B-013 built (2026-12-22, ADR 0031): cv-platform-win `range_guard.rs` (one guard for the hover and reader threads) and `range_guard/rules.rs` (pure rules, 17 unit tests; both probes include it). The children rule and both `CHILDREN_MAX` limits are gone. Seen in Chromium's source, not in a browser: going back one Character from the next paragraph's start steps over only the line break. The guard makes about 5 or 6 more calls a range than before in Notepad, more than the 2 ADR 0031 says; Verify 6 measures it. A failed call that is not a timeout now refuses the range, as ADR 0031 says; before, it ended the read. B-014 recorded (minor).
 - B-013 plan approved in chat on 2026-12-22, ADR 0031 as written, with: (1) a row of four one-character password boxes (empty, part filled, full) added to the Verify list; if it speaks a dot, B-013 is not fixed: stop and reopen ADR 0031; (2) your rule: a field's name and role may be spoken, never anything of its value, its length included, nor whether it is filled; (3) "Part not read" stays as it is when reading and stepping; (4) the one-character range that ends in the next text (ADR 0031 step 2 is not always true, from Chromium's source) gets its own bug.
 - ADR 0031 proposed on 2026-12-22 for B-013: search the enclosing element for password fields and refuse a range that overlaps one, for reading, steps and mouse echo. Found while writing it: Chromium's `GetChildren` never lists paragraphs, labels or plain containers, so the hole is wider than B-013's page, and the first-character check B-013 suggests would not close it (from Chromium's source; nothing was run). Accepted by your /flow:approve 0031 on 2026-12-22. Next: /flow:step B-013 on this branch.
 - 12.3b approved by your /flow:approve 12.3b on 2026-12-22, with no notes. Merged as PR #147. Next is B-013 (docs/BUGS.md has the cause and a likely fix), before any roadmap item. After it: 12.4a (ADR 0030 Accepted; see "For 12.4a" below).
@@ -52,7 +53,36 @@ Integration branch: none
 
 ## Verify
 
-Nothing waiting.
+B-013, ADR 0031. Nothing here has been run in a browser yet: the gate passes, but no unit test covers the UI Automation calls.
+
+Save this as a page and open it in Brave, then in Edge:
+
+```html
+<p>Before the field.</p><p><input type=password value="abcdefghijklmnopqrstuvw"></p><p>After the field.</p>
+<p>PIN <input type=password value=secret></p>
+<p><label>Code <input type=password value=secret></label> with text after it.</p>
+<p>Bold <b><input type=password value=secret></b> end.</p>
+<table><tr><td>Cell</td><td><input type=password value=secret></td></tr></table>
+<form><p>One character</p><p><input type=password value=x></p><p>Empty</p><p><input type=password></p></form>
+<p>Four empty boxes</p><p><input type=password maxlength=1 size=1><input type=password maxlength=1 size=1><input type=password maxlength=1 size=1><input type=password maxlength=1 size=1></p>
+<p>Four boxes, two filled</p><p><input type=password maxlength=1 size=1 value=1><input type=password maxlength=1 size=1 value=2><input type=password maxlength=1 size=1><input type=password maxlength=1 size=1></p>
+<p>Four full boxes</p><p><input type=password maxlength=1 size=1 value=1><input type=password maxlength=1 size=1 value=2><input type=password maxlength=1 size=1 value=3><input type=password maxlength=1 size=1 value=4></p>
+<p>Last on the page</p><p><input type=password value=secret></p>
+```
+
+Run with speech on: `$env:CV_READ_LOG=1; $env:CV_HOVER_LOG=1; cargo run`
+
+1. Click "Before the field." and press Ctrl+Alt+Shift+R. The page is read to its end. At each field: "Part not read". Never a dot. In the log each field's chunk says `REFUSED`, with no `units`.
+2. From the top, step with Ctrl+Alt+Shift+Right by word, line, sentence and paragraph (Ctrl+Alt+Shift+U changes the unit). Same result; no `[read] step` line gives a character count for a field.
+3. The three rows of four boxes: nothing said or logged may tell which boxes are filled. Compare the empty row with the full one, and the "Empty" field with the filled ones: if a filled box says "Part not read" and an empty one says nothing, that tells them apart. Not known yet; write down what you hear. **If a dot is spoken, B-013 is not fixed**: stop, ADR 0031 is raised again (B-014).
+4. Mouse echo (Ctrl+Alt+Shift+M) on Word, then Line: rest on every field. Its name and role, or nothing; no `[hover] text` line over a field. Words beside a field are still spoken in Word.
+5. Text without a field is read as before: Notepad, and Wikipedia's "Screen magnifier". No "Part not read", no "Program not responding".
+6. Speed: close clear-view, run `cargo run -p cv-platform-win --example read_probe`, press Ctrl+Alt+Shift+R on the Wikipedia page. The `guard alone` line's median is under 30 ms.
+7. Speech off (Ctrl+Alt+Shift+S): the magnifier works as before and no `[read]` or `[hover]` line appears. Again with `cargo run -p app --no-default-features`.
+
+A line or paragraph that holds a field is refused whole when read by paragraph or line, its ordinary words too. That is expected.
+
+Stop and raise ADR 0031 again if ordinary paragraphs are refused, the median passes 30 ms, or a chunk times out.
 
 ## Notes
 
