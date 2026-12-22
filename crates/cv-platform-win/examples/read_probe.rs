@@ -23,10 +23,10 @@
 //!   paragraph; over `READ_CHUNK_MAX`, 8 lines; still over, cut at a sentence end or a space. A
 //!   refused paragraph is tried line by line. The first chunks are shown, then the totals.
 //!
-//! The range guard is ADR 0024's (hover/map.rs `range_allowed`), run before every `GetText`, with
-//! ADR 0028's `READ_CHILDREN_MAX`. ADR 0028 does not say how far the guard may walk from the
-//! range's enclosing element up to the Text element (ADR 0024 says 8), so it walks up to
-//! `READ_WALK` here, and says how many steps it took and whether 8 would have refused.
+//! The range guard is ADR 0031's (src/range_guard.rs), run before every `GetText`, walking up to
+//! `READ_WALK` as the reader thread does. The `guard` lines say how many steps the walks took,
+//! whether 8 (the hover thread's limit) would have refused, how many password fields were found
+//! under the enclosing element and compared, and the search's ms. `walk` ends with the guards' ms.
 //!
 //! Refused text, and anything in a password field, is printed with neither text nor length.
 //!
@@ -45,6 +45,7 @@ fn main() {
 
 #[cfg(windows)]
 mod probe {
+    use super::rules::{Chain, RANGE_FIELDS_MAX, RangeFacts, overlaps, range_allowed};
     use std::time::{Duration, Instant};
 
     use windows::{
@@ -92,10 +93,8 @@ mod probe {
     /// ADR 0028: the most control-view parents of the focused element looked at. The probe's
     /// guard walks as far too (see the top of the file).
     const READ_WALK: usize = 32;
-    /// ADR 0024's walk limit for the guard, the verdict printed next to `READ_WALK`'s.
+    /// The hover thread's walk limit for the guard, the verdict printed next to `READ_WALK`'s.
     const HOVER_WALK: usize = 8;
-    /// ADR 0028: the most children of a range the guard looks at.
-    const READ_CHILDREN_MAX: usize = 64;
     /// ADR 0028: the longest chunk, in UTF-16 units.
     const READ_CHUNK_MAX: usize = 2000;
     /// ADR 0028: a paragraph over the cap is read this many lines at a time.
@@ -687,10 +686,12 @@ mod probe {
         /// Paragraphs the guard refused, and lines of those.
         refused_paragraphs: usize,
         refused_lines: usize,
-        /// Chunks the guard would refuse with ADR 0024's walk limit but not with `READ_WALK`.
+        /// Chunks the guard would refuse with the hover thread's walk limit but not with `READ_WALK`.
         refused_at_hover_walk: usize,
         most_steps: usize,
-        most_children: usize,
+        most_fields: usize,
+        /// How long each guard took.
+        guards: Vec<Duration>,
         /// Chunks with more than the cap left in their paragraph, chunks still over it after 8 lines, and the restarts after
         /// those that did not match.
         over_cap: usize,
@@ -762,15 +763,16 @@ mod probe {
         println!("  walk  {end}   {}", stats(&times));
         println!(
             "        {} UTF-16 units read, blank chunks {}, refused paragraphs {} and lines {}, \
-             refused only at {HOVER_WALK} steps {}, most steps {}, most children {}",
+             refused only at {HOVER_WALK} steps {}, most steps {}, most password fields {}",
             totals.units,
             totals.blank,
             totals.refused_paragraphs,
             totals.refused_lines,
             totals.refused_at_hover_walk,
             totals.most_steps,
-            totals.most_children,
+            totals.most_fields,
         );
+        println!("        guard alone: {}", stats(&totals.guards));
         println!(
             "        chunks with over {READ_CHUNK_MAX} left in the paragraph: {}, still over after {CHUNK_LINES} lines: \
              {}, restarts by Character that did not match: {}",
@@ -804,7 +806,7 @@ mod probe {
             let line = from_to_end_of(at, &expanded(at, TextUnit_Line)?)?;
             clamp_end(&line, until)?;
             let read = guarded_text(reader, holder, &line)?;
-            totals.saw(&read.seen);
+            totals.saw(&read);
             if read.text.is_none() {
                 totals.refused_lines += 1;
             }
@@ -817,7 +819,7 @@ mod probe {
 
         let paragraph = from_to_end_of(at, &expanded(at, TextUnit_Paragraph)?)?;
         let read = guarded_text(reader, holder, &paragraph)?;
-        totals.saw(&read.seen);
+        totals.saw(&read);
         if order(&paragraph, END, at, START)? <= 0 {
             // The paragraph does not go past the position: the caller sees it did not advance.
             return Ok(Chunk {
@@ -848,7 +850,7 @@ mod probe {
         })?;
         clamp_end(&lines, &paragraph)?;
         let read = guarded_text(reader, holder, &lines)?;
-        totals.saw(&read.seen);
+        totals.saw(&read);
         let Some(text) = read.text else {
             totals.refused_paragraphs += 1;
             *lines_until = Some(paragraph);
@@ -884,11 +886,12 @@ mod probe {
     }
 
     impl Totals {
-        fn saw(&mut self, seen: &Seen) {
-            let facts = &seen.facts;
-            self.most_steps = self.most_steps.max(facts.chain.len());
-            self.most_children = self.most_children.max(facts.child_count);
-            if seen.allowed() && !range_allowed(facts, HOVER_WALK, READ_CHILDREN_MAX) {
+        fn saw(&mut self, read: &Read) {
+            let seen = &read.seen;
+            self.guards.push(read.guard_took);
+            self.most_steps = self.most_steps.max(seen.facts.steps());
+            self.most_fields = self.most_fields.max(seen.found);
+            if seen.allowed() && !allowed_within(&seen.facts, HOVER_WALK) {
                 self.refused_at_hover_walk += 1;
             }
         }
@@ -996,106 +999,155 @@ mod probe {
 
     #[derive(Default)]
     struct Seen {
-        /// The range is an `IUIAutomationTextRange3`.
-        cast: bool,
-        /// The enclosing element.
-        enclosing: Option<String>,
+        /// The elements enclosing the last character and the rest.
+        last_in: String,
+        body_in: String,
+        /// The password fields found, and how long the search and the comparing took.
+        found: usize,
+        search_took: Duration,
         facts: RangeFacts,
     }
 
     impl Seen {
         fn allowed(&self) -> bool {
-            range_allowed(&self.facts, READ_WALK, READ_CHILDREN_MAX)
+            range_allowed(&self.facts)
         }
 
         fn describe(&self) -> String {
-            let verdict = |walk| {
-                if range_allowed(&self.facts, walk, READ_CHILDREN_MAX) {
-                    "allowed"
-                } else {
-                    "REFUSED"
-                }
+            let chain = |name: &str, about: &str, chain: &Chain| {
+                format!(
+                    "{name} in {about}, {} steps up {} reached {}",
+                    chain.passwords.len(),
+                    values(&chain.passwords),
+                    if chain.reached { "yes" } else { "NO" },
+                )
             };
-            if !self.cast {
-                return format!("no IUIAutomationTextRange3 -> {}", verdict(READ_WALK));
-            }
-            let Some(enclosing) = &self.enclosing else {
-                return format!("no enclosing element -> {}", verdict(READ_WALK));
+            let body = match &self.facts.body {
+                Some(body) => chain("body", &self.body_in, body),
+                None => "no body".into(),
             };
+            let fields = if !self.facts.searched {
+                "not searched".into()
+            } else if self.facts.too_many {
+                format!("{} password fields (over {RANGE_FIELDS_MAX}), {}", self.found, ms(self.search_took))
+            } else {
+                format!(
+                    "{} password fields, overlap {}, {}",
+                    self.found,
+                    if self.facts.fields.contains(&true) { "YES" } else { "no" },
+                    ms(self.search_took)
+                )
+            };
+            let verdict = |allowed| if allowed { "allowed" } else { "REFUSED" };
             format!(
-                "in {enclosing}, {} steps up {} reached {}, children {} {} password inside {} -> \
-                 {} (with {HOVER_WALK} steps: {})",
-                self.facts.chain.len(),
-                values(&self.facts.chain),
-                if self.facts.reached { "yes" } else { "NO" },
-                self.facts.child_count,
-                values(&self.facts.children),
-                if self.facts.found_inside { "YES" } else { "no" },
-                verdict(READ_WALK),
-                verdict(HOVER_WALK),
+                "{}, {body}, {fields} -> {} (with {HOVER_WALK} steps: {})",
+                chain("last", &self.last_in, &self.facts.last),
+                verdict(self.allowed()),
+                verdict(allowed_within(&self.facts, HOVER_WALK)),
             )
         }
     }
 
-    /// ADR 0024's range guard, as the hover thread runs it (hover/read.rs `guard`), but with this
-    /// probe's limits: the enclosing element and its control-view parents up to the Text element,
-    /// then the range's children and a search under each for `IsPassword` true.
+    /// ADR 0031's range guard, as the reader thread runs it (src/range_guard.rs `guard`). A failed
+    /// call that is not a timeout ends the read here instead of refusing it.
     fn guard(reader: &Reader, holder: &Holder, range: &IUIAutomationTextRange) -> Outcome<Seen> {
         let mut seen = Seen::default();
+        let body = call("Clone", || unsafe { range.Clone() })?;
+        let moved = call("MoveEndpointByUnit", || unsafe {
+            body.MoveEndpointByUnit(END, TextUnit_Character, -1)
+        })?;
+        let last = call("Clone", || unsafe { range.Clone() })?;
+        let has_body = moved != 0 && order(&body, END, &body, START)? > 0;
+        if has_body {
+            call("MoveEndpointByRange", || unsafe {
+                last.MoveEndpointByRange(START, &body, END)
+            })?;
+        }
+
+        let (chain, enclosing) = walk_up(reader, holder, &last)?;
+        seen.facts.last = chain;
+        seen.last_in = enclosing.as_ref().map_or("?".into(), element_about);
+        if !has_body {
+            return Ok(seen);
+        }
+        let (chain, enclosing) = walk_up(reader, holder, &body)?;
+        let clean = chain.clean();
+        seen.facts.body = Some(chain);
+        seen.body_in = enclosing.as_ref().map_or("?".into(), element_about);
+        let Some(enclosing) = enclosing.filter(|_| clean) else {
+            return Ok(seen);
+        };
+
+        let t = Instant::now();
+        let found = call_opt("FindAllBuildCache", || unsafe {
+            enclosing.FindAllBuildCache(
+                TreeScope_Descendants,
+                &reader.password_condition,
+                &reader.request,
+            )
+        })?;
+        if let Some(found) = found {
+            seen.found = call("fields Length", || unsafe { found.Length() })?.max(0) as usize;
+            seen.facts.too_many = seen.found > RANGE_FIELDS_MAX;
+            let compared = if seen.facts.too_many { 0 } else { seen.found };
+            for i in 0..compared {
+                let field = call("fields GetElement", || unsafe { found.GetElement(i as i32) })?;
+                let overlap = soft(field_overlaps(holder, &field, range))?.unwrap_or(true);
+                seen.facts.fields.push(overlap);
+                if overlap {
+                    break;
+                }
+            }
+        }
+        seen.facts.searched = true;
+        seen.search_took = t.elapsed();
+        Ok(seen)
+    }
+
+    /// The range's enclosing element and its control-view parents up to the Text element, and the
+    /// enclosing element itself.
+    fn walk_up(
+        reader: &Reader,
+        holder: &Holder,
+        range: &IUIAutomationTextRange,
+    ) -> Outcome<(Chain, Option<IUIAutomationElement>)> {
+        let mut chain = Chain::default();
         let Ok(range) = range.cast::<IUIAutomationTextRange3>() else {
-            return Ok(seen);
+            return Ok((chain, None));
         };
-        seen.cast = true;
-        let Some(mut current) = call_opt("GetEnclosingElementBuildCache", || unsafe {
+        let enclosing = call_opt("GetEnclosingElementBuildCache", || unsafe {
             range.GetEnclosingElementBuildCache(&reader.request)
-        })?
-        else {
-            return Ok(seen);
-        };
-        seen.enclosing = Some(element_about(&current));
-        loop {
+        })?;
+        let mut next = enclosing.clone();
+        while let Some(current) = next {
             let id = runtime_id(&current);
             if id.is_none() {
-                return Ok(seen);
-            }
-            if id == holder.id {
                 break;
             }
-            seen.facts.chain.push(cached_password(&current));
-            if seen.facts.chain.len() > READ_WALK {
-                return Ok(seen);
+            if id == holder.id {
+                chain.reached = true;
+                break;
             }
-            match reader.parent(&current)? {
-                Some(parent) => current = parent,
-                None => return Ok(seen),
+            chain.passwords.push(cached_password(&current));
+            if chain.passwords.len() > READ_WALK {
+                break;
             }
+            next = reader.parent(&current)?;
         }
-        seen.facts.reached = true;
+        Ok((chain, enclosing))
+    }
 
-        let Some(children) = call_opt("GetChildrenBuildCache", || unsafe {
-            range.GetChildrenBuildCache(&reader.request)
-        })?
-        else {
-            return Ok(seen);
-        };
-        let count = call("children Length", || unsafe { children.Length() })?.max(0);
-        seen.facts.child_count = count as usize;
-        if seen.facts.child_count > READ_CHILDREN_MAX {
-            return Ok(seen);
-        }
-        for i in 0..count {
-            let child = call("children GetElement", || unsafe { children.GetElement(i) })?;
-            seen.facts.children.push(cached_password(&child));
-            let found = call_opt("FindFirstBuildCache", || unsafe {
-                child.FindFirstBuildCache(
-                    TreeScope_Descendants,
-                    &reader.password_condition,
-                    &reader.request,
-                )
-            })?;
-            seen.facts.found_inside |= found.is_some();
-        }
-        Ok(seen)
+    fn field_overlaps(
+        holder: &Holder,
+        field: &IUIAutomationElement,
+        range: &IUIAutomationTextRange,
+    ) -> Outcome<bool> {
+        let field = call("RangeFromChild", || unsafe { holder.pattern.RangeFromChild(field) })?;
+        Ok(overlaps(
+            order(&field, START, range, END)?,
+            order(&field, END, range, START)?,
+            order(&field, START, range, START)?,
+        ))
     }
 
     // ── Elements and windows ─────────────────────────────────────────────────────
@@ -1197,32 +1249,9 @@ mod probe {
 
     // ── Pure helpers ─────────────────────────────────────────────────────────────
 
-    /// What the range guard decides on (hover/map.rs `RangeFacts`, with the counts kept so the
-    /// limits can be compared).
-    #[derive(Debug, Clone, Default, PartialEq, Eq)]
-    struct RangeFacts {
-        /// `IsPassword` of the enclosing element and its parents, up to the Text element, which
-        /// is not in it.
-        chain: Vec<Option<bool>>,
-        reached: bool,
-        children: Vec<Option<bool>>,
-        child_count: usize,
-        found_inside: bool,
-    }
-
-    /// ADR 0024's rule with the limits given: the walk reached the Text element within `walk`
-    /// steps, at most `children` children, nothing found under them, and every element says
-    /// `IsPassword` false.
-    fn range_allowed(facts: &RangeFacts, walk: usize, children: usize) -> bool {
-        facts.reached
-            && facts.chain.len() <= walk
-            && facts.child_count <= children
-            && !facts.found_inside
-            && facts
-                .chain
-                .iter()
-                .chain(&facts.children)
-                .all(|p| *p == Some(false))
+    /// Whether the guard would also allow it walking up at most `walk` steps.
+    fn allowed_within(facts: &RangeFacts, walk: usize) -> bool {
+        range_allowed(facts) && facts.steps() <= walk
     }
 
     /// May anything be read? Only when the focused element and every element up to the one read
@@ -1418,59 +1447,19 @@ mod probe {
 
         const NO: Option<bool> = Some(false);
 
-        fn facts(chain: &[Option<bool>], children: &[Option<bool>]) -> RangeFacts {
-            RangeFacts {
-                chain: chain.to_vec(),
-                reached: true,
-                children: children.to_vec(),
-                child_count: children.len(),
-                found_inside: false,
-            }
-        }
-
-        fn allowed(facts: &RangeFacts) -> bool {
-            range_allowed(facts, READ_WALK, READ_CHILDREN_MAX)
-        }
-
-        #[test]
-        fn guard_allows_only_all_false_and_reached() {
-            // Notepad: the enclosing element is the Text element, no children.
-            assert!(allowed(&facts(&[], &[])));
-            assert!(allowed(&facts(&[NO, NO], &[NO])));
-            assert!(!allowed(&RangeFacts::default()), "nothing known");
-            for bad in [Some(true), None] {
-                assert!(!allowed(&facts(&[NO, bad], &[NO])));
-                assert!(!allowed(&facts(&[NO], &[NO, bad])));
-            }
-            let ok = facts(&[NO], &[NO]);
-            assert!(!allowed(&RangeFacts {
-                reached: false,
-                ..ok.clone()
-            }));
-            assert!(!allowed(&RangeFacts {
-                found_inside: true,
-                ..ok
-            }));
-        }
-
         #[test]
         fn guard_verdict_depends_on_the_walk_limit() {
-            let eight = facts(&[NO; 8], &[]);
-            let nine = facts(&[NO; 9], &[]);
-            assert!(range_allowed(&eight, HOVER_WALK, READ_CHILDREN_MAX));
-            assert!(!range_allowed(&nine, HOVER_WALK, READ_CHILDREN_MAX));
-            assert!(allowed(&nine));
-            assert!(!allowed(&facts(&[NO; READ_WALK + 1], &[])));
-        }
-
-        #[test]
-        fn more_than_64_children_is_refused() {
-            assert!(allowed(&facts(&[], &[NO; 64])));
-            // Over the limit the children are counted, not read.
-            assert!(!allowed(&RangeFacts {
-                child_count: 65,
-                ..facts(&[], &[])
-            }));
+            let steps = |n| RangeFacts {
+                last: Chain {
+                    passwords: vec![NO; n],
+                    reached: true,
+                },
+                ..RangeFacts::default()
+            };
+            assert!(allowed_within(&steps(8), HOVER_WALK));
+            assert!(!allowed_within(&steps(9), HOVER_WALK));
+            assert!(allowed_within(&steps(9), READ_WALK));
+            assert!(!allowed_within(&RangeFacts::default(), READ_WALK), "nothing known");
         }
 
         #[test]
@@ -1573,3 +1562,8 @@ mod probe {
         }
     }
 }
+
+#[cfg(windows)]
+#[path = "../src/range_guard/rules.rs"]
+#[allow(dead_code)] // Each probe uses only some of it.
+mod rules;
