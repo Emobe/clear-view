@@ -1,15 +1,16 @@
 # Next
 
-State: awaiting-approval
-Item: B-010 An utterance that cuts off another is reported finished at once (SAPI)
-Branch: fix/B-010-sapi-early-finish
-ADR: 0013 (Accepted)
-Last approved: 12.2c, step/12.2c-reader-thread, 2026-12-22
+State: ready
+Item: 12.3a cv-core: `ReadUnit` and its setting, the actions and bindings, sentence stepping, wording.
+Branch: none
+ADR: 0029 (Accepted 2026-12-21)
+Last approved: B-010, fix/B-010-sapi-early-finish, 2026-12-22
 Stacking: off
 Integration branch: none
 
 ## Resume
 
+- B-010 approved by your /flow:approve B-010 on 2026-12-22, with no notes. PR #145 not merged yet.
 - B-010 plan approved 2026-12-22, with Claude to run the Verify list ("You verify it"). Cause proved: SAPI gives the stream after a stop the stopped one's number, and the stopped one's end event was read afterwards. On the old code the new `sapi_probe` rounds finished early 10 of 10 (13 ms); fixed, 0 of 10 (3.9 s). Fix, in cv-tts only: `stop` takes and drops SAPI's queued events, and `Streams` counts an end only after that stream's start (`SPEI_START_INPUT_STREAM` is now in the interest mask; read as a detail of ADR 0013, no new ADR).
 - For 12.4a (ADR 0030): word events must go through the same loop (`take_events`) and the same started check in `Streams`, or a stopped utterance's words are taken for the new one's.
 - B-012 recorded (minor, open): mouse echo timed out over a text box in Claude's .NET test window. Not part of B-010.
@@ -37,17 +38,7 @@ Integration branch: none
 
 ## Verify
 
-Run by Claude at your request on 2026-12-22 (debug builds, SAPI voice Hazel unless said; a test window of its own with two buttons and a text box, not Notepad's text; speech read from the log, not heard). All pass.
-
-1. `cargo run -p cv-tts --example sapi_probe`: "0 of 10 finished early", and each second sentence is heard to its end. Result: 0 of 10; 10 of 10 on the old code.
-2. The app with a SAPI voice, speech on, `CV_TTS_LOG=1`: move the focus while it is talking. `finished id N` comes when the speech ends. Result: 3 of 3, about 5.9 s after `speak id N`.
-3. Press Ctrl during that second utterance: the log shows `engine stop` and the voice stops. Result: yes, 50 ms after the press.
-4. Mouse echo on Word, rest on a word while that second utterance is talking: nothing is said over it. Result: two words were read and not spoken; a rest after it ended was spoken.
-5. Ctrl+Alt+Shift+R in a text, Ctrl, R again: sentence by sentence, each reported finished at its end, none skipped, then "End of text". Result: yes, with the paused sentence said again from its start.
-6. Steps 2 and 5 with a OneCore voice (George): as before. Result: yes.
-7. Speech off, then the `cargo build -p app --no-default-features` build: the magnifier goes on and off, nothing is spoken or read, exit code 0, system cursor shown. Result: yes for both; nobody looked at the picture.
-
-Yours if you want it: hearing it, and reading in Notepad with the SAPI voice.
+Nothing waiting.
 
 ## Notes
 
