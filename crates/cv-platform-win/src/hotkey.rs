@@ -13,7 +13,7 @@ use windows::Win32::UI::{
         RID_INPUT, RIDEV_INPUTSINK, RIM_TYPEKEYBOARD, RegisterRawInputDevices,
         KeyboardAndMouse::{
             HOT_KEY_MODIFIERS, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT, RegisterHotKey,
-            VK_CAPITAL, VK_CONTROL, VK_DOWN, VK_MENU, VK_NEXT, VK_PRIOR, VK_UP,
+            VK_CAPITAL, VK_CONTROL, VK_DOWN, VK_LEFT, VK_MENU, VK_NEXT, VK_PRIOR, VK_RIGHT, VK_UP,
         },
     },
     WindowsAndMessaging::*,
@@ -36,6 +36,8 @@ fn virtual_key(key: Key) -> u32 {
         }
         Key::Up => VK_UP.0 as u32,
         Key::Down => VK_DOWN.0 as u32,
+        Key::Left => VK_LEFT.0 as u32,
+        Key::Right => VK_RIGHT.0 as u32,
         Key::PageUp => VK_PRIOR.0 as u32,
         Key::PageDown => VK_NEXT.0 as u32,
     }
@@ -352,6 +354,14 @@ mod tests {
     fn letters_map_to_their_ascii_codes() {
         assert_eq!(virtual_key(Key::Letter('Z')), 0x5A);
         assert_eq!(virtual_key(Key::Letter('S')), 0x53);
+    }
+
+    #[test]
+    fn arrow_keys_map_to_their_codes() {
+        assert_eq!(virtual_key(Key::Left), 0x25);
+        assert_eq!(virtual_key(Key::Up), 0x26);
+        assert_eq!(virtual_key(Key::Right), 0x27);
+        assert_eq!(virtual_key(Key::Down), 0x28);
     }
 
     #[test]

@@ -15,12 +15,50 @@
 use std::collections::VecDeque;
 use std::ops::Range;
 
+use serde::{Deserialize, Serialize};
+
 use crate::events::{HiddenText, ReadNote, ReadProgress};
 
 /// The longest sentence handed out, in UTF-16 units; a longer one is cut at a space.
 pub const READ_SENTENCE_MAX: usize = 400;
 /// This many blank chunks in a row end the session.
 pub const READ_BLANK_MAX: u32 = 200;
+
+/// What the step keys move by (ADR 0029). Saved as `tts_read_unit`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum ReadUnit {
+    Word,
+    Line,
+    /// A placeholder default until the tester's own use is known (8.3).
+    #[default]
+    Sentence,
+    Paragraph,
+}
+
+impl ReadUnit {
+    pub const ALL: [ReadUnit; 4] = [Self::Word, Self::Line, Self::Sentence, Self::Paragraph];
+
+    /// The panel's label.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Word => "Word",
+            Self::Line => "Line",
+            Self::Sentence => "Sentence",
+            Self::Paragraph => "Paragraph",
+        }
+    }
+
+    /// The unit after this one, for the Ctrl+Alt+Shift+U cycle: Word, Line, Sentence, Paragraph,
+    /// Word.
+    pub fn next(self) -> Self {
+        match self {
+            Self::Word => Self::Line,
+            Self::Line => Self::Sentence,
+            Self::Sentence => Self::Paragraph,
+            Self::Paragraph => Self::Word,
+        }
+    }
+}
 
 /// Words whose full stop does not end a sentence, as written.
 const ABBREVIATIONS: [&str; 11] = ["Mr", "Mrs", "Ms", "Dr", "Prof", "St", "vs", "etc", "e.g", "i.e", "No"];
@@ -681,6 +719,17 @@ mod tests {
         assert_eq!(text, "a   b é💣    c");
         assert_eq!(utf16_len(&text), utf16_len(raw));
         assert_eq!(utf16_len(raw), raw.encode_utf16().count());
+    }
+
+    // ── Steps ──
+
+    #[test]
+    fn read_unit_cycles() {
+        assert_eq!(ReadUnit::default(), ReadUnit::Sentence);
+        assert_eq!(ReadUnit::ALL.map(ReadUnit::label), ["Word", "Line", "Sentence", "Paragraph"]);
+        for (i, unit) in ReadUnit::ALL.into_iter().enumerate() {
+            assert_eq!(unit.next(), ReadUnit::ALL[(i + 1) % 4]);
+        }
     }
 
     // ── Session ──

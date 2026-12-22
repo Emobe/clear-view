@@ -16,6 +16,7 @@ pub use focus::{
     Checked, Control, DialogNode, FocusFilter, FocusSource, Password, Position, ReadOutcome,
     Reading, Role, States, Value, WindowInfo,
 };
+pub use reading::ReadUnit;
 pub use speech::{
     FocusMemory, Kind, Level, MouseEchoMode, PointerEcho, ReadCommand, SpeechOp, SpeechQueue, SpeechSettings, Utterance, utterances_for,
 };
@@ -190,6 +191,9 @@ pub struct AppState {
     /// How long the pointer rests before mouse echo reads, in ms
     /// (`MOUSE_ECHO_DELAY_MIN`–`MOUSE_ECHO_DELAY_MAX`; ADR 0022). Old files load 300.
     pub tts_mouse_echo_delay_ms: u32,
+    /// What the reading step keys move by (ADR 0029). Old files load `Sentence`, a placeholder
+    /// until 8.3.
+    pub tts_read_unit: ReadUnit,
 }
 
 impl Default for AppState {
@@ -219,6 +223,7 @@ impl Default for AppState {
             tts_caret_echo: true,
             tts_mouse_echo: MouseEchoMode::default(),
             tts_mouse_echo_delay_ms: 300,
+            tts_read_unit: ReadUnit::default(),
         }
     }
 }
@@ -315,6 +320,14 @@ pub enum Action {
     CycleMouseEcho,
     /// Start, pause or resume reading the document (ADR 0014 and 0028: Ctrl+Alt+Shift+R). Changes no `AppState` field: the caller sends it to the reader thread.
     ReadToggle,
+    /// Speak the next word, line, sentence or paragraph of the document (ADR 0029:
+    /// Ctrl+Alt+Shift+Right). Changes no `AppState` field: it is for the reader thread, which
+    /// answers it from roadmap 12.3b on.
+    ReadNext,
+    /// The one before (ADR 0029: Ctrl+Alt+Shift+Left). As [`ReadNext`](Self::ReadNext).
+    ReadPrevious,
+    /// The next reading step unit: Word, Line, Sentence, Paragraph (ADR 0029: Ctrl+Alt+Shift+U).
+    CycleReadUnit,
 }
 
 impl Action {
@@ -336,9 +349,15 @@ impl AppState {
             Action::ZoomOut => self.step_zoom(-1),
             Action::Silence => {}
             Action::ToggleSpeech => self.tts_enabled = !self.tts_enabled,
-            Action::ReadTitle | Action::RepeatFocus | Action::ReadWindow | Action::ReadToggle => {}
+            Action::ReadTitle
+            | Action::RepeatFocus
+            | Action::ReadWindow
+            | Action::ReadToggle
+            | Action::ReadNext
+            | Action::ReadPrevious => {}
             Action::CycleTypingEcho => self.tts_typing_echo = self.tts_typing_echo.next(),
             Action::CycleMouseEcho => self.tts_mouse_echo = self.tts_mouse_echo.next(),
+            Action::CycleReadUnit => self.tts_read_unit = self.tts_read_unit.next(),
         }
     }
 }
@@ -475,6 +494,7 @@ mod tests {
             tts_caret_echo: false,
             tts_mouse_echo: MouseEchoMode::Off,
             tts_mouse_echo_delay_ms: 900,
+            tts_read_unit: ReadUnit::Line,
         }
     }
 
@@ -912,6 +932,39 @@ mod tests {
         let mut s = before.clone();
         s.apply(Action::ReadToggle);
         assert_eq!(s, before);
+    }
+
+    #[test]
+    fn read_steps_change_no_state() {
+        let before = non_default();
+        for action in [Action::ReadNext, Action::ReadPrevious] {
+            let mut s = before.clone();
+            s.apply(action);
+            assert_eq!(s, before, "{action:?}");
+        }
+    }
+
+    #[test]
+    fn cycle_read_unit_changes_only_its_field() {
+        let before = AppState { tts_read_unit: ReadUnit::Sentence, ..non_default() };
+        let mut s = before.clone();
+        for unit in [ReadUnit::Paragraph, ReadUnit::Word, ReadUnit::Line, ReadUnit::Sentence] {
+            s.apply(Action::CycleReadUnit);
+            assert_eq!(s, AppState { tts_read_unit: unit, ..before.clone() });
+        }
+    }
+
+    #[test]
+    fn read_unit_defaults_and_old_files_load() {
+        assert_eq!(AppState::default().tts_read_unit, ReadUnit::Sentence);
+        let s: AppState = serde_json::from_str(r#"{"zoom": 3.0}"#).unwrap();
+        assert_eq!(s.tts_read_unit, ReadUnit::Sentence);
+        let s: AppState = serde_json::from_str(r#"{"tts_read_unit": "Word"}"#).unwrap();
+        assert_eq!(s.tts_read_unit, ReadUnit::Word);
+        for unit in ReadUnit::ALL {
+            let json = serde_json::to_string(&unit).unwrap();
+            assert_eq!(serde_json::from_str::<ReadUnit>(&json).unwrap(), unit);
+        }
     }
 
     #[test]
