@@ -12,7 +12,7 @@ Integration branch: integration/reading
 
 - 12.5 Highlight the spoken word: step/12.5-spoken-word-highlight, PR #153 (against master, stays open until approved).
 
-Your decision, 2026-12-22: these are tested together at the end, then approved. No item asks for its own test. Each item's Verify list goes under "Verify" below.
+Your decision, 2026-12-22: these are tested together at the end, then approved. No item asks for its own test. Nothing is merged to master before that test, so master's NEXT.md still says Stacking: off; this file is the true one, and new branches are cut from integration/reading. Each item's Verify list goes under "Verify" below.
 
 Next: /flow:step 12.6a, then 12.6b (ADR 0036, Accepted). Both start with a check that needs the app or `read_probe` run in Brave and Edge, before any code: 12.6a is not built if no first press says "Nothing to read here", and 12.6b has a stop condition. If a check is not to be run yet, it waits for the full test, and so does its item.
 
