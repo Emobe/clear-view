@@ -1,6 +1,6 @@
 # Next
 
-State: in-progress
+State: awaiting-approval
 Item: B-011 UI Automation setup fails in about half of all starts, so reading or mouse echo is dead until a restart
 Branch: fix/B-011-uia-setup-race
 ADR: 0008, 0015, 0022, 0028 (all Accepted; the plan changes none of them)
@@ -11,6 +11,7 @@ Integration branch: none
 ## Resume
 
 - B-011 plan approved 2026-12-22: `create_uia` (caret/mod.rs) holds one static lock over creating the object, its timeouts and one throwaway first call, on all four threads. No retry. Branched from master, because master has the bug too.
+- B-011 built: the lock and the test `uia_objects_made_at_the_same_time_all_work`, which fails in its first round without the lock. Examples in crates/cv-platform-win/examples keep their own set-up.
 - 12.2c is built and tested on step/12.2c-reader-thread (PR #143, not approved). After B-011 is merged, merge master into it; NEXT.md and BUGS.md (the B-011 entry) will probably conflict. Its own NEXT.md has the test results.
 - 12.2b approved by your /flow:approve 12.2b on 2026-12-21, with no notes (PR #142). Before 12.2c, B-010 (major, open) is worth fixing: SAPI's early "finished" would make `ReadingState::Finished` come too soon. It is not marked blocks, so /flow:next names 12.2c; run /flow:step B-010 yourself to take it first.
 - 12.2b built (2026-12-21, ADR 0028), cv-core only; nothing publishes or handles the new events yet, so nothing is audible until 12.2c. events: `ReadingText`, `ReadingState` (`ReadProgress`), `ReadingNote` (`ReadNote`), no text in `Debug` or `describe`. reading.rs: `clean`, `sentences`, `sentence_start`, `Session` (`press`, `silence`, `pause`, `stop`, `open`, `resume`, `chunk`, `gap`, `skipped`, `end`, `progress`, `step`). Queue: `push_reading`, `push_reading_note`, `take_reading_states`. `wording::reading_note`, `Action::ReadToggle`.
@@ -30,7 +31,12 @@ Integration branch: none
 
 ## Verify
 
-None.
+Not run by Claude: only the gate, the `--no-default-features` build and the unit tests (the new one 20 times). The app was not started.
+
+1. `cargo run` five times, closing it each time. No start prints `cache request failed`, `position properties off` or `first UI Automation call failed`. Before the fix, 17 of 20 starts printed one.
+2. Speech and mouse echo on: rest the pointer on a word in Notepad. It is spoken.
+3. Speech off: the magnifier goes on and off, zooms and follows the caret in Notepad as before.
+4. `cargo run -p app --no-default-features`: the same as 3, and no speech controls.
 
 ## Notes
 
