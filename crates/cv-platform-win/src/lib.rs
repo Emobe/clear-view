@@ -18,6 +18,7 @@ mod overlay;
 mod perf;
 mod pointer;
 mod pointer_shape;
+mod range_guard;
 mod reading;
 mod sysinfo;
 
