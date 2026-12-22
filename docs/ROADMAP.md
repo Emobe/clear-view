@@ -246,9 +246,12 @@ The 9.6c1 run fired the first stop condition (STATUS Findings 35 to 38), so ADR 
 12.3b cv-platform-win and app: the steps, Ctrl+Alt+Shift+Left, Right and U, the panel selector (pending ADR 0029).
 12.4 The magnifier follows the word being spoken, in fullscreen and docked. Split (pending ADR 0030):
 12.4a cv-tts word progress from SAPI and OneCore, checked with `speech_probe`. Stop condition in ADR 0030 (pending ADR 0030).
-12.4b The reader maps words to rectangles, `ReadingWord`, the `Tracker` rule, scrolling text into view, the follow setting (pending ADR 0030).
+12.4b The reader maps words to rectangles, `ReadingWord`, the `Tracker` rule, scrolling text into view, the follow setting (ADR 0030, Accepted; scrolling pending ADR 0032, caret events while following pending ADR 0033).
+12.4c The view follows a step word by word: `Part::Step` and `push_reading_step` in cv-core, cv-tts, the reader's mapping (pending ADR 0034).
 12.5 Highlight the spoken word in the magnified view, with colour and shape settings (pending ADR 0030).
 12.6 Word, Edge, Chrome and the tester's email app. Failures become sub-items.
+12.6a Reading and stepping wait up to 2 s for a browser page that is not ready. First check: 10 new browser processes each in Brave and Edge with clear-view running and speech on; if no press says "Nothing to read here", don't build it (pending ADR 0035).
+12.6b Reading starts at the visible part of a scrolled web page when there is no caret and the pointer is outside it: `StartAt::Page`. First `read_probe` measures it; stop condition in ADR 0036 (pending ADR 0036).
 12.7 (you) Tester build. Feedback into docs/FEEDBACK.md.
 
 ## Phase 13: Speech release (v1.1)
