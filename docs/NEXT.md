@@ -1,18 +1,17 @@
 # Next
 
-State: awaiting-approval
-Item: B-011 UI Automation setup fails in about half of all starts, so reading or mouse echo is dead until a restart
-Branch: fix/B-011-uia-setup-race
-ADR: 0008, 0015, 0022, 0028 (all Accepted; the plan changes none of them)
-Last approved: 12.2b, step/12.2b-reading-core, 2026-12-21
+State: ready
+Item: 12.2c The reader thread in cv-platform-win, cv-tts reporting started, finished and cut off, app wiring, Ctrl+Alt+Shift+R to start, pause and resume.
+Branch: none
+ADR: 0028 (Accepted 2026-12-21)
+Last approved: B-011, fix/B-011-uia-setup-race, 2026-12-22
 Stacking: off
 Integration branch: none
 
 ## Resume
 
-- B-011 plan approved 2026-12-22: `create_uia` (caret/mod.rs) holds one static lock over creating the object, its timeouts and one throwaway first call, on all four threads. No retry. Branched from master, because master has the bug too.
-- B-011 built: the lock and the test `uia_objects_made_at_the_same_time_all_work`, which fails in its first round without the lock. Examples in crates/cv-platform-win/examples keep their own set-up.
-- 12.2c is built and tested on step/12.2c-reader-thread (PR #143, not approved). After B-011 is merged, merge master into it; NEXT.md and BUGS.md (the B-011 entry) will probably conflict. Its own NEXT.md has the test results.
+- B-011 approved by your /flow:approve B-011 on 2026-12-22, with no notes. To merge with /flow:merge 144. `create_uia` (caret/mod.rs) holds one static lock over creating the object, its timeouts and one throwaway first call; every thread of the app must get its object there. Examples in crates/cv-platform-win/examples keep their own set-up.
+- 12.2c is already built, on step/12.2c-reader-thread (PR #143, awaiting-approval, not approved); its own NEXT.md has the test results. After #144 is merged: merge master into that branch (docs/NEXT.md and the B-011 entry in docs/BUGS.md will probably conflict), check its reader thread gets its object from `create_uia`, and test it again.
 - 12.2b approved by your /flow:approve 12.2b on 2026-12-21, with no notes (PR #142). Before 12.2c, B-010 (major, open) is worth fixing: SAPI's early "finished" would make `ReadingState::Finished` come too soon. It is not marked blocks, so /flow:next names 12.2c; run /flow:step B-010 yourself to take it first.
 - 12.2b built (2026-12-21, ADR 0028), cv-core only; nothing publishes or handles the new events yet, so nothing is audible until 12.2c. events: `ReadingText`, `ReadingState` (`ReadProgress`), `ReadingNote` (`ReadNote`), no text in `Debug` or `describe`. reading.rs: `clean`, `sentences`, `sentence_start`, `Session` (`press`, `silence`, `pause`, `stop`, `open`, `resume`, `chunk`, `gap`, `skipped`, `end`, `progress`, `step`). Queue: `push_reading`, `push_reading_note`, `take_reading_states`. `wording::reading_note`, `Action::ReadToggle`.
 - Readings of ADR 0028 you approved with the plan (2026-12-21): a sentence cut by a chunk's end is held and joined to the next chunk; a sentence is handed out only once it is known whether another follows (one more chunk read), so `last` is right before trailing blank lines; "Part not read" and "End of text" queue in order and never cut reading off, also just before sentence 0; a silence pauses `Session` itself, not only `CutOff`; a pause between two sentences resumes at the next; nothing after the start point says "End of text"; abbreviations match whole words as written, closing quotes after a CJK mark stay with it, 400 is UTF-16 units.
@@ -31,21 +30,7 @@ Integration branch: none
 
 ## Verify
 
-Run by Claude at your request on 2026-12-22 (debug builds of this branch, docked top, Notepad): all 4 passed. Results are under the list. Not approved.
-
-1. `cargo run` five times, closing it each time. No start prints `cache request failed`, `position properties off` or `first UI Automation call failed`. Before the fix, 17 of 20 starts printed one.
-2. Speech and mouse echo on: rest the pointer on a word in Notepad. It is spoken.
-3. Speech off: the magnifier goes on and off, zooms and follows the caret in Notepad as before.
-4. `cargo run -p app --no-default-features`: the same as 3, and no speech controls.
-
-Results (the built exe was started directly, not through `cargo run`):
-
-1. Passed. 20 starts with speech on: no failure line in any, speech came on in all 20, every exit code 0. The same check on a master build failed in 10 of 10 starts (focus 7, hover 3), so it does catch the bug.
-2. Passed. Your settings with only speech switched on (Hazel, Word, 100 ms). Rests on "understanding", "fifteen" and "responsibilities", magnifier off and then on: 6 of 6 gave `[hover] text (word)`, an utterance of the word's length, and sound from the app (its audio level rose from 0). An earlier run had two kinds of rest that don't count: the settings panel covered the word (`own`), and the long focus announcement was still playing, which holds mouse echo back (ADR 0022).
-3. Passed. Speech off: the overlay (2560x331 at the top) appeared and went away, zoom went 7.7, 8.7, 7.7, the view followed the caret through Down 10 times and End, and went back to the pointer when it moved. No `[tts]` line and no `[hover]` read. Exit code 0, system cursor shown.
-4. Passed. The same results, no speech, hover or focus thread lines, and the settings panel has no Speech or Keyboard focus section (screenshots compared).
-
-Not checked: the magnified picture (the overlay is kept out of screen captures; the overlay window and the `[track]` lines were checked instead), whether the voice said the right word (only its length and that there was sound), speech off with a start count, fullscreen, and the reader thread, which is not on this branch (12.2c).
+None.
 
 ## Notes
 
