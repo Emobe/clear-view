@@ -601,9 +601,17 @@ fn text_unit(unit: ReadUnit) -> Option<TextUnit> {
     }
 }
 
-/// Where a word is on the screen: its first line's rectangle. `None` when it is out of view.
+/// Where a word is on the screen: the first rectangle that shows some of it. `None` when it is out
+/// of view.
+///
+/// Brave gives none for a range that starts where a link or bold text does, however often it is
+/// asked, but does for the Word unit there. No text is read for this.
 pub(super) fn word_rect(word: &Range) -> Outcome<Option<ScreenRect>> {
-    Ok(timed(|| bounding_rects(word))?.first().copied())
+    if let Some(rect) = map::shown_rect(&timed(|| bounding_rects(word))?) {
+        return Ok(Some(rect));
+    }
+    let unit = expanded(word, TextUnit_Word)?;
+    Ok(map::shown_rect(&timed(|| bounding_rects(&unit))?))
 }
 
 /// The first place `text` is found in `range`, compared exactly. It gives a range and no text.

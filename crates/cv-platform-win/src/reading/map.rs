@@ -273,6 +273,17 @@ impl Voice {
     }
 }
 
+/// A rectangle narrower or lower than this, in pixels, shows nothing of a word. Brave gives a first
+/// word of a wrapped line one of 1 pixel at the end of the line above; Notepad and Brave give a
+/// line cut off by the window's edge what is left of it, from 1 pixel up.
+const SHOWN_WIDTH_MIN: u32 = 2;
+const SHOWN_HEIGHT_MIN: u32 = 6;
+
+/// The first of a word's rectangles that shows some of it.
+pub(super) fn shown_rect(rects: &[ScreenRect]) -> Option<ScreenRect> {
+    rects.iter().copied().find(|r| r.width >= SHOWN_WIDTH_MIN && r.height >= SHOWN_HEIGHT_MIN)
+}
+
 /// How the app is scrolled to a word (ADR 0032).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum ScrollBy {
@@ -648,6 +659,30 @@ mod tests {
         voice.heard(3, 3, ReadProgress::Started(1));
         voice.heard(3, 3, ReadProgress::CutOff);
         assert_eq!(voice.take(), None);
+    }
+
+    fn rect(left: i32, top: i32, width: u32, height: u32) -> ScreenRect {
+        ScreenRect { left, top, width, height }
+    }
+
+    #[test]
+    fn a_wrapped_word_is_on_its_own_line_and_not_at_the_end_of_the_one_above() {
+        // "enlarged" on Wikipedia in Brave, 2026-12-22.
+        let rects = [rect(1222, 887, 1, 18), rect(572, 913, 62, 18)];
+        assert_eq!(shown_rect(&rects), Some(rects[1]));
+        // A word split over two lines is at its first part.
+        let rects = [rect(767, 991, 47, 18), rect(572, 1017, 20, 18)];
+        assert_eq!(shown_rect(&rects), Some(rects[0]));
+        // A narrow letter in small text is still a word.
+        assert_eq!(shown_rect(&[rect(10, 10, 2, 9)]), Some(rect(10, 10, 2, 9)));
+    }
+
+    #[test]
+    fn a_line_cut_off_by_the_window_edge_is_out_of_view() {
+        // The last line in Notepad and in Brave, 2026-12-22.
+        assert_eq!(shown_rect(&[rect(122, 1261, 72, 1)]), None);
+        assert_eq!(shown_rect(&[rect(600, 1183, 40, 3)]), None);
+        assert_eq!(shown_rect(&[]), None);
     }
 
     #[test]
