@@ -1,7 +1,7 @@
 # Next
 
-State: blocked-on-adr
-Item: B-013 Reading and stepping speak the bullets of a password field that is a paragraph of its own (blocks). It needs an ADR first: a stricter range guard adds to ADR 0024 and touches Invariant 9.
+State: in-progress
+Item: B-013 Reading and stepping speak the bullets of a password field that is a paragraph of its own (blocks).
 Branch: fix/B-013-password-paragraph
 ADR: 0031 (Accepted)
 Last approved: 12.3b, step/12.3b-reading-steps, 2026-12-22
