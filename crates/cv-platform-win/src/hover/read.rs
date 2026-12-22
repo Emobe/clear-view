@@ -378,8 +378,12 @@ fn guarded(element: &IUIAutomationElement) -> Guarded {
 }
 
 /// The cached bounding rectangle; `None` when not there or empty.
-fn cached_rect(element: &IUIAutomationElement) -> Option<ScreenRect> {
-    let RECT { left, top, right, bottom } = unsafe { element.CachedBoundingRectangle() }.ok()?;
+pub(crate) fn cached_rect(element: &IUIAutomationElement) -> Option<ScreenRect> {
+    screen_rect(unsafe { element.CachedBoundingRectangle() }.ok()?)
+}
+
+/// `None` when it is empty.
+pub(crate) fn screen_rect(RECT { left, top, right, bottom }: RECT) -> Option<ScreenRect> {
     (right > left && bottom > top).then(|| ScreenRect {
         left,
         top,

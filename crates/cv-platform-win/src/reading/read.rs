@@ -5,11 +5,15 @@
 //! `Reader::guarded_text_to` is the only place that calls `GetText`, and only after the range guard
 //! (ADR 0031) allowed the range. Nothing here moves the app's caret or selection.
 
-use cv_core::{ReadUnit, ScreenRect, WordSpan};
+use std::{ffi::c_void, time::Instant};
+
+use cv_core::{ReadUnit, ScreenPoint, ScreenRect, WordSpan};
 use cv_core::reading::{ChunkEnd, SentenceStep, StepFrom, clean, is_blank, sentence_start, sentence_step};
 use windows::{
     Win32::{
-        Foundation::POINT,
+        Foundation::{HWND, POINT, RECT},
+        Graphics::Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow},
+        System::Variant::VT_R8,
         UI::{
             Accessibility::{
                 IUIAutomation, IUIAutomationCacheRequest, IUIAutomationCondition, IUIAutomationElement,
@@ -19,20 +23,25 @@ use windows::{
                 TextUnit_Character, TextUnit_Line, TextUnit_Paragraph, TextUnit_Word,
                 UIA_BoundingRectanglePropertyId, UIA_ControlTypePropertyId, UIA_DocumentControlTypeId,
                 UIA_EditControlTypeId, UIA_IsPasswordPropertyId, UIA_ProcessIdPropertyId,
-                UIA_RuntimeIdPropertyId, UIA_ScrollItemPatternId, UIA_TextPattern2Id, UIA_TextPatternId,
+                UIA_RuntimeIdPropertyId, UIA_ScrollItemPatternId, UIA_ScrollVerticalScrollPercentPropertyId,
+                UIA_TextPattern2Id, UIA_TextPatternId,
             },
-            WindowsAndMessaging::GetPhysicalCursorPos,
+            WindowsAndMessaging::{GetPhysicalCursorPos, GetWindowRect},
         },
     },
     core::{BOOL, BSTR, Interface, Result},
 };
 
+use super::log;
 use super::map::{
     self, CHUNK_LINES, NotReady, READ_CHUNK_MAX, READ_WALK, START_ORDER, STEP_PARAGRAPH_MAX, Seen, StartAt,
     ScrollBy, Take, WalkEnd, Walked, WordBy, scroll_by, utf16_head, utf16_len, utf16_part,
 };
+use super::page::{self, OnScreen, PAGE_START_MAX, PageEnd, Scrolled};
 use crate::{
-    hover::read::{Failed, bounding_rects, cached_password, runtime_id, timed, timed_opt},
+    hover::read::{
+        Failed, bounding_rects, cached_password, cached_rect, runtime_id, screen_rect, timed, timed_opt,
+    },
     range_guard::{TextElement, Tools, guard, rules::range_allowed},
 };
 
@@ -218,12 +227,14 @@ impl Reader {
         Ok(not_ready.map_or(Found::Nothing, Found::NotReady))
     }
 
-    /// Where reading starts: the beginning of the sentence at the first start point there is.
-    pub(super) fn start(&self, holder: &Holder) -> Outcome<(StartAt, Range)> {
+    /// Where reading starts: the beginning of the sentence at the first start point there is. `window`
+    /// is the foreground window.
+    pub(super) fn start(&self, holder: &Holder, window: isize) -> Outcome<(StartAt, Range)> {
         for from in START_ORDER {
             let point = match from {
                 StartAt::Caret => caret(holder)?,
                 StartAt::Pointer => soft(at_pointer(holder))?,
+                StartAt::Page => soft(page_start(holder, window))?,
                 StartAt::Visible => soft(first_visible(holder))?,
                 StartAt::Document => Some(collapsed(&holder.document, START)?),
             };
@@ -704,6 +715,64 @@ fn at_pointer(holder: &Holder) -> Outcome<Option<Range>> {
         Some(range) => collapsed(&range, START).map(Some),
         None => Ok(None),
     }
+}
+
+/// Text in the visible part of a scrolled page, or the top of a page that is not scrolled (ADR 0036).
+/// `None` when the document does not say how far it is scrolled, or no point gives a place. Only
+/// places and rectangles are asked for, no text.
+fn page_start(holder: &Holder, window: isize) -> Outcome<Option<Range>> {
+    if unsafe { holder.element.CachedControlType() }.ok() != Some(UIA_DocumentControlTypeId) {
+        return Ok(None);
+    }
+    let began = Instant::now();
+    let percent = soft(scroll_percent(holder))?;
+    let (end, place) = match page::scrolled(percent) {
+        Scrolled::Unknown => (PageEnd::None, None),
+        Scrolled::Top => (PageEnd::Top, Some(collapsed(&holder.document, START)?)),
+        Scrolled::Yes => match page_box(holder, window) {
+            Some(shown) => page::search(
+                &page::page_points(shown),
+                || began.elapsed() < PAGE_START_MAX,
+                |point| soft(at_page_point(holder, point, shown)),
+            )?,
+            None => (PageEnd::None, None),
+        },
+    };
+    log(|| page::page_line(percent, end, began.elapsed()));
+    Ok(place)
+}
+
+/// How far down the document is scrolled. `None` when it does not say: the default is not taken, because
+/// it is 0, the same as at the top.
+fn scroll_percent(holder: &Holder) -> Outcome<Option<f64>> {
+    let value = timed(|| unsafe {
+        holder.element.GetCurrentPropertyValueEx(UIA_ScrollVerticalScrollPercentPropertyId, true)
+    })?;
+    Ok((value.vt() == VT_R8).then(|| unsafe { value.Anonymous.Anonymous.Anonymous.dblVal }))
+}
+
+/// The part of the document on the screen.
+fn page_box(holder: &Holder, window: isize) -> Option<ScreenRect> {
+    let hwnd = HWND(window as *mut c_void);
+    let mut rect = RECT::default();
+    unsafe { GetWindowRect(hwnd, &mut rect) }.ok()?;
+    let mut monitor = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+    unsafe { GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &mut monitor) }.ok().ok()?;
+    page::visible_box(cached_rect(&holder.element)?, screen_rect(rect)?, screen_rect(monitor.rcMonitor)?)
+}
+
+/// The text nearest `point`, and whether its line is in `shown`. `None` when it is not in the document,
+/// as in another frame.
+fn at_page_point(holder: &Holder, point: ScreenPoint, shown: ScreenRect) -> Outcome<Option<(Range, OnScreen)>> {
+    let pt = POINT { x: point.x, y: point.y };
+    let Some(range) = timed_opt(|| unsafe { holder.pattern.RangeFromPoint(pt) })? else { return Ok(None) };
+    let at = collapsed(&range, START)?;
+    if order(&at, START, &holder.document, START)? < 0 || order(&at, START, &holder.document, END)? > 0 {
+        return Ok(None);
+    }
+    let line = expanded(&at, TextUnit_Line)?;
+    let rects = timed(|| bounding_rects(&line))?;
+    Ok(Some((at, page::on_screen(&rects, shown))))
 }
 
 /// The start of the first visible range. An empty one means that no text is visible.
