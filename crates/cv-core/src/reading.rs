@@ -21,6 +21,8 @@ use crate::events::{HiddenText, ReadNote, ReadProgress};
 
 /// The longest sentence handed out, in UTF-16 units; a longer one is cut at a space.
 pub const READ_SENTENCE_MAX: usize = 400;
+/// The longest text read from the app at once, and the longest step spoken, in UTF-16 units.
+pub const READ_CHUNK_MAX: usize = 2000;
 /// This many blank chunks in a row end the session.
 pub const READ_BLANK_MAX: u32 = 200;
 
@@ -69,6 +71,11 @@ pub fn clean(text: &str) -> String {
     text.chars().map(|c| if c.is_control() || c == '\u{FFFC}' { ' ' } else { c }).collect()
 }
 
+/// Whether `text` has nothing to say once it is [`clean`]. A step passes over such a unit.
+pub fn is_blank(text: &str) -> bool {
+    clean(text).trim().is_empty()
+}
+
 /// The sentences of `text` as UTF-16 ranges, in order, without the space around them. Blank text
 /// has none.
 ///
@@ -85,11 +92,82 @@ pub fn sentences(text: &str) -> Vec<Range<usize>> {
 /// two sentences is in the next. After the last sentence it is `at` itself: nothing is left.
 pub fn sentence_start(text: &str, at: usize) -> usize {
     let found = sentences(text);
-    let holds = |i: usize| {
+    sentence_holding(&found, at).map_or(at, |i| found[i].start)
+}
+
+/// One press of a step key (ADR 0029).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReadStep {
+    Next,
+    Previous,
+}
+
+/// How many units the waiting `steps` move by together, forward if positive: they are done as one,
+/// and only the unit they end at is spoken. With `opening` there was no session, so the first press
+/// opens one and speaks the unit at the start point without moving.
+pub fn waiting_moves(steps: &[ReadStep], opening: bool) -> i32 {
+    let by = |step: &ReadStep| match step {
+        ReadStep::Next => 1,
+        ReadStep::Previous => -1,
+    };
+    steps.iter().skip(usize::from(opening)).map(by).sum()
+}
+
+/// Where [`sentence_step`] starts from in a paragraph.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StepFrom {
+    /// The sentence holding this UTF-16 offset.
+    At(usize),
+    /// Before the first sentence: the steps come from the paragraph before.
+    Before,
+    /// After the last sentence: the steps come from the paragraph after.
+    After,
+}
+
+/// Where a sentence step ends.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SentenceStep {
+    /// This sentence of the paragraph, as a UTF-16 range.
+    Sentence(Range<usize>),
+    /// Outside the paragraph, with this many steps left: positive goes on in the next one from
+    /// [`StepFrom::Before`], negative in the one before from [`StepFrom::After`]. 0 only when no
+    /// step was asked for and the paragraph is blank.
+    Beyond(i32),
+}
+
+/// Moves by `steps` sentences in the paragraph `text` (ADR 0029). A blank paragraph uses up no
+/// step. Which sentence holds an offset is as for [`sentence_start`]; after the last sentence, the
+/// next one is in the next paragraph and the one before is the last.
+pub fn sentence_step(text: &str, from: StepFrom, steps: i32) -> SentenceStep {
+    let found = sentences(text);
+    let count = found.len() as i32;
+    let start = match from {
+        StepFrom::Before => -1,
+        StepFrom::After => count,
+        StepFrom::At(at) => match sentence_holding(&found, at) {
+            Some(i) => i as i32,
+            None if steps < 0 => count,
+            None => count - 1,
+        },
+    };
+    let target = start.saturating_add(steps);
+    if let Some(sentence) = usize::try_from(target).ok().and_then(|i| found.get(i)) {
+        SentenceStep::Sentence(sentence.clone())
+    } else if steps > 0 {
+        SentenceStep::Beyond(target - count + 1)
+    } else if steps < 0 {
+        SentenceStep::Beyond(target)
+    } else {
+        SentenceStep::Beyond(0)
+    }
+}
+
+/// The index of the sentence holding `at`. `None` after the last one.
+fn sentence_holding(found: &[Range<usize>], at: usize) -> Option<usize> {
+    (0..found.len()).find(|&i| {
         let s = &found[i];
         at < s.end || at == s.end && found.get(i + 1).is_none_or(|next| next.start != at)
-    };
-    (0..found.len()).find(|&i| holds(i)).map_or(at, |i| found[i].start)
+    })
 }
 
 /// The characters of a text with their UTF-16 offsets.
@@ -281,7 +359,9 @@ pub enum Press {
     Pause,
     /// The silence just before this press already paused reading. Do nothing.
     Stay,
-    /// Check that the document is as it was, then call [`Session::resume`] and read from here.
+    /// Check that the document is as it was, then call [`Session::resume`] and read from here. After
+    /// a step that is where its unit starts ([`Session::stepped`]): read from the start of the
+    /// sentence holding it.
     Resume(Place),
 }
 
@@ -377,6 +457,8 @@ pub struct Session {
     next_index: u32,
     started: Option<u32>,
     finished: Option<u32>,
+    /// The unit the last step spoke. While set, the session has no text of its own.
+    stepped: Option<Place>,
 }
 
 impl Session {
@@ -414,6 +496,31 @@ impl Session {
     pub fn silence(&mut self) {
         self.interrupted = self.mode == Mode::Reading;
         self.pause();
+    }
+
+    /// A step key (ADR 0029). Pauses reading, and forgets the silence its own Ctrl made, so the read
+    /// key goes on from here instead of being taken as a pause.
+    ///
+    /// Returns the place to step from: the sentence that was speaking, or the unit the last step
+    /// spoke. `None` when there is no place: find a start point and speak the unit there without
+    /// moving. The caller does the same when the document is not as it was ([`Unchanged`]).
+    pub fn step_key(&mut self) -> Option<Place> {
+        self.interrupted = false;
+        self.pause();
+        if self.mode == Mode::Paused { self.place() } else { None }
+    }
+
+    /// A step ended at a unit, spoken or refused. It opens a new session, which is paused there, so
+    /// a late report about the old one changes nothing. Returns the session's number and the place
+    /// that [`step_key`](Self::step_key) and [`press`](Self::press) give from now on: the caller
+    /// keeps the unit's start under its chunk number.
+    pub fn stepped(&mut self) -> (u32, Place) {
+        self.open();
+        self.mode = Mode::Paused;
+        let place = Place { chunk: self.next_chunk, offset: 0 };
+        self.next_chunk = self.next_chunk.wrapping_add(1);
+        self.stepped = Some(place);
+        (self.id, place)
     }
 
     /// Stops handing out sentences and keeps the place, for example when another window came to
@@ -458,7 +565,7 @@ impl Session {
             return number;
         }
         let text = clean(text);
-        if text.trim().is_empty() {
+        if is_blank(&text) {
             self.blank += 1;
         } else {
             self.blank = 0;
@@ -562,7 +669,8 @@ impl Session {
             && self.finished == self.last_out()
     }
 
-    /// Where reading goes on: the sentence speaking, or the next one between two sentences.
+    /// Where reading goes on: the sentence speaking, or the next one between two sentences, or the
+    /// unit of the last step.
     fn place(&self) -> Option<Place> {
         let handed_out = self.out.iter().map(|&(_, place)| place);
         let ready = self.ready.iter().filter_map(|r| match r {
@@ -570,7 +678,7 @@ impl Session {
             Ready::Skipped => None,
         });
         // `out` holds only unfinished sentences, so its first is the one speaking.
-        handed_out.chain(ready).next().or_else(|| self.held.place(0))
+        self.stepped.or_else(|| handed_out.chain(ready).next()).or_else(|| self.held.place(0))
     }
 
     fn take_held(&mut self, complete: bool) {
@@ -730,6 +838,93 @@ mod tests {
         for (i, unit) in ReadUnit::ALL.into_iter().enumerate() {
             assert_eq!(unit.next(), ReadUnit::ALL[(i + 1) % 4]);
         }
+    }
+
+    #[test]
+    fn waiting_steps_add_up() {
+        use ReadStep::{Next, Previous};
+        assert_eq!(waiting_moves(&[Next], false), 1);
+        assert_eq!(waiting_moves(&[Previous], false), -1);
+        assert_eq!(waiting_moves(&[Next, Next, Next], false), 3);
+        assert_eq!(waiting_moves(&[Previous, Previous, Next], false), -1);
+        assert_eq!(waiting_moves(&[Next, Previous], false), 0);
+        assert_eq!(waiting_moves(&[], false), 0);
+    }
+
+    #[test]
+    fn the_step_that_opens_does_not_move() {
+        use ReadStep::{Next, Previous};
+        assert_eq!(waiting_moves(&[Next], true), 0);
+        assert_eq!(waiting_moves(&[Previous], true), 0);
+        assert_eq!(waiting_moves(&[Previous, Next, Next], true), 2);
+        assert_eq!(waiting_moves(&[], true), 0);
+    }
+
+    /// The sentence a step ends at, or the steps left.
+    fn stepped_to(text: &str, from: StepFrom, steps: i32) -> Result<&str, i32> {
+        match sentence_step(text, from, steps) {
+            SentenceStep::Sentence(range) => Ok(utf16_slice(text, range)),
+            SentenceStep::Beyond(left) => Err(left),
+        }
+    }
+
+    #[test]
+    fn sentence_step_inside_a_paragraph() {
+        let text = "💣 one. Two.  Three.";
+        let at = StepFrom::At;
+        assert_eq!(stepped_to(text, at(0), 1), Ok("Two."));
+        assert_eq!(stepped_to(text, at(0), 2), Ok("Three."));
+        assert_eq!(stepped_to(text, at(0), 0), Ok("💣 one."), "no move: the one holding the position");
+        assert_eq!(stepped_to(text, at(14), -1), Ok("Two."));
+        assert_eq!(stepped_to(text, at(14), -2), Ok("💣 one."));
+        // From inside a sentence, as after a word step.
+        assert_eq!(stepped_to(text, at(10), 1), Ok("Three."));
+        assert_eq!(stepped_to(text, at(10), -1), Ok("💣 one."));
+        assert_eq!(stepped_to(text, at(10), 0), Ok("Two."));
+    }
+
+    #[test]
+    fn sentence_step_past_both_edges() {
+        let text = "One. Two. ";
+        let at = StepFrom::At;
+        assert_eq!(stepped_to(text, at(5), 1), Err(1));
+        assert_eq!(stepped_to(text, at(0), 4), Err(3));
+        assert_eq!(stepped_to(text, at(0), -1), Err(-1));
+        assert_eq!(stepped_to(text, at(5), -3), Err(-2));
+        // In the space after the last sentence.
+        assert_eq!(stepped_to(text, at(10), 1), Err(1));
+        assert_eq!(stepped_to(text, at(10), -1), Ok("Two."));
+        assert_eq!(stepped_to(text, at(10), 0), Ok("Two."));
+    }
+
+    #[test]
+    fn sentence_step_enters_a_neighbour() {
+        let text = "One. Two. Three.";
+        assert_eq!(stepped_to(text, StepFrom::Before, 1), Ok("One."));
+        assert_eq!(stepped_to(text, StepFrom::Before, 3), Ok("Three."));
+        assert_eq!(stepped_to(text, StepFrom::Before, 5), Err(2));
+        assert_eq!(stepped_to(text, StepFrom::After, -1), Ok("Three."));
+        assert_eq!(stepped_to(text, StepFrom::After, -3), Ok("One."));
+        assert_eq!(stepped_to(text, StepFrom::After, -5), Err(-2));
+    }
+
+    #[test]
+    fn sentence_step_over_a_blank_paragraph() {
+        for text in ["", "\r", "  \r\n"] {
+            assert_eq!(stepped_to(text, StepFrom::Before, 2), Err(2), "{text:?}");
+            assert_eq!(stepped_to(text, StepFrom::After, -2), Err(-2), "{text:?}");
+            assert_eq!(stepped_to(text, StepFrom::At(0), 1), Err(1), "{text:?}");
+            assert_eq!(stepped_to(text, StepFrom::At(0), -1), Err(-1), "{text:?}");
+            assert_eq!(stepped_to(text, StepFrom::At(0), 0), Err(0), "{text:?}");
+        }
+    }
+
+    #[test]
+    fn blank_units_are_told() {
+        for text in ["", " ", "\r\n", "\u{FFFC}", "\t\u{A0}\0"] {
+            assert!(is_blank(text), "{text:?}");
+        }
+        assert!(!is_blank(" . "));
     }
 
     // ── Session ──
@@ -1059,6 +1254,80 @@ mod tests {
         assert_eq!(say(&mut s).session, 2);
         s.progress(1, ReadProgress::Started(0));
         assert_eq!(s.step(), Step::Wait);
+    }
+
+    #[test]
+    fn a_step_pauses_and_clears_the_silence() {
+        // Nothing open: there is no place, and the press after it still starts.
+        let mut s = Session::new();
+        s.silence();
+        assert_eq!(s.step_key(), None);
+        assert_eq!(s.press(), Press::Start);
+        // Reading, with the chord's own Ctrl or without it (the modifiers stayed down).
+        for ctrl in [true, false] {
+            let mut s = reading("One. Two. Three.");
+            speak(&mut s, "One.", false);
+            speak(&mut s, "Two.", false);
+            finish(&mut s, 0);
+            if ctrl {
+                s.silence();
+            }
+            assert_eq!(s.step_key(), Some(Place { chunk: 0, offset: 5 }), "Ctrl {ctrl}");
+            assert!(!s.is_reading());
+            assert_eq!(s.step(), Step::Wait);
+            // The step failed, say: R goes on at the same place and is not taken as a pause.
+            assert_eq!(s.press(), Press::Resume(Place { chunk: 0, offset: 5 }));
+        }
+        // Reading, but no text yet: no place.
+        let mut s = opened();
+        assert_eq!(s.step_key(), None);
+    }
+
+    #[test]
+    fn read_key_after_a_step_resumes_there() {
+        let mut s = reading("One. Two.");
+        speak(&mut s, "One.", false);
+        s.silence();
+        s.step_key();
+        let (session, first) = s.stepped();
+        assert_eq!((session, first), (2, Place { chunk: 1, offset: 0 }));
+        assert!(!s.is_reading());
+        assert_eq!(s.step(), Step::Wait);
+        // The next step goes on from there.
+        s.silence();
+        assert_eq!(s.step_key(), Some(first));
+        let (session, second) = s.stepped();
+        assert_eq!((session, second), (3, Place { chunk: 2, offset: 0 }));
+        // R, with its own Ctrl.
+        s.silence();
+        assert_eq!(s.press(), Press::Resume(second));
+        assert_eq!(s.resume(SAME), Some(4));
+        let chunk = s.chunk("Two.", ChunkEnd::Document);
+        assert_eq!(chunk, 3, "chunk numbers go on");
+        assert_eq!(speak(&mut s, "Two.", true).place, Place { chunk, offset: 0 });
+        s.pause();
+        assert_eq!(s.press(), Press::Resume(Place { chunk, offset: 0 }), "the step's place is gone");
+        // The same when the step opened the session.
+        let mut s = Session::new();
+        assert_eq!(s.step_key(), None);
+        let (_, place) = s.stepped();
+        assert_eq!(s.press(), Press::Resume(place));
+        // Speech off ends it.
+        s.stop();
+        assert_eq!(s.step_key(), None);
+    }
+
+    #[test]
+    fn late_reports_after_a_step_are_ignored() {
+        let mut s = reading("One.");
+        speak(&mut s, "One.", true);
+        s.step_key();
+        let (_, place) = s.stepped();
+        finish(&mut s, 0);
+        for state in [ReadProgress::Finished(0), ReadProgress::Started(0), ReadProgress::CutOff] {
+            s.progress(1, state);
+        }
+        assert_eq!(s.step_key(), Some(place));
     }
 
     #[test]
