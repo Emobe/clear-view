@@ -108,17 +108,30 @@ impl Unit {
     pub(super) fn start(&self) -> Outcome<Range> {
         collapsed(&self.range, START)
     }
+
+    /// The unit as something to find its words in (ADR 0034). `start` is its [`start`](Self::start).
+    pub(super) fn trace(&self, start: &Range) -> Trace {
+        Trace { sentence: self.range.clone(), after: start.clone(), scrolled: None }
+    }
 }
 
-/// A sentence being spoken, as a place in the document, to find its words in (ADR 0030).
+/// A sentence or the unit of a step being spoken, as a place in the document, to find its words in (ADR 0030).
 pub(super) struct Trace {
     /// From its start, one Character for each UTF-16 unit. The end is wrong where the app counts
     /// otherwise, so a word is checked before it is used.
     sentence: Range,
     /// The end of the last word found, as an empty range.
     after: Range,
-    /// The app was scrolled for this sentence already (ADR 0032).
-    pub(super) scrolled: bool,
+    /// The sentence the app was scrolled for last (ADR 0032), as the offset it starts at. Always 0
+    /// while reading; the unit of a step can hold several (ADR 0034).
+    pub(super) scrolled: Option<usize>,
+}
+
+impl Trace {
+    /// All of it.
+    pub(super) fn whole(&self) -> Range {
+        self.sentence.clone()
+    }
 }
 
 /// Where reading is in the document.
@@ -496,7 +509,7 @@ impl Reader {
         };
         let range = collapsed(&start, START)?;
         timed(|| unsafe { range.MoveEndpointByUnit(END, TextUnit_Character, utf16_len(sentence) as i32) })?;
-        Ok(Some(Trace { sentence: range, after: start, scrolled: false }))
+        Ok(Some(Trace { sentence: range, after: start, scrolled: None }))
     }
 
     /// The range of the word at `span` of `sentence`, whose place is `trace`: by Characters, else by

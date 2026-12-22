@@ -20,7 +20,8 @@
 //!   is on the screen and publishes it as `CoreEvent::ReadingWord` (ADR 0030): after the next
 //!   sentence went to speech, before the next chunk is read. A word out of view scrolls the document,
 //!   once a sentence (ADR 0032). `rect: None` follows the last rectangle when reading pauses or ends,
-//!   before any UI Automation call.
+//!   before any UI Automation call. The unit of a step is followed in the same way while it is
+//!   spoken, although the session is paused then (ADR 0034).
 //! - It changes nothing system-wide, and never moves the app's caret.
 
 mod map;
@@ -38,8 +39,8 @@ use std::{
 };
 
 use cv_core::{
-    AppId, CoreEvent, EventHub, HiddenText, ReadNote, ScreenRect, SharedState,
-    reading::{Place, Press, ReadStep, Sentence, Session, Step, Unchanged, first_word, waiting_moves},
+    AppId, CoreEvent, EventHub, HiddenText, ReadNote, ReadUnit, ScreenRect, SharedState, WordSpan,
+    reading::{Place, Press, ReadStep, Sentence, Session, Step, Unchanged, clean, first_word, step_lead, waiting_moves},
 };
 use windows::Win32::{
     System::{
@@ -54,7 +55,7 @@ use crate::{
     hover::read::Failed,
 };
 use map::{Order, StepSaid, Voice, Walked, Went, WordBy};
-use read::{Found, Holder, Position, Reader, Trace, Unit};
+use read::{Found, Holder, Position, Reader, Trace};
 
 /// How long `shutdown` waits for the thread. A call blocked in a hung app can take up to about
 /// twice the UI Automation timeout; after this the thread is left to end with the process.
@@ -192,7 +193,8 @@ struct Open {
     chunks: VecDeque<Kept>,
     /// The chunk the last sentence handed out starts in.
     last_said: Option<u32>,
-    /// The sentence being spoken and the one handed out after it, to look up their words.
+    /// The sentence being spoken and the one handed out after it, to look up their words. After a
+    /// step, its unit.
     spoken: VecDeque<Spoken>,
     /// The app's caret when reading paused. `None`: not paused, or it could not be read.
     paused_caret: Option<Option<IUIAutomationTextRange>>,
@@ -207,12 +209,19 @@ struct Kept {
     text: String,
 }
 
-/// A sentence handed to speech. No `Debug`: it holds text.
+/// A sentence or the unit of a step handed to speech. No `Debug`: it holds text.
 struct Spoken {
     index: u32,
-    place: Place,
+    what: What,
+    /// As the document has it, [`clean`].
     text: String,
     trail: Trail,
+}
+
+enum What {
+    Sentence(Place),
+    /// The unit of a step (ADR 0034). `lead`: how far into `text` the spoken text starts.
+    Unit { unit: ReadUnit, lead: u32 },
 }
 
 /// Where a sentence is in the document (ADR 0030).
@@ -277,13 +286,22 @@ impl Open {
         let index = heard.index;
         let Self { holder, chunks, spoken, .. } = self;
         let spoken = spoken.iter_mut().find(|s| s.index == index)?;
-        let span = heard.span.or_else(|| first_word(&spoken.text))?;
+        let (lead, step) = match spoken.what {
+            What::Sentence(_) => (0, None),
+            What::Unit { unit, lead } => (lead, Some(unit)),
+        };
+        let span = match heard.span {
+            Some(span) => WordSpan { start: span.start + lead, ..span },
+            None => first_word(&spoken.text)?,
+        };
         let said = |by, rect| log(|| map::word_line(session, index, span, by, rect, began.elapsed()));
 
-        if matches!(spoken.trail, Trail::New) {
+        // The unit of a step is where it was read; only a sentence has to be found again.
+        if let (Trail::New, What::Sentence(place)) = (&spoken.trail, &spoken.what) {
+            let place = *place;
             spoken.trail = Trail::Lost;
-            let chunk = chunks.iter().find(|c| c.number == spoken.place.chunk)?;
-            let before = map::utf16_head(&chunk.text, spoken.place.offset);
+            let chunk = chunks.iter().find(|c| c.number == place.chunk)?;
+            let before = map::utf16_head(&chunk.text, place.offset);
             match reader.trace(holder, &chunk.start, before, &spoken.text) {
                 Ok(Some(trace)) => spoken.trail = Trail::At(trace),
                 Ok(None) => said(WordBy::NoSentence, None),
@@ -292,7 +310,13 @@ impl Open {
         }
         let Trail::At(trace) = &mut spoken.trail else { return None };
 
-        let found = reader.word(holder, trace, &spoken.text, span).and_then(|(by, word)| {
+        // The text of a Word step is not looked at again: all of the unit is the word.
+        let word = if step == Some(ReadUnit::Word) {
+            Ok((WordBy::Unit, Some(trace.whole())))
+        } else {
+            reader.word(holder, trace, &spoken.text, span)
+        };
+        let found = word.and_then(|(by, word)| {
             let rect = word.as_ref().map(read::word_rect).transpose()?.flatten();
             Ok((by, word, rect))
         });
@@ -300,7 +324,8 @@ impl Open {
             Ok(found) => found,
             Err(Failed { hung }) => {
                 said(WordBy::Call(Went::failed(hung)), None);
-                if hung {
+                // A step gives up at any failure (ADR 0034), a sentence only when the app hangs.
+                if hung || step.is_some() {
                     spoken.trail = Trail::Lost;
                 }
                 return None;
@@ -308,12 +333,13 @@ impl Open {
         };
         said(by, rect);
         let word = word?;
-        if !map::may_scroll(rect.is_some(), trace.scrolled) {
+        let sentence = if step.is_some() { map::scrolls_for(&spoken.text, span.start) } else { 0 };
+        if !map::may_scroll(rect.is_some(), trace.scrolled == Some(sentence)) {
             return rect;
         }
 
         // Whatever happens next, this sentence scrolls no more.
-        trace.scrolled = true;
+        trace.scrolled = Some(sentence);
         let scrolling = Instant::now();
         let (by, done) = reader.scroll_to(holder, &word);
         let rect = done.and_then(|()| read::word_rect(&word));
@@ -370,6 +396,7 @@ impl ReaderThread {
             if self.open.is_some() && !self.speech_on() {
                 log(|| "[read] speech is off: ended".into());
                 self.session.stop();
+                self.voice.end_step();
                 self.open = None;
             }
             for event in events {
@@ -378,7 +405,7 @@ impl ReaderThread {
                     self.voice.heard(self.session.id(), session, state);
                 }
             }
-            if !self.session.is_reading() || !self.follows() {
+            if !self.is_spoken() || !self.follows() {
                 self.clear_word();
             }
             let step = self.session.step();
@@ -413,7 +440,16 @@ impl ReaderThread {
         state.enabled && state.tts_read_follow
     }
 
+    /// Whether something of the document is being spoken: reading goes on, or a step is not done.
+    fn is_spoken(&self) -> bool {
+        self.session.is_reading() || self.voice.is_step()
+    }
+
     fn order(&mut self, order: Order) {
+        // Every key ends the step being spoken. Said before any UI Automation call (ADR 0033).
+        if self.voice.end_step() {
+            self.clear_word();
+        }
         match order {
             Order::Silence => self.pausing(Session::silence),
             Order::Toggle(_) | Order::Steps(..) if !self.speech_on() => {}
@@ -470,7 +506,7 @@ impl ReaderThread {
     /// when no word was waiting.
     fn follow(&mut self) -> bool {
         let Some(heard) = self.voice.take() else { return false };
-        if !self.session.is_reading() || !self.follows() {
+        if !self.is_spoken() || !self.follows() {
             return true;
         }
         let (Some(reader), Some(open)) = (&self.reader, &mut self.open) else { return true };
@@ -645,10 +681,21 @@ impl ReaderThread {
         };
         let start = reached.start().map_err(failed_note)?;
         let (session, place) = self.session.stepped();
-        let open = Open::stepped(at, &front, holder, start, place);
+        let trace = reached.trace(&start);
+        let mut open = Open::stepped(at, &front, holder, start, place);
         let app = open.app.clone();
+        let text = reached.text.filter(|_| note.is_none());
+        if let Some(text) = &text {
+            open.spoken.push_back(Spoken {
+                index: 0,
+                what: What::Unit { unit, lead: step_lead(text) as u32 },
+                text: clean(text),
+                trail: Trail::At(trace),
+            });
+            self.voice.begin_step();
+        }
         self.open = Some(open);
-        if let (None, Unit { text: Some(text), .. }) = (note, reached) {
+        if let Some(text) = text {
             self.hub.publish(CoreEvent::ReadingStep { at, app, session, unit, text: HiddenText(text) });
         }
         Ok(note)
@@ -659,7 +706,12 @@ impl ReaderThread {
         let Some(open) = &mut self.open else { return };
         open.said(place);
         log(|| map::sentence_line(session, index, text.as_str().chars().count(), last));
-        open.spoken.push_back(Spoken { index, place, text: text.as_str().to_string(), trail: Trail::New });
+        open.spoken.push_back(Spoken {
+            index,
+            what: What::Sentence(place),
+            text: text.as_str().to_string(),
+            trail: Trail::New,
+        });
         // The one before is being spoken now: this one was asked for when it started.
         while open.spoken.len() > 2 {
             open.spoken.pop_front();
