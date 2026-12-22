@@ -1,6 +1,6 @@
 # Next
 
-State: in-progress
+State: awaiting-approval
 Item: 12.3b cv-platform-win and app: the steps, Ctrl+Alt+Shift+Left, Right and U, the panel selector.
 Branch: step/12.3b-reading-steps
 ADR: 0029 (Accepted 2026-12-21)
@@ -10,6 +10,8 @@ Integration branch: none
 
 ## Resume
 
+- 12.3b built (2026-12-22, ADR 0029). cv-platform-win `reading/`: `ReaderCommand::Step(ReadStep)`; map.rs `orders` (waiting steps gathered across each chord's own Ctrl, a read key ends the run), `walk` (the step loop), `step_line`; read.rs `Reader::step`, `next_sentence`, `locate` and `guarded_text_to` (the only `GetText`); mod.rs `steps`, `step_from`, `Open::stepped`. app: the three actions, the "Reading step" selector, `tts_read_unit` in `apply_changes`. No cv-core or cv-tts change. The UI Automation calls have no unit tests and nobody has run the app yet: the Verify list is the first run.
+- The published key lists of Word, Chrome, Edge and Windows (with Explorer) name nothing on Ctrl+Alt+Shift+Left, Right or U (their text searched 2026-12-22; not tried in the apps).
 - 12.3b plan approved 2026-12-22, with seven readings of ADR 0029: (1) a sentence step reads a paragraph of up to 20,000 UTF-16 units; in a longer one that press moves by one line; (2) the same when the sentence can't be found again by Characters; (3) 200 blank units in a row say "Nothing to read here" and the place moves there; (4) several waiting steps that meet the top or end stop at the last unit reached and say so; (5) with no session and a blank start point, either key goes forward to the first unit with text; (6) a failed call ends the session, "Program not responding" for a timeout, else "Nothing to read here"; (7) a step with our own panel in front says "Nothing to read here" and the place is lost, as with R. TESTER.md gets no speech keys here; that is 12.7's.
 - 12.3a approved by your /flow:approve 12.3a on 2026-12-22, with no notes. Merged as PR #146.
 - 12.3a Verify list run by Claude at your request on 2026-12-22 (debug builds, docked top, Hazel, a test file in Notepad): all 5 as expected. 1: all 13 chords were taken while the app ran, no registration failure. 2: R started, paused and resumed at the sentence it was in; Ctrl paused it. Right and Left did nothing but silence. 3: `tts_read_unit` went from Sentence to Paragraph, nothing spoken. 4: speech off, R did nothing, Z showed and hid the docked window, Up and Down went 7.7, 8.7, 7.7. 5: only Z, Up and Down taken, the other ten chords free, no speech controls in the panel. Exit code 0 and the system cursor shown both times. Speech was checked from the log, not heard, and nobody looked at the magnified picture. settings.json was put back.
@@ -44,7 +46,17 @@ Integration branch: none
 
 ## Verify
 
-Nothing waiting.
+Branch step/12.3b-reading-steps. In PowerShell: `$env:CV_READ_LOG=1; cargo run`, speech on. Right, Left, U and R below mean Ctrl+Alt+Shift with that key.
+
+1. Notepad, a few paragraphs with several sentences and some blank lines: U says "Step by paragraph", "word", "line", "sentence" in turn. With each unit, Right and Left speak the next and the previous one, and blank lines are passed over. The very first press speaks the unit at the start of the caret's sentence (so with Word, its first word) and doesn't move.
+2. At the top, Left says "Top of text"; at the end, Right says "End of text". The other key then moves away again.
+3. Step a few times, then R: it reads on from the start of the sentence you stepped to. While it reads, Right stops it and speaks the next unit.
+4. Hold Ctrl+Alt+Shift and press Right quickly 4 times: it ends 4 units further on, and you hear the last one.
+5. An article in Brave: all four units, both ways.
+6. A web page with a password field between paragraphs, with test text typed in it: stepping past it never speaks what was typed ("Part not read" may be heard, and the next step goes past it). With the password field focused, Right says "Password field".
+7. Panel open: U changes "Reading step" at once. Picking a unit there changes what Right and Left move by.
+8. Speech off: Right, Left and U say nothing, and the magnifier goes on and off, zooms and follows as before.
+9. `cargo run -p app --no-default-features`: no speech controls in the panel, and the magnifier works as before.
 
 ## Notes
 
