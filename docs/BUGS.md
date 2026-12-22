@@ -4,6 +4,22 @@ Recorded with /flow:bug, or by /flow:step when found outside the item being buil
 
 ## Open
 
+### B-017 Reading stops without a word at a password field in Brave
+
+Found: 2026-12-22, during 12.4b
+Severity: normal
+Area: cv-platform-win `reading/read.rs` (`make_chunk`, `chunk`), `reading/mod.rs` (`read_chunk`)
+Repro: a page in Brave with some paragraphs, then `<p><label>Pass <input type=password value="x"></label></p>`, then a list and more paragraphs. Speech on, pointer on the first paragraph, Ctrl+Alt+Shift+R. The text before the field is read, then reading ends: no "Part not read", and nothing after the field. Log: `chunk by line: REFUSED`, then `ended: a call failed or did not advance`. No password text is spoken or logged.
+Notes: The same with the magnifier off, when none of 12.4b's code runs, so it is older. The refused line is followed by a chunk that does not advance (or a call that fails; the log does not tell which), and `Session::stop` then drops the note that was waiting. Likely fix: go on from the end of the refused paragraph when the next line does not advance, and say a waiting "Part not read" before ending.
+
+### B-018 Pausing reading can send the view to the caret when the caret did not move
+
+Found: 2026-12-22, during 12.4b
+Severity: minor
+Area: cv-platform-win `caret/tracker.rs`, cv-core `tracking.rs` (ADR 0033)
+Repro (seen once in 7 pauses): Notepad, reading past the bottom of the window, scroll away with the wheel, wait until it has scrolled back, pause with Ctrl+Alt+Shift+R. The view left the words for the caret.
+Notes: The caret was published again at the same place, because msaa answered where uia had answered before, and a new source counts as a change. It came just after reading ended, so nothing held it. Likely fix: when only the source changes and the rectangle does not, the view stays; that adds to ADR 0033, so it needs an ADR first.
+
 ### B-014 The range guard allows a password of one character when the range ends at the start of the text after it
 
 Found: 2026-12-22, during B-013

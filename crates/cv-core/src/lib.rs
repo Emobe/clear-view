@@ -195,6 +195,9 @@ pub struct AppState {
     /// What the reading step keys move by (ADR 0029). Old files load `Sentence`, a placeholder
     /// until 8.3.
     pub tts_read_unit: ReadUnit,
+    /// While a document is read aloud, the view follows the word being spoken, and the reader
+    /// thread scrolls the document to it (ADR 0030, 0032). Old files load it on.
+    pub tts_read_follow: bool,
 }
 
 impl Default for AppState {
@@ -225,6 +228,7 @@ impl Default for AppState {
             tts_mouse_echo: MouseEchoMode::default(),
             tts_mouse_echo_delay_ms: 300,
             tts_read_unit: ReadUnit::default(),
+            tts_read_follow: true,
         }
     }
 }
@@ -496,6 +500,7 @@ mod tests {
             tts_mouse_echo: MouseEchoMode::Off,
             tts_mouse_echo_delay_ms: 900,
             tts_read_unit: ReadUnit::Line,
+            tts_read_follow: false,
         }
     }
 
@@ -953,6 +958,15 @@ mod tests {
             s.apply(Action::CycleReadUnit);
             assert_eq!(s, AppState { tts_read_unit: unit, ..before.clone() });
         }
+    }
+
+    #[test]
+    fn read_follow_is_on_by_default_and_saved() {
+        assert!(AppState::default().tts_read_follow);
+        let s: AppState = serde_json::from_str(r#"{"zoom": 3.0}"#).unwrap();
+        assert!(s.tts_read_follow, "an old file");
+        let json = serde_json::to_string(&AppState { tts_read_follow: false, ..AppState::default() }).unwrap();
+        assert!(!serde_json::from_str::<AppState>(&json).unwrap().tts_read_follow);
     }
 
     #[test]

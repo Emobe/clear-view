@@ -394,7 +394,7 @@ pub(crate) fn cached_password(element: &IUIAutomationElement) -> Option<bool> {
 
 /// `GetBoundingRectangles` gives doubles, four per line of text: left, top, width, height, in
 /// physical screen pixels (the process is per-monitor aware).
-fn bounding_rects(range: &IUIAutomationTextRange) -> Result<Vec<ScreenRect>> {
+pub(crate) fn bounding_rects(range: &IUIAutomationTextRange) -> Result<Vec<ScreenRect>> {
     let array = unsafe { range.GetBoundingRectangles() }?;
     if array.is_null() {
         return Ok(Vec::new());

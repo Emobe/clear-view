@@ -17,7 +17,7 @@ use std::ops::Range;
 
 use serde::{Deserialize, Serialize};
 
-use crate::events::{HiddenText, ReadNote, ReadProgress};
+use crate::events::{HiddenText, ReadNote, ReadProgress, WordSpan};
 
 /// The longest sentence handed out, in UTF-16 units; a longer one is cut at a space.
 pub const READ_SENTENCE_MAX: usize = 400;
@@ -93,6 +93,14 @@ pub fn sentences(text: &str) -> Vec<Range<usize>> {
 pub fn sentence_start(text: &str, at: usize) -> usize {
     let found = sentences(text);
     sentence_holding(&found, at).map_or(at, |i| found[i].start)
+}
+
+/// The first word of `text`: everything up to the first white space after it. `None` for blank
+/// text. The view goes there when a sentence starts, before the voice reports any word (ADR 0030).
+pub fn first_word(text: &str) -> Option<WordSpan> {
+    let word = text.split_whitespace().next()?;
+    let before: String = text.chars().take_while(|c| c.is_whitespace()).collect();
+    Some(WordSpan { start: utf16_len(&before) as u32, len: utf16_len(word) as u32 })
 }
 
 /// One press of a step key (ADR 0029).
@@ -618,7 +626,7 @@ impl Session {
                     self.stop();
                 }
             }
-            // Where the voice is inside a sentence changes nothing here (ADR 0030, roadmap 12.4b).
+            // Where the voice is inside a sentence changes nothing here (ADR 0030).
             ReadProgress::Word(..) => {}
             ReadProgress::CutOff => self.pause(),
         }
@@ -1321,7 +1329,6 @@ mod tests {
 
     #[test]
     fn a_word_does_not_change_the_session() {
-        use crate::events::WordSpan;
         let word = ReadProgress::Word(0, WordSpan { start: 0, len: 3 });
         let (mut with, mut without) = (reading("One. Two."), reading("One. Two."));
         for s in [&mut with, &mut without] {
@@ -1358,5 +1365,19 @@ mod tests {
         let step = s.step();
         assert!(matches!(step, Step::Say(_)));
         assert!(!format!("{step:?}").contains("Secret"), "{step:?}");
+    }
+
+    #[test]
+    fn first_word_skips_space() {
+        assert_eq!(first_word("  One two"), Some(WordSpan { start: 2, len: 3 }));
+        assert_eq!(first_word("One, two"), Some(WordSpan { start: 0, len: 4 }), "with its comma");
+        assert_eq!(first_word("One"), Some(WordSpan { start: 0, len: 3 }));
+        assert_eq!(first_word(" \t "), None);
+        assert_eq!(first_word(""), None);
+    }
+
+    #[test]
+    fn first_word_counts_utf16_units() {
+        assert_eq!(first_word("\u{a0}caf\u{e9}\u{1F600} b"), Some(WordSpan { start: 1, len: 6 }));
     }
 }

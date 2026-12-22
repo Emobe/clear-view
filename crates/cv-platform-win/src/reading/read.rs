@@ -5,7 +5,7 @@
 //! `Reader::guarded_text_to` is the only place that calls `GetText`, and only after the range guard
 //! (ADR 0031) allowed the range. Nothing here moves the app's caret or selection.
 
-use cv_core::ReadUnit;
+use cv_core::{ReadUnit, ScreenRect, WordSpan};
 use cv_core::reading::{ChunkEnd, SentenceStep, StepFrom, clean, is_blank, sentence_start, sentence_step};
 use windows::{
     Win32::{
@@ -13,26 +13,26 @@ use windows::{
         UI::{
             Accessibility::{
                 IUIAutomation, IUIAutomationCacheRequest, IUIAutomationCondition, IUIAutomationElement,
-                IUIAutomationTextPattern, IUIAutomationTextPattern2, IUIAutomationTextRange,
-                IUIAutomationTreeWalker, TextPatternRangeEndpoint,
+                IUIAutomationScrollItemPattern, IUIAutomationTextPattern, IUIAutomationTextPattern2,
+                IUIAutomationTextRange, IUIAutomationTextRange3, IUIAutomationTreeWalker, TextPatternRangeEndpoint,
                 TextPatternRangeEndpoint_End as END, TextPatternRangeEndpoint_Start as START, TextUnit,
                 TextUnit_Character, TextUnit_Line, TextUnit_Paragraph, TextUnit_Word,
                 UIA_BoundingRectanglePropertyId, UIA_ControlTypePropertyId, UIA_DocumentControlTypeId,
                 UIA_EditControlTypeId, UIA_IsPasswordPropertyId, UIA_ProcessIdPropertyId,
-                UIA_RuntimeIdPropertyId, UIA_TextPattern2Id, UIA_TextPatternId,
+                UIA_RuntimeIdPropertyId, UIA_ScrollItemPatternId, UIA_TextPattern2Id, UIA_TextPatternId,
             },
             WindowsAndMessaging::GetPhysicalCursorPos,
         },
     },
-    core::{BOOL, Result},
+    core::{BOOL, BSTR, Interface, Result},
 };
 
 use super::map::{
     self, CHUNK_LINES, READ_CHUNK_MAX, READ_WALK, START_ORDER, STEP_PARAGRAPH_MAX, Seen, StartAt,
-    Take, Walked, utf16_head, utf16_len,
+    ScrollBy, Take, Walked, WordBy, scroll_by, utf16_head, utf16_len, utf16_part,
 };
 use crate::{
-    hover::read::{Failed, cached_password, runtime_id, timed, timed_opt},
+    hover::read::{Failed, bounding_rects, cached_password, runtime_id, timed, timed_opt},
     range_guard::{TextElement, Tools, guard, rules::range_allowed},
 };
 
@@ -108,6 +108,17 @@ impl Unit {
     pub(super) fn start(&self) -> Outcome<Range> {
         collapsed(&self.range, START)
     }
+}
+
+/// A sentence being spoken, as a place in the document, to find its words in (ADR 0030).
+pub(super) struct Trace {
+    /// From its start, one Character for each UTF-16 unit. The end is wrong where the app counts
+    /// otherwise, so a word is checked before it is used.
+    sentence: Range,
+    /// The end of the last word found, as an empty range.
+    after: Range,
+    /// The app was scrolled for this sentence already (ADR 0032).
+    pub(super) scrolled: bool,
 }
 
 /// Where reading is in the document.
@@ -472,6 +483,89 @@ impl Reader {
         Ok(same.then_some(unit))
     }
 
+    /// Finds a sentence again that starts right after `before` in the chunk at `chunk`: by
+    /// Characters, else by its text in the rest of the paragraph. `None` when neither gives it.
+    pub(super) fn trace(&self, holder: &Holder, chunk: &Range, before: &str, sentence: &str) -> Outcome<Option<Trace>> {
+        let start = match self.forward(holder, chunk, before)? {
+            Some(start) => start,
+            None => {
+                let rest = to_end_of(chunk, &expanded(chunk, TextUnit_Paragraph)?)?;
+                let Some(found) = find_text(&rest, sentence)? else { return Ok(None) };
+                collapsed(&found, START)?
+            }
+        };
+        let range = collapsed(&start, START)?;
+        timed(|| unsafe { range.MoveEndpointByUnit(END, TextUnit_Character, utf16_len(sentence) as i32) })?;
+        Ok(Some(Trace { sentence: range, after: start, scrolled: false }))
+    }
+
+    /// The range of the word at `span` of `sentence`, whose place is `trace`: by Characters, else by
+    /// its text after the last word found. `None` when neither gives it, or it may not be read.
+    pub(super) fn word(
+        &self,
+        holder: &Holder,
+        trace: &mut Trace,
+        sentence: &str,
+        span: WordSpan,
+    ) -> Outcome<(WordBy, Option<Range>)> {
+        let (from, to) = (span.start as usize, span.start as usize + span.len as usize);
+        let expected = utf16_part(sentence, from, to);
+        let range = collapsed(&trace.sentence, START)?;
+        timed(|| unsafe { range.MoveEndpointByUnit(END, TextUnit_Character, to as i32) })?;
+        if from > 0 {
+            timed(|| unsafe { range.MoveEndpointByUnit(START, TextUnit_Character, from as i32) })?;
+        }
+        let Some(text) = self.guarded_text(holder, &range)?.0 else { return Ok((WordBy::Refused, None)) };
+        // The sentence was cleaned before it was spoken.
+        let (by, found) = if clean(&text) == expected {
+            (WordBy::Characters, range)
+        } else {
+            let rest = timed(|| unsafe { trace.sentence.Clone() })?;
+            timed(|| unsafe { rest.MoveEndpointByRange(START, &trace.after, START) })?;
+            match find_text(&rest, expected)? {
+                Some(found) => (WordBy::FindText, found),
+                None => return Ok((WordBy::Missing, None)),
+            }
+        };
+        trace.after = collapsed(&found, END)?;
+        Ok((by, Some(found)))
+    }
+
+    /// Asks the app to bring `word` into view (ADR 0032): the element around it, where there is one
+    /// smaller than the document, else the word's own range. Says which was asked, also when it
+    /// failed. The app may do it later, or not at all.
+    pub(super) fn scroll_to(&self, holder: &Holder, word: &Range) -> (ScrollBy, Outcome<()>) {
+        match self.item_around(holder, word) {
+            Ok(Some(item)) => match timed(|| unsafe { item.ScrollIntoView() }) {
+                Err(Failed { hung: false }) => {}
+                done => return (ScrollBy::Element, done),
+            },
+            Ok(None) | Err(Failed { hung: false }) => {}
+            Err(hung) => return (ScrollBy::Element, Err(hung)),
+        }
+        (ScrollBy::Range, timed(|| unsafe { word.ScrollIntoView(true) }))
+    }
+
+    /// The element around `word` as something to scroll to; `None` when the word's range is to be
+    /// scrolled to instead.
+    fn item_around(&self, holder: &Holder, word: &Range) -> Outcome<Option<IUIAutomationScrollItemPattern>> {
+        let Ok(word) = word.cast::<IUIAutomationTextRange3>() else { return Ok(None) };
+        let around = timed_opt(|| unsafe { word.GetEnclosingElementBuildCache(&self.request) })?;
+        let Some(around) = around else { return Ok(None) };
+        // Known only when both have an id.
+        let part = runtime_id(&around).is_some_and(|id| holder.id.as_ref().is_some_and(|document| *document != id));
+        if !part {
+            return Ok(None);
+        }
+        let item = soft(timed_opt(|| unsafe {
+            around.GetCurrentPatternAs::<IUIAutomationScrollItemPattern>(UIA_ScrollItemPatternId)
+        }))?;
+        Ok(match scroll_by(part, item.is_some()) {
+            ScrollBy::Element => item,
+            ScrollBy::Range => None,
+        })
+    }
+
     /// The range's text, at most one unit more than `READ_CHUNK_MAX`, so that more can be told.
     /// `None` when the guard refuses it.
     fn guarded_text(&self, holder: &Holder, range: &Range) -> Outcome<(Option<String>, Seen)> {
@@ -505,6 +599,25 @@ fn text_unit(unit: ReadUnit) -> Option<TextUnit> {
         ReadUnit::Paragraph => Some(TextUnit_Paragraph),
         ReadUnit::Sentence => None,
     }
+}
+
+/// Where a word is on the screen: the first rectangle that shows some of it. `None` when it is out
+/// of view.
+///
+/// Brave gives none for a range that starts where a link or bold text does, however often it is
+/// asked, but does for the Word unit there. No text is read for this.
+pub(super) fn word_rect(word: &Range) -> Outcome<Option<ScreenRect>> {
+    if let Some(rect) = map::shown_rect(&timed(|| bounding_rects(word))?) {
+        return Ok(Some(rect));
+    }
+    let unit = expanded(word, TextUnit_Word)?;
+    Ok(map::shown_rect(&timed(|| bounding_rects(&unit))?))
+}
+
+/// The first place `text` is found in `range`, compared exactly. It gives a range and no text.
+fn find_text(range: &Range, text: &str) -> Outcome<Option<Range>> {
+    let text = BSTR::from(text);
+    timed_opt(|| unsafe { range.FindText(&text, false, false) })
 }
 
 /// The whole unit after or before the one at the start of `range`. `None` at the document's edge,
