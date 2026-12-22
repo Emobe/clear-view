@@ -1,8 +1,8 @@
 # Next
 
-State: ready
+State: in-progress
 Item: 12.6b Reading starts at the visible part of a scrolled web page (ADR 0036).
-Branch: none
+Branch: step/12.6b-page-start
 ADR: 0036 (Accepted)
 Last approved: 12.4c, step/12.4c-follow-step, 2026-12-22
 Stacking: on
@@ -19,6 +19,7 @@ Next: /flow:step 12.6b (ADR 0036, Accepted). Its first part is measurements in `
 
 ## Notes
 
+- 12.6b plan approved in chat on 2026-12-22, **built before its measurements** (your decision; ADR 0036 puts `read_probe` first). The probe and the feature are separate commits: if ADR 0036's stop condition fires, only the feature comes out. Five readings: (1) the pure rules are in `reading/page.rs`, not map.rs, so `read_probe` shares them by `#[path]`; (2) at 0% the log says `top` and the session line says `Page`; (3) a failed rectangle call skips the point and is not weak; (4) when the 150 ms run out, a weak place already found is used; (5) the probe measures all 7 points and times the search as the app would run it.
 - 12.6a plan approved in chat on 2026-12-22, **built before its first check** (your decision: all checks wait for the full test; ADR 0035 puts the check before the code). If the check finds that no first press needs the wait, the code comes out again. Five readings of ADR 0035: (1) a call that fails without timing out during the wait ends it with "Nothing to read here"; (2) no foreground window counts as another window; (3) the first try always runs, however old the key press, and the 2 s limits only later ones; (4) one foreground reading serves both the window comparison and the search; (5) a focused Document without a Text pattern still says "Nothing to read here" at once. An empty web document said "End of text" and now says "Nothing to read here" after 2 s, by ADR 0035.
 - 12.5 plan approved in chat on 2026-12-22, with six readings of ADR 0030 and 0034: (1) words are looked up and the document scrolls while follow or the highlight is on, so follow off alone no longer stops scrolling; (2) after a scroll in a browser the mark can sit on the wrong text for about a word, or longer in a paragraph taller than the window, because sending "no word" would release the caret events ADR 0033 holds; (3) the mark goes after `READING_FOR` (10 s) without a new word; (4) the underline is just below the word's rectangle; (5) thickness does nothing for Block; (6) switching the magnifier off drops the mark, and it comes back with the next word.
 - 12.4c plan approved in chat on 2026-12-22, with four readings of ADR 0034: (1) for a Word step the queue drops words SAPI reports unasked; (2) any failed lookup, not only a timeout, ends following for that step; (3) a word still waiting from the step before is dropped when a new one starts; (4) steps use the `[read]` word line, with "whole unit" for Word. B-018 may show more often, because every finished step publishes `rect: None`; it is left alone.
