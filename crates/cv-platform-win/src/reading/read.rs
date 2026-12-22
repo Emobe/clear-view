@@ -620,11 +620,15 @@ fn text_unit(unit: ReadUnit) -> Option<TextUnit> {
 /// Brave gives none for a range that starts where a link or bold text does, however often it is
 /// asked, but does for the Word unit there. No text is read for this.
 pub(super) fn word_rect(word: &Range) -> Outcome<Option<ScreenRect>> {
-    if let Some(rect) = map::shown_rect(&timed(|| bounding_rects(word))?) {
+    if let Some(rect) = map::shown_rect(&rects(word)?) {
         return Ok(Some(rect));
     }
     let unit = expanded(word, TextUnit_Word)?;
-    Ok(map::shown_rect(&timed(|| bounding_rects(&unit))?))
+    Ok(map::shown_rect(&rects(&unit)?))
+}
+
+fn rects(range: &Range) -> Outcome<Vec<ScreenRect>> {
+    map::rects_or_none(timed(|| bounding_rects(range)))
 }
 
 /// The first place `text` is found in `range`, compared exactly. It gives a range and no text.

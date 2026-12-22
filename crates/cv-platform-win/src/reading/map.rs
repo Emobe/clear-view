@@ -11,6 +11,7 @@ use cv_core::{ReadProgress, ReadUnit, ScreenRect, WordSpan};
 use cv_core::reading::{ChunkEnd, READ_BLANK_MAX, ReadStep, clean, sentence_start, sentences};
 
 use super::ReaderCommand;
+use crate::hover::read::Failed;
 
 /// The most control-view parents looked at: from the focused element up to the document, and from
 /// a range's enclosing element up to the document. Wikipedia needed 11, more than ADR 0024's 8.
@@ -310,6 +311,16 @@ const SHOWN_HEIGHT_MIN: u32 = 6;
 /// The first of a word's rectangles that shows some of it.
 pub(super) fn shown_rect(rects: &[ScreenRect]) -> Option<ScreenRect> {
     rects.iter().copied().find(|r| r.width >= SHOWN_WIDTH_MIN && r.height >= SHOWN_HEIGHT_MIN)
+}
+
+/// A call for rectangles that failed without a timeout gave none: the word is out of view, and the app
+/// is scrolled to it. Notepad fails with E_UNEXPECTED for a word just below the window's bottom edge
+/// in a paragraph that is partly visible, where it gives an empty list for others (2026-12-22).
+pub(super) fn rects_or_none(rects: Result<Vec<ScreenRect>, Failed>) -> Result<Vec<ScreenRect>, Failed> {
+    match rects {
+        Err(Failed { hung: false }) => Ok(Vec::new()),
+        rects => rects,
+    }
 }
 
 /// How the app is scrolled to a word (ADR 0032).
@@ -782,6 +793,16 @@ mod tests {
         assert_eq!(shown_rect(&[rect(122, 1261, 72, 1)]), None);
         assert_eq!(shown_rect(&[rect(600, 1183, 40, 3)]), None);
         assert_eq!(shown_rect(&[]), None);
+    }
+
+    #[test]
+    fn rectangles_that_fail_are_out_of_view_unless_the_app_hangs() {
+        let failed = |hung| rects_or_none(Err(Failed { hung }));
+        let hidden = failed(false).ok().expect("not a failure of the lookup");
+        assert_eq!(shown_rect(&hidden), None);
+        assert!(may_scroll(false, false), "so it is scrolled to");
+        assert!(matches!(failed(true), Err(Failed { hung: true })), "a timeout still ends following");
+        assert!(rects_or_none(Ok(vec![RECT])).is_ok_and(|rects| rects == [RECT]));
     }
 
     #[test]
