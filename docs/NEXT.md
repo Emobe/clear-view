@@ -1,10 +1,10 @@
 # Next
 
-State: awaiting-approval
-Item: 12.4c The view follows a step word by word: `Part::Step` and `push_reading_step` in cv-core, cv-tts, the reader's mapping (ADR 0034).
-Branch: step/12.4c-follow-step
-ADR: 0034 (Accepted)
-Last approved: 12.4b, step/12.4b-follow-word, 2026-12-22
+State: ready
+Item: 12.5 Highlight the spoken word in the magnified view, with colour and shape settings (ADR 0030).
+Branch: none
+ADR: 0030 (Accepted), 0034 for steps (Accepted)
+Last approved: 12.4c, step/12.4c-follow-step, 2026-12-22
 Stacking: off
 Integration branch: none
 
@@ -19,6 +19,7 @@ Integration branch: none
 
 ## Resume
 
+- 12.4c approved by your /flow:approve 12.4c on 2026-12-22, with no notes and no test results of your own given. PR #152 not merged yet. Next is 12.5: ADR 0030 "Highlight" covers it (the shader, the 144-byte uniforms, the settings, the panel), and ADR 0034 adds two Verify points: the mark goes when a step has been spoken, and on Ctrl. B-017 (normal) and B-018 (minor) are open; neither blocks.
 - **12.4c fix added on 2026-12-22 with the owner's yes, and run by Claude at their request the same day: Verify 4 and 9 pass in Notepad** (the committed code, 10x fullscreen, judged from the log). A 1979-unit paragraph by step: followed to its last word, 3 scrolls, 390 of 390 rectangles inside the view, the mouse took the view and a word took it back. Read with Ctrl+Alt+Shift+R for 26 s: 2 scrolls, 240 of 240. No failed lookup in either. Not run again in Brave after the fix. Found in the run below. In Notepad, `GetBoundingRectangles` fails with E_UNEXPECTED (0x8000ffff) for a word just below the window's bottom edge in a paragraph that is partly visible, instead of giving no rectangle. So nothing scrolls: a step stops being followed there (reading 2 of the plan), and reading (12.4b, already on master) is not followed until its text is in view again. Seen at the same word 5 times out of 5. Fix, `map::rects_or_none`, used by `word_rect` for both calls: a failure that is not a timeout counts as no rectangle, so ADR 0032's scroll runs. The same change tried in a build before it was committed: 386 of 389 words of a 1979-unit paragraph gave a rectangle, 3 scrolls. It reads ADR 0032's "is empty" and ADR 0034's "fails" more loosely, which the owner accepted.
 - **12.4c Verify list run by Claude at the owner's request on 2026-12-22** (debug builds, SAPI Hazel at rate 90 to 100, own test file in Notepad and own page in Brave with a temporary profile; judged from the log, not heard, and the magnified picture not looked at; settings.json restored). 1 pass (word, line, sentence; paragraph in 4). 2 pass, with headings and a link. 3 pass, docked top in both and bottom in Brave. 4 **failed in Notepad** before the fix (above), passed in Brave. 5 see below. 6 pass. 7 pass: "Part not read", no scroll, nothing of the value in the log. 8 pass. 9 pass with the fix; without it no word came after the mouse. 10 pass. 11 and 12 pass, the same `[track]` lines in both builds. Every rectangle followed was inside the view, except one while the mouse was moving. Exit code 0 and the cursor shown every time.
 - 5: with presses about 125 ms apart each step is done on its own: each unit starts, is cut off by the next press, and the view goes to it on the way. Only presses that wait while the thread is busy are joined (ADR 0029), so the Verify point as first written was wrong.
@@ -84,20 +85,7 @@ Integration branch: none
 
 ## Verify
 
-In PowerShell: `$env:CV_READ_LOG=1; $env:CV_TRACK_LOG=1; cargo run` (not the existing exe: the gate built it without speech last). Speech on, magnifier on, zoom 10x, "Follow the word being read" ticked. Steps: Ctrl+Alt+Shift+Right and Left; Ctrl+Alt+Shift+U changes the unit.
-
-1. Notepad, fullscreen, a text with long wrapped lines: step both ways by word, line, sentence and paragraph. The view goes to each unit, follows the voice through it, and stays where it is when the voice ends. If it jumps to the caret at the end, that is B-018: tell me how often.
-2. A page in Brave, the same, over a paragraph, a heading and a link.
-3. Docked: a few steps by line and by sentence in both.
-4. A paragraph taller than the window, by paragraph, in Notepad and in Brave, and once in Notepad with Ctrl+Alt+Shift+R: the text is followed past the bottom edge to its end. The page scrolls at most once for each of its sentences, and the view catches up within a word or two.
-5. Press Right five times quickly: each press cuts off the unit before, and the last one is spoken to its end with the view on it.
-6. Step past the top and the end: "Top of text" and "End of text", and the view stays.
-7. A page with a password field, by line and by paragraph: "Part not read" at the field, no scroll, and no text or length of it spoken or in the log.
-8. Step, then Ctrl+Alt+Shift+R: reading starts at the start of that sentence and the view follows it.
-9. Move the mouse during a long paragraph step: the view goes to the mouse, and a later word takes it back once the mouse is still.
-10. Untick "Follow the word being read": steps are spoken and the view stays; no `word` or `scroll` lines.
-11. Speech off: the step keys do nothing, mouse and caret tracking are as before, no `[read]` lines.
-12. `cargo run -p app --no-default-features`: the same as 11, with no speech controls in the panel.
+Nothing waiting.
 
 ## Notes
 
