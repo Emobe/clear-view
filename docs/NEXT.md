@@ -1,15 +1,16 @@
 # Next
 
-State: awaiting-approval
-Item: 12.4a cv-tts word progress from SAPI and OneCore, checked with `speech_probe`. Stop condition in ADR 0030.
-Branch: step/12.4a-word-progress
+State: ready
+Item: 12.4b The reader maps words to rectangles, `ReadingWord`, the `Tracker` rule, scrolling text into view, the follow setting (ADR 0030).
+Branch: none
 ADR: 0030 (Accepted)
-Last approved: B-013, fix/B-013-password-paragraph, 2026-12-22
+Last approved: 12.4a, step/12.4a-word-progress, 2026-12-22
 Stacking: off
 Integration branch: none
 
 ## Resume
 
+- 12.4a approved by your /flow:approve 12.4a on 2026-12-22, with no notes and no test results given. PR #149 not merged yet. Next is 12.4b. SAPI's word events and both engines' timing are not recorded as checked: if 12.4b's words are wrong or late with a SAPI voice, run `speech_probe` with that voice first.
 - 12.4a built (2026-12-22, ADR 0030). cv-core: `WordSpan`, `ReadProgress::Word(index, span)`, `SpeechOp::Speak { words }`, `SpeechQueue::word` (checks the id and that the span lies in the text; keeps the newest); `Session::progress` ignores `Word`. cv-tts: `SpeechBackend::take_words` and `speak(id, text, words)`; SAPI word events go through `Streams::started` (B-010's rule); OneCore reads its `SpeechWord` cues in the completion callback and gives each when `Player::played` passes its time; the speech thread takes words before finished reports. With `CV_TTS_LOG=1` each word is a `reading session N Word(..)` line, numbers only.
 - **OneCore's half of the stop condition passes** (2026-12-22, `onecore_word_cues_match_utf16_positions`, run by Claude, no sound): the default voice and every other OneCore voice installed gave 10 cues for "The café is open 😀 until late, says René today."; offsets are UTF-16 units past the "é" and the emoji, and the end is the last character's (inclusive), as ADR 0030 says. The emoji gets a cue of its own.
 - Not checked: SAPI's word events (two Microsoft pages disagree on which of `wParam` and `lParam` is the length; the code follows SPEVENTENUM and ADR 0030), and how well either engine's words keep time with the voice. Verify 1 and 2 cover both.
@@ -59,13 +60,7 @@ Integration branch: none
 
 ## Verify
 
-1 and 2 make sound. In PowerShell:
-
-1. `cargo run -p cv-tts --example speech_probe`. The first lines number the voices. As it speaks "The café is open 😀 until late, says René today.", each word is printed as it is said, with its place in the text. "until", "late", "says", "René" and "today" are whole, the summary says `0 mismatched`, and nothing is printed as a word after `stop called`.
-2. The same with a SAPI voice: `cargo run -p cv-tts --example speech_probe -- --voice N`, N from the list (one marked `Sapi`). If every word is a MISMATCH, SAPI's two numbers are the other way round. Then add `--rate 90` for both engines: words still keep time with the voice.
-3. `$env:CV_TTS_LOG=1; cargo run`, speech on, a Notepad file, Ctrl+Alt+Shift+R. Lines like `reading session 1 Word(0, WordSpan { start: 4, len: 4 })` appear as words are spoken, numbers only, never text. Pausing, resuming and stepping (Ctrl+Alt+Shift+Right and Left) work as before, with no new gap between sentences. Focus, typing and step speech give no `Word` lines.
-4. Speech off, same build: the magnifier goes on and off and zooms as before, and there are no `Word` lines.
-5. `cargo run -p app --no-default-features`: the same as 4, with no speech controls in the panel.
+Nothing waiting.
 
 ## Notes
 
