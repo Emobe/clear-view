@@ -1,8 +1,8 @@
 # Next
 
-State: ready
+State: in-progress
 Item: 12.4b The reader maps words to rectangles, `ReadingWord`, the `Tracker` rule, scrolling text into view, the follow setting (ADR 0030).
-Branch: none
+Branch: step/12.4b-follow-word
 ADR: 0030, 0032, 0033 (Accepted)
 Last approved: 12.4a, step/12.4a-word-progress, 2026-12-22
 Stacking: off
@@ -10,6 +10,7 @@ Integration branch: none
 
 ## Notes
 
+- 12.4b plan approved in chat on 2026-12-22, with eight readings of ADR 0030, 0032 and 0033: (1) a sentence's start is found from its chunk by Characters, else by `FindText` of the sentence in its paragraph, else that sentence isn't followed; (2) the first word is looked up on `Started`, for every engine; (3) a word's `GetText` goes through the range guard, and a refused word publishes nothing; (4) a timeout ends following for that sentence only; (5) the next sentence goes to speech first, then the word is looked up, then the next chunk is read; (6) with another window in front nothing is looked up or scrolled, and `rect: None` is published once, so the caret there is not held; (7) "inside the middle area" means the whole word; (8) a word that isn't found publishes nothing. Build order: cv-core, then the reader, the tracker wiring and the setting, then **stop for the owner's first check** (words give rectangles under the fullscreen overlay; Notepad and a Brave page scroll), then the panel checkbox, docs, gate and PR.
 - ADRs proposed on 2026-12-22 for what was still open from 12.4b up to Phase 13: 0032 scrolling to the word (12.4b), 0033 caret events while following (12.4b), 0034 the view and the mark follow a step (new 12.4c), 0035 the first press in a new browser window (new 12.6a), 0036 where reading starts on a scrolled web page (new 12.6b). Written from the code, Microsoft's docs and Chromium's source; nothing was run.
 - All five accepted by your /flow:approve on 2026-12-22 (typed "00322 0033 0034 0035 0036"; 00322 read as 0032). PR #150 holds them. 12.4b is built from 0030, 0032 and 0033; 12.4c from 0034; 12.6a from 0035; 12.6b from 0036.
 - No new ADR for 12.5 (ADR 0030 covers it; 0034 adds steps without extra code) or for 12.7 (a tester build). The sentence gap measured 20 to 37 ms (12.2c), under ADR 0028's 200 ms, so that needs none either. Phase 13 is not covered: 13.1's defaults wait for 8.3 and 12.7's feedback.
