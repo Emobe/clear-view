@@ -513,7 +513,11 @@ fn cut_at_word(s: &str, max: usize) -> String {
     if s.chars().count() <= max {
         return s.to_string();
     }
-    let end = s.char_indices().nth(max).map_or(s.len(), |(i, _)| i);
+    end_at_word(s, s.char_indices().nth(max).map_or(s.len(), |(i, _)| i))
+}
+
+/// `s` up to the byte `end`, or up to the last whole word when that falls inside one.
+fn end_at_word(s: &str, end: usize) -> String {
     let head = &s[..end];
     let cut = if s[end..].starts_with(char::is_whitespace) {
         head
@@ -705,9 +709,37 @@ pub fn reading_note(note: crate::events::ReadNote) -> &'static str {
         ReadNote::Nothing | ReadNote::OwnWindow => "Nothing to read here",
         ReadNote::Password => "Password field",
         ReadNote::Hung => "Program not responding",
-        ReadNote::Skipped => "Part not read",
-        ReadNote::End => "End of text",
+        ReadNote::Skipped | ReadNote::StepSkipped => "Part not read",
+        ReadNote::End | ReadNote::StepEnd => "End of text",
+        ReadNote::Top => "Top of text",
     }
+}
+
+/// Said when Ctrl+Alt+Shift+U picks what a step moves by (ADR 0029), for example
+/// "Step by sentence".
+pub fn read_unit_spoken(unit: crate::reading::ReadUnit) -> String {
+    format!("Step by {}", unit.label().to_lowercase())
+}
+
+/// What a step says (ADR 0029): the unit's clean text without the space around it, `""` for a blank
+/// one. A Word of one character is named as in typing echo ("full stop"). Over
+/// [`READ_CHUNK_MAX`](crate::reading::READ_CHUNK_MAX) UTF-16 units it is cut at a word.
+pub fn step_text(unit: crate::reading::ReadUnit, text: &str) -> String {
+    use crate::reading::{READ_CHUNK_MAX, ReadUnit, clean};
+    let cleaned = clean(text);
+    let text = cleaned.trim();
+    let mut chars = text.chars();
+    if unit == ReadUnit::Word
+        && let (Some(c), None) = (chars.next(), chars.next())
+    {
+        return character_name(c).map_or_else(|| c.to_string(), str::to_string);
+    }
+    let mut units = 0;
+    let over = text.char_indices().find(|(_, c)| {
+        units += c.len_utf16();
+        units > READ_CHUNK_MAX
+    });
+    over.map_or_else(|| text.to_string(), |(end, _)| end_at_word(text, end))
 }
 
 #[cfg(test)]
@@ -724,6 +756,49 @@ mod tests {
         assert_eq!(reading_note(ReadNote::Hung), "Program not responding");
         assert_eq!(reading_note(ReadNote::Skipped), "Part not read");
         assert_eq!(reading_note(ReadNote::End), "End of text");
+        assert_eq!(reading_note(ReadNote::Top), "Top of text");
+        assert_eq!(reading_note(ReadNote::StepEnd), "End of text");
+        assert_eq!(reading_note(ReadNote::StepSkipped), "Part not read");
+    }
+
+    #[test]
+    fn read_unit_spoken_names_the_unit() {
+        use crate::reading::ReadUnit;
+        assert_eq!(
+            ReadUnit::ALL.map(read_unit_spoken),
+            ["Step by word", "Step by line", "Step by sentence", "Step by paragraph"]
+        );
+    }
+
+    #[test]
+    fn step_text_per_unit() {
+        use crate::reading::ReadUnit::{Line, Paragraph, Sentence, Word};
+        assert_eq!(step_text(Word, "hello "), "hello");
+        assert_eq!(step_text(Word, "don't"), "don't");
+        assert_eq!(step_text(Word, ". "), "full stop");
+        assert_eq!(step_text(Word, "a\r"), "a");
+        for unit in [Line, Sentence, Paragraph] {
+            assert_eq!(step_text(unit, " One\ttwo.\r\n"), "One two.", "{unit:?}");
+            // Only a word is named.
+            assert_eq!(step_text(unit, "."), ".", "{unit:?}");
+        }
+        for unit in crate::reading::ReadUnit::ALL {
+            assert_eq!(step_text(unit, " \r\n\u{FFFC}"), "", "{unit:?}");
+        }
+    }
+
+    #[test]
+    fn step_text_is_cut_at_the_cap() {
+        use crate::reading::{READ_CHUNK_MAX, ReadUnit};
+        let line = |text: &str| step_text(ReadUnit::Line, text);
+        let full = "x".repeat(READ_CHUNK_MAX);
+        assert_eq!(line(&full), full);
+        assert_eq!(line(&format!("{full}y")), full, "no space: at the cap");
+        // Between words: 400 of five units with their space fill the cap, the last one without it.
+        assert_eq!(line(&"word ".repeat(401)), "word ".repeat(400).trim_end());
+        assert_eq!(line(&format!("a {}", "word ".repeat(401))), format!("a {}", "word ".repeat(399)).trim_end());
+        // UTF-16 units, and never half a pair.
+        assert_eq!(line(&format!("x{}", "💣".repeat(READ_CHUNK_MAX))), format!("x{}", "💣".repeat(999)));
     }
 
     // ── Mouse echo (ADR 0022) ──

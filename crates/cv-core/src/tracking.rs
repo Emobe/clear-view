@@ -250,6 +250,7 @@ impl Tracker {
             | CoreEvent::ReadingText { .. }
             | CoreEvent::ReadingState { .. }
             | CoreEvent::ReadingStop { .. }
+            | CoreEvent::ReadingStep { .. }
             | CoreEvent::ReadingNote { .. } => {}
         }
     }
@@ -540,6 +541,13 @@ mod tests {
                     last: false,
                 },
                 CoreEvent::ReadingState { at, session: 1, state: ReadProgress::Started(0) },
+                CoreEvent::ReadingStep {
+                    at,
+                    app: app(),
+                    session: 2,
+                    unit: crate::reading::ReadUnit::Sentence,
+                    text: HiddenText("A sentence.".into()),
+                },
                 CoreEvent::ReadingNote { at, note: ReadNote::End },
             ]
         };
