@@ -103,6 +103,13 @@ pub fn first_word(text: &str) -> Option<WordSpan> {
     Some(WordSpan { start: utf16_len(&before) as u32, len: utf16_len(word) as u32 })
 }
 
+/// How far into a step's `text` its spoken text starts, in UTF-16 units: `wording::step_text` leaves
+/// out the white space in front (ADR 0034).
+pub fn step_lead(text: &str) -> usize {
+    let text = clean(text);
+    utf16_len(&text) - utf16_len(text.trim_start())
+}
+
 /// One press of a step key (ADR 0029).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ReadStep {
@@ -1357,6 +1364,39 @@ mod tests {
             s.progress(1, state);
         }
         assert_eq!(s.step_key(), Some(place));
+    }
+
+    #[test]
+    fn step_reports_do_not_change_a_stepped_session() {
+        let word = ReadProgress::Word(0, WordSpan { start: 0, len: 3 });
+        for last in [ReadProgress::Finished(0), ReadProgress::CutOff] {
+            let mut s = Session::new();
+            s.step_key();
+            let (session, place) = s.stepped();
+            for state in [ReadProgress::Started(0), word, last] {
+                s.progress(session, state);
+                assert!(!s.is_reading());
+                assert_eq!(s.step(), Step::Wait, "{state:?}");
+            }
+            assert_eq!(s.press(), Press::Resume(place), "{last:?}");
+            // Reading then starts at its first sentence.
+            assert_eq!(s.resume(SAME), Some(session + 1));
+            s.chunk("One. Two.", ChunkEnd::Document);
+            speak(&mut s, "One.", false);
+        }
+    }
+
+    #[test]
+    fn step_lead_matches_step_text() {
+        let texts = ["One two", " One two.\r\n", "\t\u{a0}caf\u{e9} au lait ", " \u{1F600} b", "\u{FFFC}One", "\r\n  x y"];
+        for text in texts {
+            let spoken = crate::wording::step_text(ReadUnit::Line, text);
+            let clean = clean(text);
+            let lead = step_lead(text);
+            assert_eq!(utf16_slice(&clean, lead..lead + utf16_len(&spoken)), spoken, "{text:?}");
+        }
+        assert_eq!(step_lead("\t\u{a0}caf\u{e9}"), 2);
+        assert_eq!(step_lead("One"), 0);
     }
 
     #[test]

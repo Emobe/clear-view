@@ -8,9 +8,10 @@ use std::time::{Duration, Instant};
 /// The longest chunk, in UTF-16 units.
 pub(super) use cv_core::reading::READ_CHUNK_MAX;
 use cv_core::{ReadProgress, ReadUnit, ScreenRect, WordSpan};
-use cv_core::reading::{ChunkEnd, READ_BLANK_MAX, ReadStep, clean, sentences};
+use cv_core::reading::{ChunkEnd, READ_BLANK_MAX, ReadStep, clean, sentence_start, sentences};
 
 use super::ReaderCommand;
+use crate::hover::read::Failed;
 
 /// The most control-view parents looked at: from the focused element up to the document, and from
 /// a range's enclosing element up to the document. Wikipedia needed 11, more than ADR 0024's 8.
@@ -243,9 +244,11 @@ pub(super) fn step_line(unit: ReadUnit, moves: i32, opening: bool, said: StepSai
 #[derive(Debug, Default)]
 pub(super) struct Voice {
     waiting: Option<Heard>,
+    /// A step went to speech, and it is not known to have ended (ADR 0034).
+    step: bool,
 }
 
-/// A word of a sentence of the session being read.
+/// A word of a sentence of the session being read. A step is sentence 0 of its session.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct Heard {
     /// The sentence.
@@ -263,9 +266,35 @@ impl Voice {
         match state {
             ReadProgress::Started(index) => self.waiting = Some(Heard { index, span: None }),
             ReadProgress::Word(index, span) => self.waiting = Some(Heard { index, span: Some(span) }),
-            ReadProgress::Finished(index) => self.waiting = self.waiting.filter(|w| w.index > index),
-            ReadProgress::CutOff => self.waiting = None,
+            ReadProgress::Finished(index) => {
+                self.waiting = self.waiting.filter(|w| w.index > index);
+                self.step = false;
+            }
+            ReadProgress::CutOff => {
+                self.waiting = None;
+                self.step = false;
+            }
         }
+    }
+
+    /// A step goes to speech. A word still waiting is one of what was spoken before it, under the
+    /// same number, so it is dropped.
+    pub(super) fn begin_step(&mut self) {
+        *self = Self { waiting: None, step: true };
+    }
+
+    /// A key ends the step, before speech says so. False when there was none.
+    pub(super) fn end_step(&mut self) -> bool {
+        let ended = self.step;
+        if ended {
+            *self = Self::default();
+        }
+        ended
+    }
+
+    /// Whether a step is being spoken: its words are looked up although the session is paused.
+    pub(super) fn is_step(&self) -> bool {
+        self.step
     }
 
     pub(super) fn take(&mut self) -> Option<Heard> {
@@ -282,6 +311,16 @@ const SHOWN_HEIGHT_MIN: u32 = 6;
 /// The first of a word's rectangles that shows some of it.
 pub(super) fn shown_rect(rects: &[ScreenRect]) -> Option<ScreenRect> {
     rects.iter().copied().find(|r| r.width >= SHOWN_WIDTH_MIN && r.height >= SHOWN_HEIGHT_MIN)
+}
+
+/// A call for rectangles that failed without a timeout gave none: the word is out of view, and the app
+/// is scrolled to it. Notepad fails with E_UNEXPECTED for a word just below the window's bottom edge
+/// in a paragraph that is partly visible, where it gives an empty list for others (2026-12-22).
+pub(super) fn rects_or_none(rects: Result<Vec<ScreenRect>, Failed>) -> Result<Vec<ScreenRect>, Failed> {
+    match rects {
+        Err(Failed { hung: false }) => Ok(Vec::new()),
+        rects => rects,
+    }
 }
 
 /// How the app is scrolled to a word (ADR 0032).
@@ -302,6 +341,12 @@ pub(super) fn scroll_by(encloses_only_part: bool, has_item: bool) -> ScrollBy {
 /// Only to a word with no rectangle, and once for each sentence.
 pub(super) fn may_scroll(has_rect: bool, scrolled: bool) -> bool {
     !has_rect && !scrolled
+}
+
+/// Which sentence of a step's `text` the scroll for the word at `at` counts for, as the offset it
+/// starts at: a long paragraph can scroll once for each of its sentences (ADR 0034).
+pub(super) fn scrolls_for(text: &str, at: u32) -> usize {
+    sentence_start(text, at as usize)
 }
 
 /// How a call went, for the log.
@@ -353,6 +398,8 @@ pub(super) fn scroll_line(
 pub(super) enum WordBy {
     Characters,
     FindText,
+    /// The whole unit of a Word step.
+    Unit,
     /// Not in the rest of the sentence.
     Missing,
     /// The range guard refused it.
@@ -376,6 +423,7 @@ pub(super) fn word_line(
     let by = match by {
         WordBy::Characters => "by characters",
         WordBy::FindText => "by find",
+        WordBy::Unit => "whole unit",
         WordBy::Missing => "not found",
         WordBy::Refused => "REFUSED",
         WordBy::NoSentence => "sentence not found",
@@ -661,6 +709,68 @@ mod tests {
         assert_eq!(voice.take(), None);
     }
 
+    #[test]
+    fn a_step_ends_when_spoken_or_cut_off() {
+        for last in [ReadProgress::Finished(0), ReadProgress::CutOff] {
+            let mut voice = Voice::default();
+            assert!(!voice.is_step());
+            voice.begin_step();
+            voice.heard(3, 3, ReadProgress::Started(0));
+            voice.heard(3, 3, ReadProgress::Word(0, at(4, 3)));
+            assert!(voice.is_step());
+            assert_eq!(voice.take(), Some(Heard { index: 0, span: Some(at(4, 3)) }));
+            voice.heard(3, 3, ReadProgress::Word(0, at(8, 3)));
+            voice.heard(3, 3, last);
+            assert!(!voice.is_step(), "{last:?}");
+            assert_eq!(voice.take(), None, "{last:?}");
+            assert!(!voice.end_step(), "it ended already");
+        }
+    }
+
+    #[test]
+    fn reports_for_another_session_are_ignored() {
+        let mut voice = Voice::default();
+        voice.begin_step();
+        // The step before, cut off by this one.
+        for state in [ReadProgress::Word(0, at(0, 3)), ReadProgress::Finished(0), ReadProgress::CutOff] {
+            voice.heard(4, 3, state);
+            assert!(voice.is_step(), "{state:?}");
+            assert_eq!(voice.take(), None, "{state:?}");
+        }
+    }
+
+    #[test]
+    fn a_new_step_drops_the_waiting_word() {
+        let mut voice = Voice::default();
+        voice.heard(3, 3, ReadProgress::Word(0, at(4, 5)));
+        voice.begin_step();
+        assert_eq!(voice.take(), None, "of the reading before");
+        voice.heard(4, 4, ReadProgress::Word(0, at(4, 5)));
+        assert!(voice.end_step());
+        assert_eq!(voice.take(), None, "a key ended it");
+        // Reading has no step to end, and keeps its word.
+        voice.heard(5, 5, ReadProgress::Started(0));
+        assert!(!voice.end_step());
+        assert_eq!(voice.take(), Some(Heard { index: 0, span: None }));
+    }
+
+    #[test]
+    fn step_scroll_limit_is_per_sentence() {
+        let text = " One two. Three four. Five.";
+        let mut scrolled = None;
+        let mut scroll = |at| {
+            let sentence = scrolls_for(text, at);
+            let may = may_scroll(false, scrolled == Some(sentence));
+            scrolled = Some(sentence);
+            may
+        };
+        assert!(scroll(1));
+        assert!(!scroll(5), "the same sentence");
+        assert!(scroll(10));
+        assert!(!scroll(16));
+        assert!(scroll(22));
+    }
+
     fn rect(left: i32, top: i32, width: u32, height: u32) -> ScreenRect {
         ScreenRect { left, top, width, height }
     }
@@ -683,6 +793,16 @@ mod tests {
         assert_eq!(shown_rect(&[rect(122, 1261, 72, 1)]), None);
         assert_eq!(shown_rect(&[rect(600, 1183, 40, 3)]), None);
         assert_eq!(shown_rect(&[]), None);
+    }
+
+    #[test]
+    fn rectangles_that_fail_are_out_of_view_unless_the_app_hangs() {
+        let failed = |hung| rects_or_none(Err(Failed { hung }));
+        let hidden = failed(false).ok().expect("not a failure of the lookup");
+        assert_eq!(shown_rect(&hidden), None);
+        assert!(may_scroll(false, false), "so it is scrolled to");
+        assert!(matches!(failed(true), Err(Failed { hung: true })), "a timeout still ends following");
+        assert!(rects_or_none(Ok(vec![RECT])).is_ok_and(|rects| rects == [RECT]));
     }
 
     #[test]
@@ -731,6 +851,10 @@ mod tests {
         assert_eq!(
             word_line(3, 7, at(12, 5), WordBy::Characters, Some(RECT), took),
             "[read] session 3 sentence 7 word 12+5: by characters, (5, 10) 40x20, 3.2 ms"
+        );
+        assert_eq!(
+            word_line(3, 0, at(0, 5), WordBy::Unit, Some(RECT), took),
+            "[read] session 3 sentence 0 word 0+5: whole unit, (5, 10) 40x20, 3.2 ms"
         );
         assert_eq!(
             word_line(3, 7, at(12, 5), WordBy::Refused, None, took),

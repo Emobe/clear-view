@@ -86,7 +86,8 @@ impl Utterance {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SpeechOp {
     /// Start speaking `text` as utterance `id`. The backend reports `id` when it has finished.
-    /// `words` is true for a sentence of a document: its words are wanted too (ADR 0030).
+    /// `words` is true for a sentence of a document, and for a step longer than a word: its words
+    /// are wanted too (ADR 0030, 0034).
     Speak { id: u32, text: String, words: bool },
     /// Stop what is speaking now. Anything not yet given to the backend is already gone.
     Stop,
@@ -100,6 +101,23 @@ enum Part {
     /// "Part not read" or "End of text".
     Note,
     Sentence { session: u32, index: u32, last: bool },
+    /// The unit a step key moved to (ADR 0034). `words` asks for its words.
+    Step { session: u32, words: bool },
+}
+
+impl Part {
+    /// The session and sentence it is reported as. A step is always sentence 0 of its own session.
+    fn reported_as(self) -> Option<(u32, u32)> {
+        match self {
+            Self::Sentence { session, index, .. } => Some((session, index)),
+            Self::Step { session, .. } => Some((session, 0)),
+            Self::None | Self::Note => None,
+        }
+    }
+
+    fn wants_words(self) -> bool {
+        matches!(self, Self::Sentence { .. } | Self::Step { words: true, .. })
+    }
 }
 
 struct Waiting {
@@ -213,6 +231,29 @@ impl SpeechQueue {
         ops
     }
 
+    /// The unit a step key moved to (ADR 0034), as it is spoken. It answers its key, so it cuts off
+    /// everything, also the step before. How it fares is in
+    /// [`take_reading_states`](Self::take_reading_states), as sentence 0 of `session`: started, its
+    /// words when `words` is set, then finished or cut off, once. It opens no reading session here.
+    pub fn push_reading_step(
+        &mut self,
+        now: Instant,
+        session: u32,
+        text: impl Into<String>,
+        words: bool,
+    ) -> Vec<SpeechOp> {
+        let text = text.into();
+        let mut ops = Vec::new();
+        if text.trim().is_empty() {
+            return ops;
+        }
+        self.close_session();
+        self.cut_off(&mut ops, |_, _| true);
+        self.enqueue(now, text, Kind::Command, Part::Step { session, words });
+        ops.extend(self.start_next(now));
+        ops
+    }
+
     /// What reading says about itself (ADR 0028). [`ReadNote::Skipped`] and [`ReadNote::End`] are
     /// `Kind::Reading`, and queue in order behind the sentences and notes already there instead of
     /// cutting them off. The others answer a key press: `Kind::Command`, by its rule.
@@ -262,11 +303,9 @@ impl SpeechQueue {
     pub fn silence(&mut self, now: Instant) -> Vec<SpeechOp> {
         self.silenced_at = Some(now);
         self.close_session();
-        self.waiting.clear();
-        match self.current.take() {
-            Some(_) => vec![SpeechOp::Stop],
-            None => Vec::new(),
-        }
+        let mut ops = Vec::new();
+        self.cut_off(&mut ops, |_, _| true);
+        ops
     }
 
     /// The backend finished utterance `id`. Gives the next one to speak, if any. An id that is
@@ -275,11 +314,11 @@ impl SpeechQueue {
         match self.current {
             Some(current) if current.id == id => {
                 self.current = None;
-                if let Part::Sentence { session, index, last } = current.part {
+                if let Some((session, index)) = current.part.reported_as() {
                     self.reading_states.push((session, ReadProgress::Finished(index)));
-                    if last {
-                        self.session = None;
-                    }
+                }
+                if let Part::Sentence { last: true, .. } = current.part {
+                    self.session = None;
                 }
                 self.start_next(now).into_iter().collect()
             }
@@ -287,15 +326,16 @@ impl SpeechQueue {
         }
     }
 
-    /// The voice reached a word of utterance `id` (ADR 0030). Reported only for the sentence of a
-    /// document being spoken now, and only when `span` lies inside its text. A newer word takes the
-    /// place of one not yet taken: only where the voice is now matters.
+    /// The voice reached a word of utterance `id` (ADR 0030). Reported only for the sentence or step
+    /// being spoken now, and only when its words are wanted (SAPI gives them unasked) and `span` lies
+    /// inside its text. A newer word takes the place of one not yet taken: only where the voice is
+    /// now matters.
     pub fn word(&mut self, id: u32, span: WordSpan) {
-        let Some(Current { part: Part::Sentence { session, index, .. }, units, .. }) =
-            self.current.filter(|c| c.id == id)
+        let Some(Current { part, units, .. }) = self.current.filter(|c| c.id == id && c.part.wants_words())
         else {
             return;
         };
+        let Some((session, index)) = part.reported_as() else { return };
         if span.len == 0 || span.start.checked_add(span.len).is_none_or(|end| end > units) {
             return;
         }
@@ -376,18 +416,28 @@ impl SpeechQueue {
     fn enqueue(&mut self, now: Instant, text: String, kind: Kind, part: Part) {
         self.waiting.push_back(Waiting { text, kind, part, queued_at: now });
         while self.waiting.len() > QUEUE_MAX {
-            self.waiting.pop_front();
+            if let Some(dropped) = self.waiting.pop_front() {
+                report_cut_off(&mut self.reading_states, dropped.part);
+            }
         }
     }
 
     /// Removes the queued utterances `cuts` selects, and stops the one speaking if it is
-    /// selected.
+    /// selected. A step among them is reported; a session's sentences are reported together, by
+    /// [`close_session`](Self::close_session).
     fn cut_off(&mut self, ops: &mut Vec<SpeechOp>, cuts: impl Fn(Kind, Part) -> bool) {
-        self.waiting.retain(|w| !cuts(w.kind, w.part));
-        if self.current.is_some_and(|c| cuts(c.kind, c.part)) {
-            self.current = None;
+        if let Some(current) = self.current.take_if(|c| cuts(c.kind, c.part)) {
+            report_cut_off(&mut self.reading_states, current.part);
             ops.push(SpeechOp::Stop);
         }
+        let states = &mut self.reading_states;
+        self.waiting.retain(|w| {
+            let cut = cuts(w.kind, w.part);
+            if cut {
+                report_cut_off(states, w.part);
+            }
+            !cut
+        });
     }
 
     /// If nothing is speaking, takes the first waiting utterance that has not expired.
@@ -402,16 +452,23 @@ impl SpeechQueue {
             self.next_id = self.next_id.wrapping_add(1);
             let units = w.text.encode_utf16().count() as u32;
             self.current = Some(Current { id: self.next_id, kind: w.kind, part: w.part, units });
-            if let Part::Sentence { session, index, .. } = w.part {
+            if let Some((session, index)) = w.part.reported_as() {
                 self.reading_states.push((session, ReadProgress::Started(index)));
             }
             return Some(SpeechOp::Speak {
                 id: self.next_id,
                 text: w.text,
-                words: matches!(w.part, Part::Sentence { .. }),
+                words: w.part.wants_words(),
             });
         }
         None
+    }
+}
+
+/// Reports a step that was removed before it was spoken to its end (ADR 0034).
+fn report_cut_off(states: &mut Vec<(u32, ReadProgress)>, part: Part) {
+    if let Part::Step { session, .. } = part {
+        states.push((session, ReadProgress::CutOff));
     }
 }
 
@@ -450,14 +507,11 @@ pub fn utterances_for(event: &CoreEvent, settings: &SpeechSettings) -> Vec<Utter
         // Mouse echo skips repeats by what was spoken, so the speech thread passes these to
         // `PointerEcho` with the queue's `pointer_blocked` (ADR 0022).
         CoreEvent::PointerText { .. } => Vec::new(),
-        // A step answers its key: it cuts off everything, also the step before (ADR 0029).
-        CoreEvent::ReadingStep { unit, text, .. } => {
-            vec![Utterance::new(Kind::Command, crate::wording::step_text(*unit, text.as_str()))]
-        }
         // Reading a document is a session in the queue, so the speech thread passes these to
-        // `push_reading`, `stop_reading` and `push_reading_note` (ADR 0028). The states are for the
-        // reader thread.
+        // `push_reading`, `push_reading_step`, `stop_reading` and `push_reading_note` (ADR 0028,
+        // 0034). The states are for the reader thread.
         CoreEvent::ReadingText { .. }
+        | CoreEvent::ReadingStep { .. }
         | CoreEvent::ReadingState { .. }
         | CoreEvent::ReadingStop { .. }
         | CoreEvent::ReadingWord { .. }
@@ -1307,26 +1361,109 @@ mod tests {
         }
     }
 
-    #[test]
-    fn reading_step_is_one_command() {
-        let step = |text: &str| CoreEvent::ReadingStep {
-            at: Instant::now(),
-            app: AppId { pid: 1, exe: "notepad.exe".into() },
-            session: 1,
-            unit: crate::reading::ReadUnit::Sentence,
-            text: crate::events::HiddenText(text.into()),
-        };
-        let on = SpeechSettings { enabled: true, verbosity: Verbosity::Normal, caret_echo: false };
-        let one = utterances_for(&step("One.\r"), &on);
-        assert_eq!(one, vec![u(Kind::Command, "One.")]);
-        assert!(utterances_for(&step("One."), &SpeechSettings { enabled: false, ..on }).is_empty());
+    // --- Steps (ADR 0034) ---
 
-        // It ends the reading session, and the next step cuts it off.
+    /// What a step of session 8 asks for, spoken as utterance `id`.
+    fn stepped(id: u32, text: &str, words: bool) -> SpeechOp {
+        SpeechOp::Speak { id, text: text.into(), words }
+    }
+
+    #[test]
+    fn reading_step_gives_no_utterance() {
+        let settings = SpeechSettings { enabled: true, verbosity: Verbosity::Normal, caret_echo: true };
+        for unit in crate::reading::ReadUnit::ALL {
+            let step = CoreEvent::ReadingStep {
+                at: Instant::now(),
+                app: AppId { pid: 1, exe: "notepad.exe".into() },
+                session: 1,
+                unit,
+                text: crate::events::HiddenText("One.\r".into()),
+            };
+            assert!(utterances_for(&step, &settings).is_empty(), "{unit:?}");
+        }
+    }
+
+    #[test]
+    fn step_reports_started_words_and_finished() {
         let b = t0();
+        let mut q = SpeechQueue::new();
+        assert_eq!(q.push_reading_step(b, 8, "One two.", true), vec![stepped(1, "One two.", true)]);
+        assert_eq!(q.take_reading_states(), vec![(8, Started(0))]);
+        q.word(1, span(0, 3));
+        assert_eq!(q.take_reading_states(), vec![(8, Word(0, span(0, 3)))]);
+        q.word(1, span(0, 3));
+        q.word(1, span(4, 4));
+        q.word(1, span(4, 5));
+        assert_eq!(q.finished(b, 1), vec![]);
+        assert_eq!(q.take_reading_states(), vec![(8, Word(0, span(4, 4))), (8, Finished(0))]);
+        q.silence(b);
+        assert!(q.take_reading_states().is_empty(), "it was finished");
+
+        assert_eq!(q.push_reading_step(b, 9, " \r\n", true), vec![], "blank");
+        assert!(q.take_reading_states().is_empty());
+    }
+
+    #[test]
+    fn step_cut_off_is_reported_once() {
+        let b = t0();
+        let speaking = || {
+            let mut q = SpeechQueue::new();
+            q.push_reading_step(b, 8, "One.", true);
+            q.take_reading_states();
+            q
+        };
+        let mut q = speaking();
+        assert_eq!(q.silence(b), vec![SpeechOp::Stop]);
+        q.silence(b);
+        q.finished(b, 1);
+        assert_eq!(q.take_reading_states(), vec![(8, CutOff)], "silence");
+
+        let mut q = speaking();
+        q.push_reading_step(b, 9, "Two.", true);
+        q.word(1, span(0, 3));
+        assert_eq!(q.take_reading_states(), vec![(8, CutOff), (9, Started(0))], "a newer step");
+
+        let mut q = speaking();
+        q.push(b, u(Kind::Focus, "OK, button"));
+        assert_eq!(q.take_reading_states(), vec![(8, CutOff)], "focus speech");
+
+        let mut q = speaking();
+        q.push_reading_note(b, ReadNote::StepEnd);
+        assert_eq!(q.take_reading_states(), vec![(8, CutOff)], "a note");
+    }
+
+    #[test]
+    fn step_still_cuts_off_everything() {
+        let b = t0();
+        // It ends the reading session, and the next step cuts it off.
         let mut q = in_session(b);
-        assert_eq!(q.push_batch(b, one), vec![SpeechOp::Stop, speak(2, "One.")]);
-        assert_eq!(q.take_reading_states(), vec![(7, CutOff)]);
-        assert_eq!(q.push_batch(b, utterances_for(&step("Two."), &on)), vec![SpeechOp::Stop, speak(3, "Two.")]);
+        q.push_reading(b, 7, 1, "Two.", true);
+        assert_eq!(q.push_reading_step(b, 8, "Step.", true), vec![SpeechOp::Stop, stepped(2, "Step.", true)]);
+        assert_eq!(q.waiting(), 0);
+        assert_eq!(q.take_reading_states(), vec![(7, CutOff), (8, Started(0))]);
+        assert!(q.pointer_blocked(), "foreground speech, as before");
+        assert_eq!(q.push_reading_step(b, 9, "Next.", true), vec![SpeechOp::Stop, stepped(3, "Next.", true)]);
+        q.finished(b, 3);
+        assert!(!q.pointer_blocked(), "it leaves no session open");
+
+        // Reading that starts behind a step waits for it and leaves it alone.
+        q.push_reading_step(b, 10, "Last.", true);
+        q.take_reading_states();
+        assert_eq!(q.push_reading(b, 11, 0, "One.", false), vec![]);
+        assert_eq!(q.stop_reading(b, 11), vec![]);
+        assert_eq!(q.take_reading_states(), vec![(11, CutOff)]);
+        assert!(q.is_speaking());
+    }
+
+    #[test]
+    fn a_word_step_asks_for_no_words() {
+        let b = t0();
+        let mut q = SpeechQueue::new();
+        assert_eq!(q.push_reading_step(b, 8, "full stop", false), vec![stepped(1, "full stop", false)]);
+        // SAPI gives them unasked; these are no places in the document.
+        q.word(1, span(0, 4));
+        q.finished(b, 1);
+        assert_eq!(q.take_reading_states(), vec![(8, Started(0)), (8, Finished(0))]);
     }
 
     #[test]
