@@ -200,6 +200,26 @@ pub fn pointer_in_output(
     inside.then_some((x as u32, y as u32))
 }
 
+/// A screen rectangle on `monitor` in output-window pixels, `[left, top, right, bottom]`, or
+/// `None` when no part of it is inside the crop. A part outside the window is not cut off, so a
+/// frame around it is drawn only where its edges really are. `crop` must be of `monitor`'s frame.
+pub fn rect_in_output(
+    rect: ScreenRect,
+    monitor: &OutputInfo,
+    crop: &Crop,
+    win_w: u32,
+    win_h: u32,
+) -> Option<[f32; 4]> {
+    let (win_w, win_h) = (win_w as f32, win_h as f32);
+    let x = |x: f32| (to_monitor_local(x, monitor.left) - crop.src_x) / crop.src_w * win_w;
+    let y = |y: f32| (to_monitor_local(y, monitor.top) - crop.src_y) / crop.src_h * win_h;
+    let (left, top) = (x(rect.left as f32), y(rect.top as f32));
+    let right = x(rect.left as f32 + rect.width as f32);
+    let bottom = y(rect.top as f32 + rect.height as f32);
+    let seen = left < right && top < bottom && left < win_w && right > 0.0 && top < win_h && bottom > 0.0;
+    seen.then_some([left, top, right, bottom])
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -595,6 +615,36 @@ mod tests {
         // A negative or NaN margin is no margin.
         assert_eq!(at(300, 300, -50.0), 0.0);
         assert_eq!(at(300, 300, f32::NAN), 0.0);
+    }
+
+    #[test]
+    fn rect_in_output_maps_through_the_crop() {
+        // 10x on a monitor to the left of the primary: the crop is 192x108 at (404, 246).
+        let m = out(1, -1920, 0, 1920, 1080);
+        let crop = compute_crop(500.0, 300.0, 1920, 1080, 10.0, 1920.0, 1080.0);
+        let rect = |left, top, width, height| {
+            rect_in_output(ScreenRect { left, top, width, height }, &m, &crop, 1920, 1080)
+        };
+        let [l, t, r, b] = rect(-1920 + 490, 290, 20, 10).unwrap();
+        assert!((l - 860.0).abs() < 0.01 && (t - 440.0).abs() < 0.01);
+        assert!((r - 1060.0).abs() < 0.01 && (b - 540.0).abs() < 0.01);
+        // Half out of view on the left: its real edge, not the window's.
+        let [l, _, r, _] = rect(-1920 + 394, 290, 20, 10).unwrap();
+        assert!((l + 100.0).abs() < 0.01 && (r - 100.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn rect_outside_the_crop_gives_none() {
+        let m = out(0, 0, 0, 1920, 1080);
+        let crop = compute_crop(500.0, 300.0, 1920, 1080, 10.0, 1920.0, 1080.0);
+        let rect = |left, top, width, height| {
+            rect_in_output(ScreenRect { left, top, width, height }, &m, &crop, 1920, 1080)
+        };
+        assert_eq!(rect(300, 290, 20, 10), None, "left of the view");
+        assert_eq!(rect(490, 400, 20, 10), None, "below it");
+        assert_eq!(rect(2420, 290, 20, 10), None, "on another monitor");
+        assert_eq!(rect(490, 290, 0, 10), None, "empty");
+        assert!(rect(0, 0, 1920, 1080).is_some(), "bigger than the view");
     }
 
     #[test]

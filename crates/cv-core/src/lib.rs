@@ -124,6 +124,53 @@ pub const POINTER_OUTLINE_MAX: f32 = 8.0;
 pub const MOUSE_ECHO_DELAY_MIN: u32 = 100;
 pub const MOUSE_ECHO_DELAY_MAX: u32 = 2000;
 
+/// Thinnest and thickest line of the spoken word's mark, in output pixels (ADR 0030).
+pub const HIGHLIGHT_THICKNESS_MIN: u32 = 1;
+pub const HIGHLIGHT_THICKNESS_MAX: u32 = 12;
+
+/// How the word being read aloud is marked in the magnified view (ADR 0030). Saved as
+/// `tts_read_highlight`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum HighlightStyle {
+    Off,
+    /// A frame around the word, outside its rectangle, so it covers none of its letters.
+    #[default]
+    Frame,
+    /// A line just below the word's rectangle.
+    Underline,
+    /// The colour over the word, see-through.
+    Block,
+}
+
+impl HighlightStyle {
+    pub const ALL: [HighlightStyle; 4] = [Self::Off, Self::Frame, Self::Underline, Self::Block];
+
+    /// The panel's label.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Off => "Off",
+            Self::Frame => "Frame",
+            Self::Underline => "Underline",
+            Self::Block => "Block",
+        }
+    }
+
+    /// Whether the mark is made of lines, which have a thickness.
+    pub fn has_thickness(self) -> bool {
+        matches!(self, Self::Frame | Self::Underline)
+    }
+
+    /// The shader's `mark_style`; 0 draws nothing.
+    pub fn as_u32(self) -> u32 {
+        match self {
+            Self::Off => 0,
+            Self::Frame => 1,
+            Self::Underline => 2,
+            Self::Block => 3,
+        }
+    }
+}
+
 /// Persisted to settings.json except `enabled`, which always starts false.
 /// `#[serde(default)]` lets a file written by an older version load: missing fields take defaults.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -195,9 +242,18 @@ pub struct AppState {
     /// What the reading step keys move by (ADR 0029). Old files load `Sentence`, a placeholder
     /// until 8.3.
     pub tts_read_unit: ReadUnit,
-    /// While a document is read aloud, the view follows the word being spoken, and the reader
-    /// thread scrolls the document to it (ADR 0030, 0032). Old files load it on.
+    /// While a document is read aloud, the view follows the word being spoken (ADR 0030). The
+    /// reader thread scrolls the document to it while this or the highlight is on (ADR 0032). Old
+    /// files load it on.
     pub tts_read_follow: bool,
+    /// How the word being spoken is marked in the magnified view (ADR 0030). Old files load
+    /// `Frame`.
+    pub tts_read_highlight: HighlightStyle,
+    /// The mark's colour, sRGB bytes. The colour filter leaves it alone.
+    pub tts_read_highlight_colour: [u8; 3],
+    /// Width of the frame's or underline's line, in output pixels
+    /// (`HIGHLIGHT_THICKNESS_MIN`–`HIGHLIGHT_THICKNESS_MAX`).
+    pub tts_read_highlight_thickness: u32,
 }
 
 impl Default for AppState {
@@ -229,6 +285,9 @@ impl Default for AppState {
             tts_mouse_echo_delay_ms: 300,
             tts_read_unit: ReadUnit::default(),
             tts_read_follow: true,
+            tts_read_highlight: HighlightStyle::default(),
+            tts_read_highlight_colour: [255, 200, 0],
+            tts_read_highlight_thickness: 4,
         }
     }
 }
@@ -258,6 +317,12 @@ impl AppState {
         self.tts_enabled && self.tts_mouse_echo != MouseEchoMode::Off
     }
 
+    /// Whether the reader thread looks up where the word being spoken is, and scrolls to it (ADR
+    /// 0030): the magnifier is on, and the view follows the word or marks it.
+    pub fn spoken_word_wanted(&self) -> bool {
+        self.enabled && (self.tts_read_follow || self.tts_read_highlight != HighlightStyle::Off)
+    }
+
     /// Repair values loaded from disk: clamp to the documented ranges and
     /// replace non-finite floats with the default.
     pub fn sanitize(&mut self) {
@@ -277,6 +342,8 @@ impl AppState {
         self.tts_rate_neutral = self.tts_rate_neutral.min(NEUTRAL_MAX);
         self.tts_mouse_echo_delay_ms =
             self.tts_mouse_echo_delay_ms.clamp(MOUSE_ECHO_DELAY_MIN, MOUSE_ECHO_DELAY_MAX);
+        self.tts_read_highlight_thickness =
+            self.tts_read_highlight_thickness.clamp(HIGHLIGHT_THICKNESS_MIN, HIGHLIGHT_THICKNESS_MAX);
     }
 
     /// Moves zoom one step in (`direction` > 0) or out (< 0), clamped to the zoom range
@@ -501,6 +568,9 @@ mod tests {
             tts_mouse_echo_delay_ms: 900,
             tts_read_unit: ReadUnit::Line,
             tts_read_follow: false,
+            tts_read_highlight: HighlightStyle::Underline,
+            tts_read_highlight_colour: [10, 20, 30],
+            tts_read_highlight_thickness: 9,
         }
     }
 
@@ -967,6 +1037,38 @@ mod tests {
         assert!(s.tts_read_follow, "an old file");
         let json = serde_json::to_string(&AppState { tts_read_follow: false, ..AppState::default() }).unwrap();
         assert!(!serde_json::from_str::<AppState>(&json).unwrap().tts_read_follow);
+    }
+
+    #[test]
+    fn highlight_defaults_and_old_files() {
+        let old: AppState = serde_json::from_str(r#"{"zoom": 3.0}"#).unwrap();
+        for s in [AppState::default(), old] {
+            assert_eq!(s.tts_read_highlight, HighlightStyle::Frame);
+            assert_eq!(s.tts_read_highlight_colour, [255, 200, 0]);
+            assert_eq!(s.tts_read_highlight_thickness, 4);
+        }
+        let s: AppState = serde_json::from_str(r#"{"tts_read_highlight": "Off"}"#).unwrap();
+        assert_eq!(s.tts_read_highlight, HighlightStyle::Off);
+    }
+
+    #[test]
+    fn highlight_thickness_is_clamped() {
+        for (loaded, want) in [(0, 1), (1, 1), (12, 12), (500, 12)] {
+            let mut s = AppState { tts_read_highlight_thickness: loaded, ..AppState::default() };
+            s.sanitize();
+            assert_eq!(s.tts_read_highlight_thickness, want);
+        }
+    }
+
+    #[test]
+    fn word_is_followed_for_the_view_or_the_mark() {
+        let wanted = |enabled, tts_read_follow, tts_read_highlight| {
+            AppState { enabled, tts_read_follow, tts_read_highlight, ..AppState::default() }.spoken_word_wanted()
+        };
+        assert!(wanted(true, true, HighlightStyle::Off));
+        assert!(wanted(true, false, HighlightStyle::Block));
+        assert!(!wanted(true, false, HighlightStyle::Off));
+        assert!(!wanted(false, true, HighlightStyle::Frame), "magnifier off");
     }
 
     #[test]

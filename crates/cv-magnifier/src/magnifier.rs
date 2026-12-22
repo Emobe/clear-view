@@ -12,7 +12,7 @@ use std::{
 };
 
 use cv_core::{
-    AppState, ColorFilter, CoreEvent, DisplayMode, Edge, Following, Frame, FrameState,
+    AppState, ColorFilter, CoreEvent, DisplayMode, Edge, Following, Frame, FrameState, HighlightStyle,
     Interpolation, OutputInfo, PointerLook, PointerShape, ScreenPoint, ScreenRect, SharedState,
     Tracker,
     geometry::{self, panel_pct_to_px, window_dims},
@@ -114,7 +114,30 @@ pub(crate) struct Uniforms {
     pub cursor_y: u32,
     pub edge_threshold: f32,
     pub pointer: PointerDraw,
+    pub mark: MarkDraw,
 }
+
+/// How the shader marks the word being read aloud (ADR 0030).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct MarkDraw {
+    /// The word in output window pixels, `[left, top, right, bottom]`.
+    pub rect: [f32; 4],
+    /// Straight RGBA, 0–1.
+    pub colour: [f32; 4],
+    /// `HighlightStyle::as_u32`; 0 draws nothing.
+    pub style: u32,
+    /// Width of the frame's or underline's line in output pixels.
+    pub thickness: f32,
+}
+
+impl MarkDraw {
+    /// Draws nothing. All zero, so a change of the mark's settings while no word shows does not
+    /// change the uniforms.
+    pub(crate) const NONE: Self = Self { rect: [0.0; 4], colour: [0.0; 4], style: 0, thickness: 0.0 };
+}
+
+/// How much of the mark's colour a block puts over the text (ADR 0030).
+const BLOCK_ALPHA: f32 = 0.35;
 
 /// How the shader draws the pointer (ADR 0010).
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -314,6 +337,9 @@ struct View<R> {
     look: PointerLook,
     /// The shape whose mask is in the renderer's pointer texture.
     last_mask: Option<Arc<PointerShape>>,
+    /// The word being read aloud, as last published, and when (ADR 0030). Kept whatever the
+    /// highlight setting says, so switching it on marks the word at once.
+    word: Option<(ScreenRect, Instant)>,
 }
 
 impl<R: Renderer> View<R> {
@@ -359,6 +385,7 @@ impl<R: Renderer> View<R> {
             last_uniforms: None,
             look: PointerLook::Unknown,
             last_mask: None,
+            word: None,
         }
     }
 
@@ -376,10 +403,12 @@ impl<R: Renderer> View<R> {
             }
             // Read every enabled tick so the host notices a shape change; `draw` shows it.
             self.look = host.look();
+            self.note_word(&events, now);
             self.target = self.track(&state, now, events);
             self.follow_target();
         } else {
             self.tracker = Tracker::new();
+            self.word = None;
         }
 
         let want = match (state.enabled, state.display_mode) {
@@ -438,6 +467,39 @@ impl<R: Renderer> View<R> {
             host.set_system_cursor(!hidden);
             self.cursor_hidden = hidden;
         }
+    }
+
+    /// Keeps the word being read aloud from this tick's `events` (ADR 0030). `rect: None` ends it,
+    /// and so does the tracker's own limit without a word, so a reader that hangs can't leave the
+    /// mark on the screen.
+    fn note_word(&mut self, events: &[CoreEvent], now: Instant) {
+        for event in events {
+            if let CoreEvent::ReadingWord { rect, .. } = event {
+                self.word = rect.map(|rect| (rect, now));
+            }
+        }
+        self.word = self.word.filter(|(_, at)| now.saturating_duration_since(*at) <= tracking::READING_FOR);
+    }
+
+    /// The mark for the word being read, seen through `crop` in a window of the given size; none
+    /// when the highlight is off, no word is read or the word is out of view.
+    fn mark_draw(&self, state: &AppState, crop: &geometry::Crop, win_w: u32, win_h: u32) -> MarkDraw {
+        let style = state.tts_read_highlight;
+        if style == HighlightStyle::Off {
+            return MarkDraw::NONE;
+        }
+        let Some(rect) = self
+            .word
+            .and_then(|(rect, _)| geometry::rect_in_output(rect, &self.active, crop, win_w, win_h))
+        else {
+            return MarkDraw::NONE;
+        };
+        let mut colour = rgba(state.tts_read_highlight_colour);
+        if style == HighlightStyle::Block {
+            colour[3] = BLOCK_ALPHA;
+        }
+        let thickness = if style.has_thickness() { state.tts_read_highlight_thickness as f32 } else { 0.0 };
+        MarkDraw { rect, colour, style: style.as_u32(), thickness }
     }
 
     /// The point the view eases toward this tick: the tracking policy over the pointer and
@@ -630,6 +692,7 @@ impl<R: Renderer> View<R> {
             cursor_y,
             edge_threshold: state.edge_threshold,
             pointer,
+            mark: self.mark_draw(state, &crop, win_w, win_h),
         };
         if self.last_uniforms != Some(uniforms) {
             self.renderer.write_uniforms(&uniforms);
@@ -718,6 +781,8 @@ impl<R: Renderer> View<R> {
             cursor_y,
             edge_threshold: 0.0,
             pointer,
+            // The word is marked in the magnified view only (ADR 0030).
+            mark: MarkDraw::NONE,
         };
         if self.last_pan_uniforms != Some(uniforms) {
             self.renderer.write_pan_uniforms(&uniforms);
@@ -1510,6 +1575,7 @@ mod tests {
                 cursor_y: 540,
                 edge_threshold: 0.3,
                 pointer: PointerDraw::marker(POINTER_CIRCLE),
+                mark: MarkDraw::NONE,
             })
         );
     }
@@ -2427,6 +2493,166 @@ mod tests {
             let want = if on { (1500.0, 700.0) } else { before };
             assert_eq!(rig.smooth(), want, "docked {docked}, on {on}");
         }
+    }
+
+    // ── The mark on the word being read (ADR 0030) ──────────────────────────────
+
+    impl Rig {
+        /// A 40x10 word centred on (x, y), or the end of reading, drained by the next tick.
+        fn word_at(&self, at: Option<(i32, i32)>) {
+            let rect = at.map(|(x, y)| ScreenRect { left: x - 20, top: y - 5, width: 40, height: 10 });
+            self.events.send(CoreEvent::ReadingWord { at: self.now, session: 1, rect }).unwrap();
+        }
+
+        /// The mark the shader draws after one more tick.
+        fn mark(&mut self) -> MarkDraw {
+            self.tick();
+            self.view.last_uniforms.expect("uniforms written").mark
+        }
+    }
+
+    fn near(a: [f32; 4], b: [f32; 4]) -> bool {
+        a.iter().zip(b).all(|(a, b)| (a - b).abs() < 0.05)
+    }
+
+    #[test]
+    fn mark_is_drawn_at_the_word() {
+        let mut rig = fullscreen_at_10x();
+        rig.word_at(Some((1500, 300)));
+        let mark = rig.mark();
+        // The view centres on the word: 40x10 at 10x around (960, 540).
+        assert!(near(mark.rect, [760.0, 490.0, 1160.0, 590.0]), "{mark:?}");
+        assert_eq!(mark.style, HighlightStyle::Frame.as_u32());
+        assert_eq!(mark.colour, [1.0, 200.0 / 255.0, 0.0, 1.0]);
+        assert_eq!(mark.thickness, 4.0);
+
+        // The settings apply at once, with no new word.
+        rig.set(|s| {
+            s.tts_read_highlight = HighlightStyle::Underline;
+            s.tts_read_highlight_colour = [255, 0, 0];
+            s.tts_read_highlight_thickness = 7;
+        });
+        let mark = rig.mark();
+        assert_eq!((mark.style, mark.thickness), (HighlightStyle::Underline.as_u32(), 7.0));
+        assert_eq!(mark.colour, [1.0, 0.0, 0.0, 1.0]);
+        rig.set(|s| s.tts_read_highlight = HighlightStyle::Block);
+        let mark = rig.mark();
+        assert_eq!((mark.style, mark.thickness), (HighlightStyle::Block.as_u32(), 0.0));
+        assert_eq!(mark.colour, [1.0, 0.0, 0.0, BLOCK_ALPHA]);
+    }
+
+    #[test]
+    fn mark_moves_with_the_view() {
+        let mut rig = fullscreen_at_10x();
+        rig.word_at(Some((1500, 300)));
+        rig.mark();
+        // The mouse takes the view back: the word is out of it, so nothing is drawn.
+        rig.point_at(1000, 540);
+        assert_eq!(rig.mark(), MarkDraw::NONE);
+        // The view comes near the word again: the mark is where the word is now.
+        rig.point_at(1450, 300);
+        assert!(near(rig.mark().rect, [1260.0, 490.0, 1660.0, 590.0]));
+    }
+
+    #[test]
+    fn mark_on_the_second_monitor_is_measured_from_its_corner() {
+        let mut rig = fullscreen_at_10x();
+        rig.word_at(Some((2500, 500)));
+        // 1280x1024 there, centred on the word.
+        assert!(near(rig.mark().rect, [440.0, 462.0, 840.0, 562.0]));
+    }
+
+    #[test]
+    fn mark_is_drawn_in_the_docked_panel() {
+        let mut rig = docked_at_10x();
+        rig.word_at(Some((1500, 700)));
+        assert!(near(rig.mark().rect, [760.0, 85.0, 1160.0, 185.0]));
+    }
+
+    #[test]
+    fn mark_is_cleared_on_none() {
+        let mut rig = fullscreen_at_10x();
+        rig.word_at(Some((1500, 300)));
+        assert_ne!(rig.mark(), MarkDraw::NONE);
+        rig.word_at(None);
+        assert_eq!(rig.mark(), MarkDraw::NONE);
+        // The last of one tick's events counts.
+        rig.word_at(Some((1500, 300)));
+        rig.word_at(None);
+        assert_eq!(rig.mark(), MarkDraw::NONE);
+        rig.word_at(None);
+        rig.word_at(Some((1500, 300)));
+        assert_ne!(rig.mark(), MarkDraw::NONE);
+    }
+
+    #[test]
+    fn mark_expires_without_words() {
+        let mut rig = fullscreen_at_10x();
+        rig.word_at(Some((1500, 300)));
+        rig.mark();
+        rig.now += tracking::READING_FOR - TICK;
+        assert_ne!(rig.mark(), MarkDraw::NONE, "just inside the limit");
+        assert_eq!(rig.mark(), MarkDraw::NONE);
+    }
+
+    #[test]
+    fn mark_is_dropped_while_disabled() {
+        let mut rig = fullscreen_at_10x();
+        rig.set(|s| s.tts_read_follow = false); // the view stays, near enough to the word to show it
+        rig.word_at(Some((980, 540)));
+        assert_ne!(rig.mark(), MarkDraw::NONE);
+        rig.set(|s| s.enabled = false);
+        rig.tick();
+        rig.set(|s| s.enabled = true);
+        assert_eq!(rig.mark(), MarkDraw::NONE);
+        rig.word_at(Some((980, 540)));
+        assert_ne!(rig.mark(), MarkDraw::NONE, "the next word");
+    }
+
+    #[test]
+    fn mark_shows_with_follow_off() {
+        let mut rig = fullscreen_at_10x();
+        rig.set(|s| s.tts_read_follow = false);
+        rig.word_at(Some((980, 540)));
+        assert!(near(rig.mark().rect, [960.0, 490.0, 1360.0, 590.0]));
+        assert_eq!(rig.smooth(), (960.0, 540.0), "the view stays");
+    }
+
+    #[test]
+    fn highlight_off_writes_no_mark() {
+        let mut rig = fullscreen_at_10x();
+        rig.set(|s| s.tts_read_highlight = HighlightStyle::Off);
+        rig.word_at(Some((1500, 300)));
+        assert_eq!(rig.mark(), MarkDraw::NONE);
+        assert_eq!(rig.smooth(), (1500.0, 300.0), "the view still follows");
+        // Switched on, it marks the word it has.
+        rig.set(|s| s.tts_read_highlight = HighlightStyle::Frame);
+        assert_ne!(rig.mark(), MarkDraw::NONE);
+    }
+
+    #[test]
+    fn mark_settings_without_a_word_change_nothing() {
+        let mut rig = fullscreen_at_10x();
+        rig.set(|s| {
+            s.tts_read_highlight = HighlightStyle::Block;
+            s.tts_read_highlight_colour = [1, 2, 3];
+            s.tts_read_highlight_thickness = 9;
+        });
+        assert_eq!(uniform_writes(&rig.step().1), 0);
+    }
+
+    #[test]
+    fn pan_never_draws_the_mark() {
+        let mut rig = Rig::pan_rig(Edge::Top);
+        rig.set(|s| s.tts_read_follow = false);
+        rig.point_at(100, 200);
+        rig.settle();
+        rig.view.renderer.pan_calls.clear();
+        rig.word_at(Some((100, 200)));
+        assert_ne!(rig.mark(), MarkDraw::NONE, "the panel shows it");
+        rig.point_at(100, 190); // makes the pan write its uniforms again
+        rig.tick();
+        assert_eq!(rig.pan_uniforms().expect("the pan moved").mark, MarkDraw::NONE);
     }
 
     #[test]

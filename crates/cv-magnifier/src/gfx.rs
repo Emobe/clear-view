@@ -6,7 +6,7 @@ use crate::magnifier::{Renderer, Uniforms};
 const SHADER: &str = concat!(include_str!("shader.wgsl"), "\n", include_str!("clean_edge.wgsl"));
 
 /// Size of the `Uniforms` struct in shader.wgsl.
-const UNIFORM_SIZE: u64 = 96;
+const UNIFORM_SIZE: u64 = 144;
 
 #[allow(dead_code)] // fields kept alive for GPU resource lifetime
 pub struct WgpuState {
@@ -226,7 +226,7 @@ impl WgpuState {
         let bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label:   Some("magnify-bgl"),
             entries: &[
-                // binding 0 — Uniforms (96 bytes: crop + modes + cursor + edge threshold + pointer)
+                // binding 0 — Uniforms (144 bytes: crop + modes + cursor + edge threshold + pointer + mark)
                 wgpu::BindGroupLayoutEntry {
                     binding:    0,
                     visibility: wgpu::ShaderStages::FRAGMENT,
@@ -443,7 +443,7 @@ impl WgpuState {
         );
     }
 
-    /// Write all uniforms to the 96-byte buffer; see `uniform_bytes` for the layout.
+    /// Write all uniforms to the 144-byte buffer; see `uniform_bytes` for the layout.
     pub fn write_uniforms(&self, u: &Uniforms) {
         self.queue.write_buffer(&self.uniform_buf, 0, &uniform_bytes(u));
     }
@@ -561,8 +561,8 @@ fn dx12_instance() -> wgpu::Instance {
     })
 }
 
-/// The uniform buffer contents; layout matches `Uniforms` in shader.wgsl (the two `vec4`s sit
-/// on 16-byte offsets, so there is no padding).
+/// The uniform buffer contents; layout matches `Uniforms` in shader.wgsl (the `vec4`s sit
+/// on 16-byte offsets; the last 8 bytes are padding, left zero).
 fn uniform_bytes(u: &Uniforms) -> [u8; UNIFORM_SIZE as usize] {
     let mut bytes = [0u8; UNIFORM_SIZE as usize];
     let mut put = |at: usize, v: [u8; 4]| bytes[at..at + 4].copy_from_slice(&v);
@@ -588,6 +588,15 @@ fn uniform_bytes(u: &Uniforms) -> [u8; UNIFORM_SIZE as usize] {
     for (i, f) in p.outline_colour.iter().enumerate() {
         put(80 + i * 4, f.to_ne_bytes());
     }
+    let m = &u.mark;
+    for (i, f) in m.rect.iter().enumerate() {
+        put(96 + i * 4, f.to_ne_bytes());
+    }
+    for (i, f) in m.colour.iter().enumerate() {
+        put(112 + i * 4, f.to_ne_bytes());
+    }
+    put(128, m.style.to_ne_bytes());
+    put(132, m.thickness.to_ne_bytes());
     bytes
 }
 
@@ -622,7 +631,8 @@ fn encode_pass(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::magnifier::{CURSOR_HIDDEN, POINTER_NONE, POINTER_SHAPE, PointerDraw};
+    use crate::magnifier::{CURSOR_HIDDEN, MarkDraw, POINTER_NONE, POINTER_SHAPE, PointerDraw};
+    use cv_core::HighlightStyle;
     use std::time::Instant;
     use wgpu::naga;
 
@@ -731,6 +741,7 @@ mod tests {
                         cursor_y: CURSOR_HIDDEN,
                         edge_threshold,
                         pointer: PointerDraw::marker(POINTER_NONE),
+                        mark: MarkDraw::NONE,
                     };
                     queue.write_buffer(&uniform_buf, 0, &uniform_bytes(&uniforms));
 
@@ -835,86 +846,12 @@ mod tests {
     #[test]
     #[ignore]
     fn pointer_shader_draws_the_mask() {
-        const SIDE: u32 = 32;
-        const ROW: u32 = 256; // SIDE * 4 bytes, padded to COPY_BYTES_PER_ROW_ALIGNMENT
-
-        let Some((device, queue, adapter_name)) = pollster::block_on(headless_device()) else {
+        let Some(target) = Offscreen::new([0, 0, 0]) else {
             println!("no DX12 adapter; skipped");
             return;
         };
-        println!("adapter: {adapter_name}");
-
-        let format = wgpu::TextureFormat::Bgra8Unorm;
-        let (pipeline, bgl) = WgpuState::make_pipeline(&device, format);
-        let (_frame_tex, frame_view) = WgpuState::make_frame_texture(&device, 4, 4);
-        let sampler = WgpuState::make_sampler(&device);
-        let uniform_buf = WgpuState::make_uniform_buf(&device);
-        let (mask_tex, mask_view) = WgpuState::make_mask_texture(&device, 4, 4);
-        queue.write_texture(
-            wgpu::TexelCopyTextureInfo {
-                texture:   &mask_tex,
-                mip_level: 0,
-                origin:    wgpu::Origin3d::ZERO,
-                aspect:    wgpu::TextureAspect::All,
-            },
-            &[255u8; 16],
-            wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(4), rows_per_image: None },
-            wgpu::Extent3d { width: 4, height: 4, depth_or_array_layers: 1 },
-        );
-        let bind_group =
-            WgpuState::make_bind_group(&device, &bgl, &frame_view, &sampler, &uniform_buf, &mask_view);
-
-        let target = device.create_texture(&wgpu::TextureDescriptor {
-            label:           Some("pointer-target"),
-            size:            wgpu::Extent3d { width: SIDE, height: SIDE, depth_or_array_layers: 1 },
-            mip_level_count: 1,
-            sample_count:    1,
-            dimension:       wgpu::TextureDimension::D2,
-            format,
-            usage:           wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
-            view_formats:    &[],
-        });
-        let target_view = target.create_view(&Default::default());
-        let readback = device.create_buffer(&wgpu::BufferDescriptor {
-            label:              Some("pointer-readback"),
-            size:               (ROW * SIDE) as u64,
-            usage:              wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
-            mapped_at_creation: false,
-        });
-
-        // Renders once and returns the target as BGRA rows of `ROW` bytes.
-        let render = |uniforms: &Uniforms| -> Vec<u8> {
-            queue.write_buffer(&uniform_buf, 0, &uniform_bytes(uniforms));
-            let mut enc = device.create_command_encoder(&Default::default());
-            encode_pass(&mut enc, &target_view, &pipeline, &bind_group);
-            enc.copy_texture_to_buffer(
-                wgpu::TexelCopyTextureInfo {
-                    texture:   &target,
-                    mip_level: 0,
-                    origin:    wgpu::Origin3d::ZERO,
-                    aspect:    wgpu::TextureAspect::All,
-                },
-                wgpu::TexelCopyBufferInfo {
-                    buffer: &readback,
-                    layout: wgpu::TexelCopyBufferLayout {
-                        offset:         0,
-                        bytes_per_row:  Some(ROW),
-                        rows_per_image: None,
-                    },
-                },
-                wgpu::Extent3d { width: SIDE, height: SIDE, depth_or_array_layers: 1 },
-            );
-            queue.submit([enc.finish()]);
-            readback.slice(..).map_async(wgpu::MapMode::Read, |r| r.expect("map"));
-            device.poll(wgpu::PollType::wait_indefinitely()).expect("poll");
-            let bytes = readback.slice(..).get_mapped_range().expect("mapped range").to_vec();
-            readback.unmap();
-            bytes
-        };
-        let rgb = |bytes: &[u8], x: u32, y: u32| {
-            let at = (y * ROW + x * 4) as usize;
-            [bytes[at + 2], bytes[at + 1], bytes[at]]
-        };
+        let render = |uniforms: &Uniforms| target.render(uniforms);
+        let rgb = Offscreen::rgb;
 
         let pointer = PointerDraw {
             kind: POINTER_SHAPE,
@@ -933,6 +870,7 @@ mod tests {
             cursor_y: 16,
             edge_threshold: 0.1,
             pointer,
+            mark: MarkDraw::NONE,
         };
 
         let out = render(&uniforms);
@@ -960,6 +898,207 @@ mod tests {
         let out = render(&Uniforms { pointer: circle, ..uniforms });
         assert_eq!(rgb(&out, 16, 16), white, "the circle fallback");
         assert_eq!(rgb(&out, 16, 27), black, "the circle's ring");
+    }
+
+    /// A small offscreen target for the shader tests: a 4x4 frame of one colour and a 4x4 mask,
+    /// all drawn.
+    struct Offscreen {
+        device: wgpu::Device,
+        queue: wgpu::Queue,
+        pipeline: wgpu::RenderPipeline,
+        bind_group: wgpu::BindGroup,
+        uniform_buf: wgpu::Buffer,
+        target: wgpu::Texture,
+        readback: wgpu::Buffer,
+    }
+
+    impl Offscreen {
+        const SIDE: u32 = 32;
+        /// SIDE * 4 bytes, padded to COPY_BYTES_PER_ROW_ALIGNMENT.
+        const ROW: u32 = 256;
+
+        /// `None` when there is no DX12 adapter.
+        fn new(frame_rgb: [u8; 3]) -> Option<Self> {
+            let (device, queue, adapter_name) = pollster::block_on(headless_device())?;
+            println!("adapter: {adapter_name}");
+
+            let format = wgpu::TextureFormat::Bgra8Unorm;
+            let (pipeline, bgl) = WgpuState::make_pipeline(&device, format);
+            let (frame_tex, frame_view) = WgpuState::make_frame_texture(&device, 4, 4);
+            let sampler = WgpuState::make_sampler(&device);
+            let uniform_buf = WgpuState::make_uniform_buf(&device);
+            let (mask_tex, mask_view) = WgpuState::make_mask_texture(&device, 4, 4);
+            let fill = |texture: &wgpu::Texture, pixel: &[u8]| {
+                queue.write_texture(
+                    wgpu::TexelCopyTextureInfo {
+                        texture,
+                        mip_level: 0,
+                        origin:    wgpu::Origin3d::ZERO,
+                        aspect:    wgpu::TextureAspect::All,
+                    },
+                    &pixel.repeat(16),
+                    wgpu::TexelCopyBufferLayout {
+                        offset:         0,
+                        bytes_per_row:  Some(4 * pixel.len() as u32),
+                        rows_per_image: None,
+                    },
+                    wgpu::Extent3d { width: 4, height: 4, depth_or_array_layers: 1 },
+                );
+            };
+            let [r, g, b] = frame_rgb;
+            fill(&frame_tex, &[b, g, r, 255]);
+            fill(&mask_tex, &[255]);
+            let bind_group =
+                WgpuState::make_bind_group(&device, &bgl, &frame_view, &sampler, &uniform_buf, &mask_view);
+
+            let target = device.create_texture(&wgpu::TextureDescriptor {
+                label:           Some("offscreen-target"),
+                size:            wgpu::Extent3d { width: Self::SIDE, height: Self::SIDE, depth_or_array_layers: 1 },
+                mip_level_count: 1,
+                sample_count:    1,
+                dimension:       wgpu::TextureDimension::D2,
+                format,
+                usage:           wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+                view_formats:    &[],
+            });
+            let readback = device.create_buffer(&wgpu::BufferDescriptor {
+                label:              Some("offscreen-readback"),
+                size:               (Self::ROW * Self::SIDE) as u64,
+                usage:              wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+                mapped_at_creation: false,
+            });
+            Some(Self { device, queue, pipeline, bind_group, uniform_buf, target, readback })
+        }
+
+        /// Renders once and returns the target as BGRA rows of `ROW` bytes.
+        fn render(&self, uniforms: &Uniforms) -> Vec<u8> {
+            self.queue.write_buffer(&self.uniform_buf, 0, &uniform_bytes(uniforms));
+            let mut enc = self.device.create_command_encoder(&Default::default());
+            let view = self.target.create_view(&Default::default());
+            encode_pass(&mut enc, &view, &self.pipeline, &self.bind_group);
+            enc.copy_texture_to_buffer(
+                wgpu::TexelCopyTextureInfo {
+                    texture:   &self.target,
+                    mip_level: 0,
+                    origin:    wgpu::Origin3d::ZERO,
+                    aspect:    wgpu::TextureAspect::All,
+                },
+                wgpu::TexelCopyBufferInfo {
+                    buffer: &self.readback,
+                    layout: wgpu::TexelCopyBufferLayout {
+                        offset:         0,
+                        bytes_per_row:  Some(Self::ROW),
+                        rows_per_image: None,
+                    },
+                },
+                wgpu::Extent3d { width: Self::SIDE, height: Self::SIDE, depth_or_array_layers: 1 },
+            );
+            self.queue.submit([enc.finish()]);
+            self.readback.slice(..).map_async(wgpu::MapMode::Read, |r| r.expect("map"));
+            self.device.poll(wgpu::PollType::wait_indefinitely()).expect("poll");
+            let bytes = self.readback.slice(..).get_mapped_range().expect("mapped range").to_vec();
+            self.readback.unmap();
+            bytes
+        }
+
+        fn rgb(bytes: &[u8], x: u32, y: u32) -> [u8; 3] {
+            let at = (y * Self::ROW + x * 4) as usize;
+            [bytes[at + 2], bytes[at + 1], bytes[at]]
+        }
+    }
+
+    /// No pointer and no mark over the whole frame.
+    fn plain() -> Uniforms {
+        Uniforms {
+            crop: [0.0, 0.0, 1.0, 1.0],
+            color_mode: 0,
+            interp_mode: 0,
+            cursor_x: CURSOR_HIDDEN,
+            cursor_y: CURSOR_HIDDEN,
+            edge_threshold: 0.1,
+            pointer: PointerDraw::marker(POINTER_NONE),
+            mark: MarkDraw::NONE,
+        }
+    }
+
+    /// The mark (ADR 0030) on a word covering output pixels 10..20 by 12..18, with 3 px lines.
+    /// Needs a GPU, so it is ignored by `cargo test`. Run with
+    /// `cargo test -p cv-magnifier mark_ -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn mark_shader_draws_each_style() {
+        let (grey, red) = ([100, 100, 100], [255, 0, 0]);
+        let Some(target) = Offscreen::new(grey) else {
+            println!("no DX12 adapter; skipped");
+            return;
+        };
+        let mark = |style: HighlightStyle, alpha| MarkDraw {
+            rect: [10.0, 12.0, 20.0, 18.0],
+            colour: [1.0, 0.0, 0.0, alpha],
+            style: style.as_u32(),
+            thickness: 3.0,
+        };
+        // Every pixel is either the mark's colour or the frame's.
+        let check = |uniforms: &Uniforms, marked: [u8; 3], base: [u8; 3], hit: &dyn Fn(u32, u32) -> bool| {
+            let out = target.render(uniforms);
+            for y in 0..Offscreen::SIDE {
+                for x in 0..Offscreen::SIDE {
+                    let want = if hit(x, y) { marked } else { base };
+                    let got = Offscreen::rgb(&out, x, y);
+                    assert!(got.iter().zip(want).all(|(g, w)| g.abs_diff(w) <= 1), "({x}, {y}): {got:?}, not {want:?}");
+                }
+            }
+        };
+        let word = |x: u32, y: u32| (10..20).contains(&x) && (12..18).contains(&y);
+        let frame = |x: u32, y: u32| (7..23).contains(&x) && (9..21).contains(&y) && !word(x, y);
+        let line = |x: u32, y: u32| (10..20).contains(&x) && (18..21).contains(&y);
+
+        check(&Uniforms { mark: mark(HighlightStyle::Frame, 1.0), ..plain() }, red, grey, &frame);
+        check(&Uniforms { mark: mark(HighlightStyle::Underline, 1.0), ..plain() }, red, grey, &line);
+        // 35% red over grey 100: 100 + 0.35 * 155, and 65.
+        check(&Uniforms { mark: mark(HighlightStyle::Block, 0.35), ..plain() }, [154, 65, 65], grey, &word);
+
+        // The colour filters change the frame and leave the mark alone.
+        for (color_mode, base) in [(1, [155; 3]), (2, [100; 3]), (3, [155; 3])] {
+            let uniforms = Uniforms { color_mode, mark: mark(HighlightStyle::Frame, 1.0), ..plain() };
+            check(&uniforms, red, base, &frame);
+        }
+
+        // The pointer is drawn over the mark: a blue 4x4 one with its corner at (8, 10).
+        let pointer = PointerDraw {
+            kind: POINTER_SHAPE,
+            mask: (4, 4),
+            hotspot: (0, 0),
+            size: 1.0,
+            outline: 0.0,
+            fill: [0.0, 0.0, 1.0, 1.0],
+            outline_colour: [0.0; 4],
+        };
+        let out = target.render(&Uniforms {
+            cursor_x: 8,
+            cursor_y: 10,
+            pointer,
+            mark: mark(HighlightStyle::Frame, 1.0),
+            ..plain()
+        });
+        assert_eq!(Offscreen::rgb(&out, 9, 11), [0, 0, 255], "pointer over the frame's corner");
+        assert_eq!(Offscreen::rgb(&out, 7, 9), red, "the frame beside it");
+    }
+
+    /// Style 0 draws nothing, whatever else the mark's fields hold (ADR 0030). Ignored and run as
+    /// `mark_shader_draws_each_style`.
+    #[test]
+    #[ignore]
+    fn mark_style_zero_changes_no_pixel() {
+        let Some(target) = Offscreen::new([100, 150, 200]) else {
+            println!("no DX12 adapter; skipped");
+            return;
+        };
+        let off = MarkDraw { rect: [10.0, 12.0, 20.0, 18.0], colour: [1.0; 4], style: 0, thickness: 3.0 };
+        for color_mode in 0..4 {
+            let without = target.render(&Uniforms { color_mode, ..plain() });
+            assert_eq!(without, target.render(&Uniforms { color_mode, mark: off, ..plain() }));
+        }
     }
 
     async fn headless_device() -> Option<(wgpu::Device, wgpu::Queue, String)> {
