@@ -1,8 +1,8 @@
 # Next
 
-State: ready
+State: in-progress
 Item: 12.3a cv-core: `ReadUnit` and its setting, the actions and bindings, sentence stepping, wording.
-Branch: none
+Branch: step/12.3a-step-core
 ADR: 0029 (Accepted 2026-12-21)
 Last approved: B-010, fix/B-010-sapi-early-finish, 2026-12-22
 Stacking: off
@@ -10,7 +10,8 @@ Integration branch: none
 
 ## Resume
 
-- B-010 approved by your /flow:approve B-010 on 2026-12-22, with no notes. PR #145 not merged yet.
+- 12.3a plan approved 2026-12-22, with: three new notes (`ReadNote::Top`, `StepEnd`, `StepSkipped`, all `Kind::Command`, so a step's answer cuts speech off), and the three chords in `DEFAULT_BINDINGS` now, as ADR 0029 says, so they are registered before 12.3b gives them something to do.
+- B-010 approved by your /flow:approve B-010 on 2026-12-22, with no notes. Merged as PR #145.
 - B-010 plan approved 2026-12-22, with Claude to run the Verify list ("You verify it"). Cause proved: SAPI gives the stream after a stop the stopped one's number, and the stopped one's end event was read afterwards. On the old code the new `sapi_probe` rounds finished early 10 of 10 (13 ms); fixed, 0 of 10 (3.9 s). Fix, in cv-tts only: `stop` takes and drops SAPI's queued events, and `Streams` counts an end only after that stream's start (`SPEI_START_INPUT_STREAM` is now in the interest mask; read as a detail of ADR 0013, no new ADR).
 - For 12.4a (ADR 0030): word events must go through the same loop (`take_events`) and the same started check in `Streams`, or a stopped utterance's words are taken for the new one's.
 - B-012 recorded (minor, open): mouse echo timed out over a text box in Claude's .NET test window. Not part of B-010.
