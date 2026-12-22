@@ -380,6 +380,8 @@ impl Speaker {
                 }
             }
         }
+        // Words first: one is only of use while its sentence is still speaking.
+        self.collect_words();
         self.collect_finished(now);
         self.queue.tick(now);
         self.check_synthesis_timeout(now);
@@ -539,8 +541,8 @@ impl Speaker {
                     self.speaking = None;
                     self.log.line(format_args!("engine stop took {} ms", began.elapsed().as_millis()));
                 }
-                SpeechOp::Speak { id, text } => {
-                    let spoke = self.engines.as_mut().is_some_and(|e| e.speak(id, &text, false));
+                SpeechOp::Speak { id, text, words } => {
+                    let spoke = self.engines.as_mut().is_some_and(|e| e.speak(id, &text, words));
                     if spoke {
                         self.speaking = Some(id);
                         self.log.line(format_args!("speak id {id}: {} characters", text.chars().count()));
@@ -550,6 +552,14 @@ impl Speaker {
                     }
                 }
             }
+        }
+    }
+
+    /// Tells the queue which words the voice reached (ADR 0030); it keeps the newest.
+    fn collect_words(&mut self) {
+        let Some(engines) = &mut self.engines else { return };
+        for (id, span) in engines.take_words() {
+            self.queue.word(id, span);
         }
     }
 
@@ -749,14 +759,14 @@ mod tests {
         let now = Instant::now();
         let mut queue = SpeechQueue::new();
         let ops = reading_ops(&mut queue, now, &sentence(now, 0, "One."));
-        assert_eq!(ops, [SpeechOp::Speak { id: 1, text: "One.".into() }]);
+        assert_eq!(ops, [SpeechOp::Speak { id: 1, text: "One.".into(), words: true }]);
         assert!(reading_ops(&mut queue, now, &sentence(now, 1, "Two.")).is_empty());
         assert_eq!(queue.waiting(), 1);
         let stop = CoreEvent::ReadingStop { at: now, session: 3 };
         assert_eq!(reading_ops(&mut queue, now, &stop), [SpeechOp::Stop]);
         assert_eq!(queue.waiting(), 0);
         let note = CoreEvent::ReadingNote { at: now, note: cv_core::ReadNote::End };
-        assert_eq!(reading_ops(&mut queue, now, &note), [SpeechOp::Speak { id: 2, text: "End of text".into() }]);
+        assert_eq!(reading_ops(&mut queue, now, &note), [SpeechOp::Speak { id: 2, text: "End of text".into(), words: false }]);
         assert!(reading_ops(&mut queue, now, &pointer_word("hello", 1)).is_empty());
     }
 

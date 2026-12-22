@@ -129,6 +129,8 @@ pub struct WordSpan {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ReadProgress {
     Started(u32),
+    /// The voice reached this word of the sentence (ADR 0030).
+    Word(u32, WordSpan),
     Finished(u32),
     /// Foreground speech, a silence or a new session ended it. Sent once per cut session.
     CutOff,

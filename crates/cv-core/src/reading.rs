@@ -618,6 +618,8 @@ impl Session {
                     self.stop();
                 }
             }
+            // Where the voice is inside a sentence changes nothing here (ADR 0030, roadmap 12.4b).
+            ReadProgress::Word(..) => {}
             ReadProgress::CutOff => self.pause(),
         }
     }
@@ -1315,6 +1317,26 @@ mod tests {
         // Speech off ends it.
         s.stop();
         assert_eq!(s.step_key(), None);
+    }
+
+    #[test]
+    fn a_word_does_not_change_the_session() {
+        use crate::events::WordSpan;
+        let word = ReadProgress::Word(0, WordSpan { start: 0, len: 3 });
+        let (mut with, mut without) = (reading("One. Two."), reading("One. Two."));
+        for s in [&mut with, &mut without] {
+            s.end();
+            speak(s, "One.", false);
+        }
+        with.progress(1, word);
+        for s in [&mut with, &mut without] {
+            finish(s, 0);
+            speak(s, "Two.", true);
+        }
+        // Late, after its sentence.
+        with.progress(1, word);
+        assert_eq!(with.step(), without.step());
+        assert_eq!(with.step_key(), without.step_key());
     }
 
     #[test]
