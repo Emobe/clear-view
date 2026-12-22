@@ -1,8 +1,8 @@
 # Next
 
-State: ready
+State: in-progress
 Item: 12.3b cv-platform-win and app: the steps, Ctrl+Alt+Shift+Left, Right and U, the panel selector.
-Branch: none
+Branch: step/12.3b-reading-steps
 ADR: 0029 (Accepted 2026-12-21)
 Last approved: 12.3a, step/12.3a-step-core, 2026-12-22
 Stacking: off
@@ -10,7 +10,8 @@ Integration branch: none
 
 ## Resume
 
-- 12.3a approved by your /flow:approve 12.3a on 2026-12-22, with no notes. PR #146 not merged yet. Next is 12.3b (ADR 0029 Accepted); start from "For 12.3b" below.
+- 12.3b plan approved 2026-12-22, with seven readings of ADR 0029: (1) a sentence step reads a paragraph of up to 20,000 UTF-16 units; in a longer one that press moves by one line; (2) the same when the sentence can't be found again by Characters; (3) 200 blank units in a row say "Nothing to read here" and the place moves there; (4) several waiting steps that meet the top or end stop at the last unit reached and say so; (5) with no session and a blank start point, either key goes forward to the first unit with text; (6) a failed call ends the session, "Program not responding" for a timeout, else "Nothing to read here"; (7) a step with our own panel in front says "Nothing to read here" and the place is lost, as with R. TESTER.md gets no speech keys here; that is 12.7's.
+- 12.3a approved by your /flow:approve 12.3a on 2026-12-22, with no notes. Merged as PR #146.
 - 12.3a Verify list run by Claude at your request on 2026-12-22 (debug builds, docked top, Hazel, a test file in Notepad): all 5 as expected. 1: all 13 chords were taken while the app ran, no registration failure. 2: R started, paused and resumed at the sentence it was in; Ctrl paused it. Right and Left did nothing but silence. 3: `tts_read_unit` went from Sentence to Paragraph, nothing spoken. 4: speech off, R did nothing, Z showed and hid the docked window, Up and Down went 7.7, 8.7, 7.7. 5: only Z, Up and Down taken, the other ten chords free, no speech controls in the panel. Exit code 0 and the system cursor shown both times. Speech was checked from the log, not heard, and nobody looked at the magnified picture. settings.json was put back.
 - 12.3a built (2026-12-22, ADR 0029): cv-core, plus the key map in cv-platform-win's hotkey.rs and `READ_CHUNK_MAX` moved from its reading/map.rs to `reading`. `ReadUnit` (`next`, `label`), `AppState::tts_read_unit`, `Action::ReadNext`, `ReadPrevious`, `CycleReadUnit` and their three bindings; `reading::is_blank`, `ReadStep`, `waiting_moves`, `sentence_step` (`StepFrom`, `SentenceStep`), `Session::step_key` and `stepped`; `CoreEvent::ReadingStep`; `ReadNote::Top`, `StepEnd`, `StepSkipped`; `wording::step_text`, `read_unit_spoken`. cv-tts already speaks `ReadingStep` through `utterances_for`.
 - For 12.3b: (1) app's action closure needs arms for the three actions: the first two go to the reader, U speaks `read_unit_spoken` and wakes the panel. `tts_read_unit` goes in `apply_changes`. (2) A step press: `step_key()`; with a place, check `Unchanged` and move by `waiting_moves(steps, false)`; with `None` or a changed document, find the start point and move by `waiting_moves(steps, true)`. Each chord's own Ctrl comes between the steps as a `Silence`, so steps are gathered across silences. (3) After a step `stepped()` gives the place: keep the unit's start under its chunk number, at offset 0. `Press::Resume` then gives that place, and reading must go on from the start of the sentence holding it (`sentence_at`). (4) A step at the edge says `Top` or `StepEnd` and keeps the place; a refused unit says `StepSkipped` and becomes the place. Never `End` or `Skipped` for a step: they queue instead of cutting off. (5) The chord check against Word, Chrome, Edge and Explorer: a web search on 2026-12-22 found no clash, but the full lists were not read. (6) TESTER.md lists no reading keys.
