@@ -1,6 +1,6 @@
 # Next
 
-State: in-progress
+State: awaiting-approval
 Item: 12.5 Highlight the spoken word in the magnified view, with colour and shape settings (ADR 0030).
 Branch: step/12.5-spoken-word-highlight
 ADR: 0030 (Accepted), 0034 for steps (Accepted)
@@ -20,6 +20,7 @@ Integration branch: none
 
 ## Resume
 
+- 12.5 built (2026-12-22, ADR 0030), gate passed, with `cargo build -p app --no-default-features`; the app was not run. The two mark tests on the GPU (`cargo test -p cv-magnifier mark_ -- --ignored`) pass on this machine: every pixel of each style, the filters, the pointer on top, style 0. cv-core: `HighlightStyle`, three settings, `spoken_word_wanted`, `rect_in_output`. cv-magnifier: `View::word`, `note_word`, `mark_draw`, `MarkDraw`, `draw_mark`, 144-byte uniforms. The reader's `follows()` uses `spoken_word_wanted`. TESTER.md is unchanged: it does not describe reading documents yet, so that waits for the tester build (12.7).
 - 12.4c approved by your /flow:approve 12.4c on 2026-12-22, with no notes and no test results of your own given. PR #152 not merged yet. Next is 12.5: ADR 0030 "Highlight" covers it (the shader, the 144-byte uniforms, the settings, the panel), and ADR 0034 adds two Verify points: the mark goes when a step has been spoken, and on Ctrl. B-017 (normal) and B-018 (minor) are open; neither blocks.
 - **12.4c fix added on 2026-12-22 with the owner's yes, and run by Claude at their request the same day: Verify 4 and 9 pass in Notepad** (the committed code, 10x fullscreen, judged from the log). A 1979-unit paragraph by step: followed to its last word, 3 scrolls, 390 of 390 rectangles inside the view, the mouse took the view and a word took it back. Read with Ctrl+Alt+Shift+R for 26 s: 2 scrolls, 240 of 240. No failed lookup in either. Not run again in Brave after the fix. Found in the run below. In Notepad, `GetBoundingRectangles` fails with E_UNEXPECTED (0x8000ffff) for a word just below the window's bottom edge in a paragraph that is partly visible, instead of giving no rectangle. So nothing scrolls: a step stops being followed there (reading 2 of the plan), and reading (12.4b, already on master) is not followed until its text is in view again. Seen at the same word 5 times out of 5. Fix, `map::rects_or_none`, used by `word_rect` for both calls: a failure that is not a timeout counts as no rectangle, so ADR 0032's scroll runs. The same change tried in a build before it was committed: 386 of 389 words of a 1979-unit paragraph gave a rectangle, 3 scrolls. It reads ADR 0032's "is empty" and ADR 0034's "fails" more loosely, which the owner accepted.
 - **12.4c Verify list run by Claude at the owner's request on 2026-12-22** (debug builds, SAPI Hazel at rate 90 to 100, own test file in Notepad and own page in Brave with a temporary profile; judged from the log, not heard, and the magnified picture not looked at; settings.json restored). 1 pass (word, line, sentence; paragraph in 4). 2 pass, with headings and a link. 3 pass, docked top in both and bottom in Brave. 4 **failed in Notepad** before the fix (above), passed in Brave. 5 see below. 6 pass. 7 pass: "Part not read", no scroll, nothing of the value in the log. 8 pass. 9 pass with the fix; without it no word came after the mouse. 10 pass. 11 and 12 pass, the same `[track]` lines in both builds. Every rectangle followed was inside the view, except one while the mouse was moving. Exit code 0 and the cursor shown every time.
@@ -86,7 +87,19 @@ Integration branch: none
 
 ## Verify
 
-Nothing waiting.
+Speech on, the magnifier on, a text file in Notepad unless it says otherwise. The controls are in the panel under Speech.
+
+1. 10x fullscreen, Ctrl+Alt+Shift+R: a yellow frame moves with the voice and covers no letters.
+2. Frame, Underline and Block, each with the four colour filters: the mark keeps its own colour.
+3. Change the colour and the thickness while it reads: the mark changes at once. Restart the app: they are kept. Thickness is greyed out for Block.
+4. Pause with Ctrl+Alt+Shift+R, press Ctrl, and let the text end: the mark goes each time.
+5. Step with Ctrl+Alt+Shift+Right and Left by word, line, sentence and paragraph: the words are marked, and the mark goes once the step has been spoken, and on Ctrl.
+6. Docked, with the pointer near the panel so the desktop pans: the mark is in the panel only, never in the panned area.
+7. A Brave page, reading past the bottom of the window: after each scroll the mark is back on the voice by the next word or two. It can sit on the wrong text until then.
+8. "Follow the word being read" off, highlight on: the view stays and the word is still marked when it is in view; the document still scrolls. Both off: no mark, no scrolling.
+9. Put the pointer on the word being read: the pointer is drawn on top of the mark.
+10. Speech off: the magnifier looks and behaves as before.
+11. `cargo run -p app --no-default-features`: the same as 10, and no highlight controls.
 
 ## Notes
 
