@@ -1,12 +1,13 @@
 //! The reader thread's rules that need no Windows call (ADR 0028): the limits, what may be read,
-//! how a chunk is made and cut, and the `[read]` log lines. The range guard's own rules are in
+//! how a chunk is made and cut, which word is looked up and how the app is scrolled to it (ADR 0030,
+//! 0032), and the `[read]` log lines. The range guard's own rules are in
 //! range_guard/rules.rs (ADR 0031).
 
 use std::time::{Duration, Instant};
 
 /// The longest chunk, in UTF-16 units.
 pub(super) use cv_core::reading::READ_CHUNK_MAX;
-use cv_core::ReadUnit;
+use cv_core::{ReadProgress, ReadUnit, ScreenRect, WordSpan};
 use cv_core::reading::{ChunkEnd, READ_BLANK_MAX, ReadStep, clean, sentences};
 
 use super::ReaderCommand;
@@ -233,6 +234,147 @@ pub(super) fn step_line(unit: ReadUnit, moves: i32, opening: bool, said: StepSai
         "[read] step by {}: {moves:+}{}, {what}, {:.1} ms",
         unit.label().to_lowercase(),
         if opening { " from a new start" } else { "" },
+        took.as_secs_f64() * 1000.0
+    )
+}
+
+/// The word to look up next (ADR 0030): the newest the voice reached. One it has left before it was
+/// looked up is passed over.
+#[derive(Debug, Default)]
+pub(super) struct Voice {
+    waiting: Option<Heard>,
+}
+
+/// A word of a sentence of the session being read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct Heard {
+    /// The sentence.
+    pub(super) index: u32,
+    /// `None`: its first word. The sentence has only started.
+    pub(super) span: Option<WordSpan>,
+}
+
+impl Voice {
+    /// Takes in a report. One about another session than `current` changes nothing.
+    pub(super) fn heard(&mut self, current: u32, session: u32, state: ReadProgress) {
+        if session != current {
+            return;
+        }
+        match state {
+            ReadProgress::Started(index) => self.waiting = Some(Heard { index, span: None }),
+            ReadProgress::Word(index, span) => self.waiting = Some(Heard { index, span: Some(span) }),
+            ReadProgress::Finished(index) => self.waiting = self.waiting.filter(|w| w.index > index),
+            ReadProgress::CutOff => self.waiting = None,
+        }
+    }
+
+    pub(super) fn take(&mut self) -> Option<Heard> {
+        self.waiting.take()
+    }
+}
+
+/// How the app is scrolled to a word (ADR 0032).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum ScrollBy {
+    /// The element around the word.
+    Element,
+    /// The word's own range.
+    Range,
+}
+
+/// `encloses_only_part`: the element around the word is known not to be the whole document.
+/// `has_item`: it has the ScrollItem pattern.
+pub(super) fn scroll_by(encloses_only_part: bool, has_item: bool) -> ScrollBy {
+    if encloses_only_part && has_item { ScrollBy::Element } else { ScrollBy::Range }
+}
+
+/// Only to a word with no rectangle, and once for each sentence.
+pub(super) fn may_scroll(has_rect: bool, scrolled: bool) -> bool {
+    !has_rect && !scrolled
+}
+
+/// How a call went, for the log.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Went {
+    Ok,
+    Failed,
+    TimedOut,
+}
+
+impl Went {
+    pub(super) fn failed(hung: bool) -> Self {
+        if hung { Self::TimedOut } else { Self::Failed }
+    }
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::Ok => "ok",
+            Self::Failed => "failed",
+            Self::TimedOut => "timed out",
+        }
+    }
+}
+
+/// The `[read]` line for a scroll. `rect` is the word's after it. It takes no text, so it can never
+/// print one.
+pub(super) fn scroll_line(
+    session: u32,
+    index: u32,
+    by: ScrollBy,
+    went: Went,
+    rect: Option<ScreenRect>,
+    took: Duration,
+) -> String {
+    let by = match by {
+        ScrollBy::Element => "element",
+        ScrollBy::Range => "range",
+    };
+    format!(
+        "[read] session {session} sentence {index} scroll by {by}: {}, {}, {:.1} ms",
+        went.name(),
+        rect.map_or("no rectangle yet".to_string(), |r| r.to_string()),
+        took.as_secs_f64() * 1000.0
+    )
+}
+
+/// How a word was looked for, for the log.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum WordBy {
+    Characters,
+    FindText,
+    /// Not in the rest of the sentence.
+    Missing,
+    /// The range guard refused it.
+    Refused,
+    /// The sentence itself was not found, so none of its words are looked up.
+    NoSentence,
+    /// A call failed or timed out.
+    Call(Went),
+}
+
+/// The `[read]` line for one word: its place in the sentence and on the screen, as numbers. It takes
+/// no text, so it can never print one.
+pub(super) fn word_line(
+    session: u32,
+    index: u32,
+    span: WordSpan,
+    by: WordBy,
+    rect: Option<ScreenRect>,
+    took: Duration,
+) -> String {
+    let by = match by {
+        WordBy::Characters => "by characters",
+        WordBy::FindText => "by find",
+        WordBy::Missing => "not found",
+        WordBy::Refused => "REFUSED",
+        WordBy::NoSentence => "sentence not found",
+        WordBy::Call(went) => went.name(),
+    };
+    format!(
+        "[read] session {session} sentence {index} word {}+{}: {by}, {}, {:.1} ms",
+        span.start,
+        span.len,
+        rect.map_or("no rectangle".to_string(), |r| r.to_string()),
         took.as_secs_f64() * 1000.0
     )
 }
@@ -466,6 +608,102 @@ mod tests {
         assert_eq!(
             step_line(ReadUnit::Word, 0, true, StepSaid::Blank, Duration::ZERO),
             "[read] step by word: +0 from a new start, only blank, 0.0 ms"
+        );
+    }
+
+    const RECT: ScreenRect = ScreenRect { left: 5, top: 10, width: 40, height: 20 };
+
+    fn at(start: u32, len: u32) -> WordSpan {
+        WordSpan { start, len }
+    }
+
+    #[test]
+    fn only_the_newest_word_is_looked_up() {
+        let mut voice = Voice::default();
+        assert_eq!(voice.take(), None);
+        voice.heard(3, 3, ReadProgress::Started(0));
+        assert_eq!(voice.take(), Some(Heard { index: 0, span: None }), "the first word");
+        voice.heard(3, 3, ReadProgress::Word(0, at(0, 3)));
+        voice.heard(3, 3, ReadProgress::Word(0, at(4, 5)));
+        assert_eq!(voice.take(), Some(Heard { index: 0, span: Some(at(4, 5)) }));
+        assert_eq!(voice.take(), None, "once");
+        // The end of one sentence and the start of the next come together.
+        voice.heard(3, 3, ReadProgress::Word(0, at(10, 2)));
+        voice.heard(3, 3, ReadProgress::Finished(0));
+        assert_eq!(voice.take(), None);
+        voice.heard(3, 3, ReadProgress::Started(1));
+        voice.heard(3, 3, ReadProgress::Finished(0));
+        assert_eq!(voice.take(), Some(Heard { index: 1, span: None }));
+    }
+
+    #[test]
+    fn a_word_of_another_sentence_or_session_is_ignored() {
+        let mut voice = Voice::default();
+        voice.heard(3, 2, ReadProgress::Started(0));
+        voice.heard(3, 2, ReadProgress::Word(0, at(0, 3)));
+        assert_eq!(voice.take(), None);
+        voice.heard(3, 3, ReadProgress::Started(1));
+        voice.heard(3, 2, ReadProgress::CutOff);
+        assert_eq!(voice.take(), Some(Heard { index: 1, span: None }));
+        voice.heard(3, 3, ReadProgress::Started(1));
+        voice.heard(3, 3, ReadProgress::CutOff);
+        assert_eq!(voice.take(), None);
+    }
+
+    #[test]
+    fn element_is_scrolled_when_it_is_not_the_document() {
+        assert_eq!(scroll_by(true, true), ScrollBy::Element);
+    }
+
+    #[test]
+    fn document_or_no_item_pattern_scrolls_the_range() {
+        assert_eq!(scroll_by(false, true), ScrollBy::Range);
+        assert_eq!(scroll_by(true, false), ScrollBy::Range);
+        assert_eq!(scroll_by(false, false), ScrollBy::Range);
+    }
+
+    #[test]
+    fn one_scroll_per_sentence() {
+        assert!(may_scroll(false, false));
+        assert!(!may_scroll(false, true));
+    }
+
+    #[test]
+    fn no_scroll_with_a_rectangle() {
+        assert!(!may_scroll(true, false));
+        assert!(!may_scroll(true, true));
+    }
+
+    #[test]
+    fn scroll_line_has_no_text() {
+        let took = Duration::from_micros(4100);
+        assert_eq!(
+            scroll_line(3, 7, ScrollBy::Element, Went::Ok, None, took),
+            "[read] session 3 sentence 7 scroll by element: ok, no rectangle yet, 4.1 ms"
+        );
+        assert_eq!(
+            scroll_line(3, 7, ScrollBy::Range, Went::Ok, Some(RECT), took),
+            "[read] session 3 sentence 7 scroll by range: ok, (5, 10) 40x20, 4.1 ms"
+        );
+        for (hung, name) in [(false, "failed"), (true, "timed out")] {
+            assert!(scroll_line(3, 7, ScrollBy::Range, Went::failed(hung), None, took).contains(name));
+        }
+    }
+
+    #[test]
+    fn word_line_has_no_text() {
+        let took = Duration::from_micros(3200);
+        assert_eq!(
+            word_line(3, 7, at(12, 5), WordBy::Characters, Some(RECT), took),
+            "[read] session 3 sentence 7 word 12+5: by characters, (5, 10) 40x20, 3.2 ms"
+        );
+        assert_eq!(
+            word_line(3, 7, at(12, 5), WordBy::Refused, None, took),
+            "[read] session 3 sentence 7 word 12+5: REFUSED, no rectangle, 3.2 ms"
+        );
+        assert_eq!(
+            word_line(3, 7, at(0, 5), WordBy::Call(Went::TimedOut), None, took),
+            "[read] session 3 sentence 7 word 0+5: timed out, no rectangle, 3.2 ms"
         );
     }
 }

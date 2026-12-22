@@ -16,6 +16,11 @@
 //!   text.
 //! - The step keys (ADR 0029) pause reading, move by the saved unit and speak the unit there as
 //!   `CoreEvent::ReadingStep`. All that wait when the thread wakes are done as one.
+//! - While the magnifier is on and `tts_read_follow` is set, it looks up where the word being spoken
+//!   is on the screen and publishes it as `CoreEvent::ReadingWord` (ADR 0030): after the next
+//!   sentence went to speech, before the next chunk is read. A word out of view scrolls the document,
+//!   once a sentence (ADR 0032). `rect: None` follows the last rectangle when reading pauses or ends,
+//!   before any UI Automation call.
 //! - It changes nothing system-wide, and never moves the app's caret.
 
 mod map;
@@ -33,8 +38,8 @@ use std::{
 };
 
 use cv_core::{
-    AppId, CoreEvent, EventHub, HiddenText, ReadNote, SharedState,
-    reading::{Place, Press, ReadStep, Sentence, Session, Step, Unchanged, waiting_moves},
+    AppId, CoreEvent, EventHub, HiddenText, ReadNote, ScreenRect, SharedState,
+    reading::{Place, Press, ReadStep, Sentence, Session, Step, Unchanged, first_word, waiting_moves},
 };
 use windows::Win32::{
     System::{
@@ -48,8 +53,8 @@ use crate::{
     caret::{create_uia, exe_name, foreground},
     hover::read::Failed,
 };
-use map::{Order, StepSaid, Walked};
-use read::{Found, Holder, Position, Reader, Unit};
+use map::{Order, StepSaid, Voice, Walked, Went, WordBy};
+use read::{Found, Holder, Position, Reader, Trace, Unit};
 
 /// How long `shutdown` waits for the thread. A call blocked in a hung app can take up to about
 /// twice the UI Automation timeout; after this the thread is left to end with the process.
@@ -96,7 +101,7 @@ impl ReaderWaker {
         self.send(Message::Command(command, at));
     }
 
-    /// Speech was turned on or off: turning it off ends reading.
+    /// Speech or following the word was turned on or off: speech off ends reading.
     pub fn wake(&self) {
         self.send(Message::Wake);
     }
@@ -165,6 +170,8 @@ fn run(hub: Arc<EventHub>, state: SharedState, commands: Receiver<Message>) {
         own_pid: unsafe { GetCurrentProcessId() },
         session: Session::new(),
         open: None,
+        voice: Voice::default(),
+        shown: false,
     }
     .run(&commands, &events);
 
@@ -185,6 +192,8 @@ struct Open {
     chunks: VecDeque<Kept>,
     /// The chunk the last sentence handed out starts in.
     last_said: Option<u32>,
+    /// The sentence being spoken and the one handed out after it, to look up their words.
+    spoken: VecDeque<Spoken>,
     /// The app's caret when reading paused. `None`: not paused, or it could not be read.
     paused_caret: Option<Option<IUIAutomationTextRange>>,
     /// A step made this place, so reading goes on from the start of the sentence holding it.
@@ -198,6 +207,23 @@ struct Kept {
     text: String,
 }
 
+/// A sentence handed to speech. No `Debug`: it holds text.
+struct Spoken {
+    index: u32,
+    place: Place,
+    text: String,
+    trail: Trail,
+}
+
+/// Where a sentence is in the document (ADR 0030).
+enum Trail {
+    /// Not looked for yet.
+    New,
+    At(Trace),
+    /// Not found, or a call timed out: none of its words are looked up any more.
+    Lost,
+}
+
 impl Open {
     fn new(at: Instant, front: &Front, holder: Holder, start: IUIAutomationTextRange) -> Self {
         let app = AppId { pid: holder.pid, exe: exe_name(holder.pid) };
@@ -209,6 +235,7 @@ impl Open {
             position: Position::new(start),
             chunks: VecDeque::new(),
             last_said: None,
+            spoken: VecDeque::new(),
             paused_caret: None,
             stepped: false,
         }
@@ -242,6 +269,62 @@ impl Open {
             self.chunks.drain(..i);
         }
     }
+
+    /// Where the word heard is on the screen, with one scroll for the sentence when it is out of
+    /// view. `None` when that can't be told: the view stays where it is.
+    fn look_up(&mut self, reader: &Reader, session: u32, heard: map::Heard) -> Option<ScreenRect> {
+        let began = Instant::now();
+        let index = heard.index;
+        let Self { holder, chunks, spoken, .. } = self;
+        let spoken = spoken.iter_mut().find(|s| s.index == index)?;
+        let span = heard.span.or_else(|| first_word(&spoken.text))?;
+        let said = |by, rect| log(|| map::word_line(session, index, span, by, rect, began.elapsed()));
+
+        if matches!(spoken.trail, Trail::New) {
+            spoken.trail = Trail::Lost;
+            let chunk = chunks.iter().find(|c| c.number == spoken.place.chunk)?;
+            let before = map::utf16_head(&chunk.text, spoken.place.offset);
+            match reader.trace(holder, &chunk.start, before, &spoken.text) {
+                Ok(Some(trace)) => spoken.trail = Trail::At(trace),
+                Ok(None) => said(WordBy::NoSentence, None),
+                Err(Failed { hung }) => said(WordBy::Call(Went::failed(hung)), None),
+            }
+        }
+        let Trail::At(trace) = &mut spoken.trail else { return None };
+
+        let found = reader.word(holder, trace, &spoken.text, span).and_then(|(by, word)| {
+            let rect = word.as_ref().map(read::word_rect).transpose()?.flatten();
+            Ok((by, word, rect))
+        });
+        let (by, word, rect) = match found {
+            Ok(found) => found,
+            Err(Failed { hung }) => {
+                said(WordBy::Call(Went::failed(hung)), None);
+                if hung {
+                    spoken.trail = Trail::Lost;
+                }
+                return None;
+            }
+        };
+        said(by, rect);
+        let word = word?;
+        if !map::may_scroll(rect.is_some(), trace.scrolled) {
+            return rect;
+        }
+
+        // Whatever happens next, this sentence scrolls no more.
+        trace.scrolled = true;
+        let scrolling = Instant::now();
+        let (by, done) = reader.scroll_to(holder, &word);
+        let rect = done.and_then(|()| read::word_rect(&word));
+        let went = rect.as_ref().map_or_else(|failed| Went::failed(failed.hung), |_| Went::Ok);
+        if went == Went::TimedOut {
+            spoken.trail = Trail::Lost;
+        }
+        let rect = rect.ok().flatten();
+        log(|| map::scroll_line(session, index, by, went, rect, scrolling.elapsed()));
+        rect
+    }
 }
 
 /// The foreground window with a document in it.
@@ -261,6 +344,10 @@ struct ReaderThread {
     own_pid: u32,
     session: Session,
     open: Option<Open>,
+    /// The word to look up next.
+    voice: Voice,
+    /// The last `ReadingWord` published had a rectangle, so one without must follow.
+    shown: bool,
 }
 
 impl ReaderThread {
@@ -288,9 +375,18 @@ impl ReaderThread {
             for event in events {
                 if let CoreEvent::ReadingState { session, state, .. } = event {
                     self.pausing(|s| s.progress(session, state));
+                    self.voice.heard(self.session.id(), session, state);
                 }
             }
-            match self.session.step() {
+            if !self.session.is_reading() || !self.follows() {
+                self.clear_word();
+            }
+            let step = self.session.step();
+            // The voice comes first, then the view, then the text ahead.
+            if matches!(step, Step::NeedChunk | Step::Wait) && self.follow() {
+                continue;
+            }
+            match step {
                 Step::Say(sentence) => self.say(sentence),
                 Step::Note(note) => {
                     // Taken as the session gives it: the press it belongs to is still open.
@@ -309,6 +405,12 @@ impl ReaderThread {
 
     fn speech_on(&self) -> bool {
         self.state.read().tts_enabled
+    }
+
+    /// Whether the words being spoken are looked up and scrolled to.
+    fn follows(&self) -> bool {
+        let state = self.state.read();
+        state.enabled && state.tts_read_follow
     }
 
     fn order(&mut self, order: Order) {
@@ -333,6 +435,11 @@ impl ReaderThread {
     fn pausing<T>(&mut self, change: impl FnOnce(&mut Session) -> T) -> T {
         let was_reading = self.session.is_reading();
         let result = change(&mut self.session);
+        if was_reading && !self.session.is_reading() {
+            // Before the caret is asked for: a caret event held meanwhile must still be fresh
+            // (ADR 0033).
+            self.clear_word();
+        }
         if was_reading
             && !self.session.is_reading()
             && let Some(open) = &mut self.open
@@ -346,6 +453,38 @@ impl ReaderThread {
     /// Reading stopped with no silence: the speech thread drops what it still has of the session.
     fn stop_voice(&self) {
         self.hub.publish(CoreEvent::ReadingStop { at: Instant::now(), session: self.session.id() });
+    }
+
+    /// No word is followed any more. Said once after the last rectangle.
+    fn clear_word(&mut self) {
+        if std::mem::take(&mut self.shown) {
+            self.publish_word(None);
+        }
+    }
+
+    fn publish_word(&self, rect: Option<ScreenRect>) {
+        self.hub.publish(CoreEvent::ReadingWord { at: Instant::now(), session: self.session.id(), rect });
+    }
+
+    /// Looks up the word the voice reached last and publishes where it is (ADR 0030, 0032). False
+    /// when no word was waiting.
+    fn follow(&mut self) -> bool {
+        let Some(heard) = self.voice.take() else { return false };
+        if !self.session.is_reading() || !self.follows() {
+            return true;
+        }
+        let (Some(reader), Some(open)) = (&self.reader, &mut self.open) else { return true };
+        // Nothing is looked up or scrolled behind another window, and the caret there is followed.
+        if foreground_window() != open.window {
+            self.clear_word();
+            return true;
+        }
+        let session = self.session.id();
+        if let Some(rect) = open.look_up(reader, session, heard) {
+            self.shown = true;
+            self.publish_word(Some(rect));
+        }
+        true
     }
 
     fn note(&self, at: Instant, note: ReadNote) {
@@ -520,6 +659,11 @@ impl ReaderThread {
         let Some(open) = &mut self.open else { return };
         open.said(place);
         log(|| map::sentence_line(session, index, text.as_str().chars().count(), last));
+        open.spoken.push_back(Spoken { index, place, text: text.as_str().to_string(), trail: Trail::New });
+        // The one before is being spoken now: this one was asked for when it started.
+        while open.spoken.len() > 2 {
+            open.spoken.pop_front();
+        }
         let app = open.app.clone();
         self.hub.publish(CoreEvent::ReadingText { at: open.at, app, session, index, text, last });
     }
