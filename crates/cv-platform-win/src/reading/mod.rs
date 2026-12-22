@@ -22,6 +22,9 @@
 //!   once a sentence (ADR 0032). `rect: None` follows the last rectangle when reading pauses or ends,
 //!   before any UI Automation call. The unit of a step is followed in the same way while it is
 //!   spoken, although the session is paused then (ADR 0034).
+//! - A browser page that is not there yet is looked for again every 100 ms, for at most 2 s after
+//!   the key press (ADR 0035). `thread::park_timeout` waits for the next try, so every command is
+//!   still handled at once.
 //! - It changes nothing system-wide, and never moves the app's caret.
 
 mod map;
@@ -51,10 +54,11 @@ use windows::Win32::{
 };
 
 use crate::{
-    caret::{create_uia, exe_name, foreground},
+    caret::{Foreground, create_uia, exe_name, foreground},
+    focus::dialog::window_class,
     hover::read::Failed,
 };
-use map::{Order, StepSaid, Voice, Walked, Went, WordBy};
+use map::{Cancel, NotReady, Order, READ_RETRY_EVERY, StepSaid, Voice, WaitLog, WaitStep, Walked, Went, WordBy};
 use read::{Found, Holder, Position, Reader, Trace};
 
 /// How long `shutdown` waits for the thread. A call blocked in a hung app can take up to about
@@ -171,6 +175,7 @@ fn run(hub: Arc<EventHub>, state: SharedState, commands: Receiver<Message>) {
         own_pid: unsafe { GetCurrentProcessId() },
         session: Session::new(),
         open: None,
+        waiting: None,
         voice: Voice::default(),
         shown: false,
     }
@@ -358,6 +363,38 @@ struct Front {
     window: isize,
 }
 
+/// Why there is no document to read.
+enum Missed {
+    /// Say this.
+    Say(ReadNote),
+    /// The page in this window is not there yet.
+    NotReady(Front, NotReady),
+}
+
+impl From<ReadNote> for Missed {
+    fn from(note: ReadNote) -> Self {
+        Self::Say(note)
+    }
+}
+
+/// A key press that waits for a browser's page (ADR 0035). Nothing of the document is kept: each
+/// try starts from the focused element again.
+struct Waiting {
+    want: Want,
+    /// When the key was pressed.
+    at: Instant,
+    window: isize,
+    /// When the next try is due.
+    next: Instant,
+    tries: u32,
+}
+
+/// What to do when the page is there.
+enum Want {
+    Read,
+    Steps(Vec<ReadStep>),
+}
+
 fn foreground_window() -> isize {
     unsafe { GetForegroundWindow() }.0 as isize
 }
@@ -370,6 +407,8 @@ struct ReaderThread {
     own_pid: u32,
     session: Session,
     open: Option<Open>,
+    /// While set, the session is idle and nothing is open.
+    waiting: Option<Waiting>,
     /// The word to look up next.
     voice: Voice,
     /// The last `ReadingWord` published had a rectangle, so one without must follow.
@@ -392,6 +431,9 @@ impl ReaderThread {
             }
             for order in map::orders(waiting) {
                 self.order(order);
+            }
+            if self.waiting.is_some() && !self.speech_on() {
+                self.cancel_wait(Cancel::SpeechOff);
             }
             if self.open.is_some() && !self.speech_on() {
                 log(|| "[read] speech is off: ended".into());
@@ -424,9 +466,72 @@ impl ReaderThread {
                     self.note(at, note);
                 }
                 Step::NeedChunk => self.read_chunk(),
-                // An unpark since the queues were read makes this return at once.
-                Step::Wait => thread::park(),
+                Step::Wait => self.wait(),
             }
+        }
+    }
+
+    /// Nothing to do until something wakes the thread, or the next try for a page is due. An unpark
+    /// since the queues were read makes both parks return at once.
+    fn wait(&mut self) {
+        let Some(waiting) = &self.waiting else { return thread::park() };
+        match map::wait_step(Instant::now(), waiting.at, waiting.next) {
+            WaitStep::Sleep(time) => thread::park_timeout(time),
+            WaitStep::Try => self.try_again(),
+            // The window may have changed since the last try.
+            WaitStep::GiveUp if foreground_window() != waiting.window => self.cancel_wait(Cancel::Window),
+            WaitStep::GiveUp => {
+                let (at, tries) = (waiting.at, waiting.tries);
+                self.waiting = None;
+                log(|| map::wait_line(WaitLog::GaveUp { tries, took: at.elapsed() }));
+                self.note(at, ReadNote::Nothing);
+            }
+        }
+    }
+
+    /// Looks for the page once more, and does what the key asked for when it is there.
+    fn try_again(&mut self) {
+        let Some(mut waiting) = self.waiting.take() else { return };
+        let began = Instant::now();
+        // The same reading of the foreground is searched, so it can't be another window's document.
+        let Some(front) = foreground().filter(|front| front.hwnd.0 as isize == waiting.window) else {
+            return log(|| map::wait_line(WaitLog::Cancelled(Cancel::Window)));
+        };
+        waiting.tries += 1;
+        let at = waiting.at;
+        match self.find_in(&front) {
+            Ok(found) => {
+                log(|| map::wait_line(WaitLog::Ready { tries: waiting.tries, took: at.elapsed() }));
+                match waiting.want {
+                    Want::Read => self.start_in(at, began, found.0, found.1),
+                    Want::Steps(steps) => self.step_in(&steps, at, began, found, None),
+                }
+            }
+            Err(Missed::NotReady(..)) => {
+                waiting.next = Instant::now() + READ_RETRY_EVERY;
+                self.waiting = Some(waiting);
+            }
+            Err(Missed::Say(note)) => self.note(at, note),
+        }
+    }
+
+    /// Says why nothing is read, or waits for the page. The caller has let go of the old document.
+    fn missed(&mut self, missed: Missed, at: Instant, want: Want) {
+        match missed {
+            Missed::Say(note) => self.note(at, note),
+            Missed::NotReady(front, why) => {
+                log(|| map::wait_line(WaitLog::Began(why)));
+                self.session.stop();
+                let next = Instant::now() + READ_RETRY_EVERY;
+                self.waiting = Some(Waiting { want, at, window: front.window, next, tries: 1 });
+            }
+        }
+    }
+
+    /// Nothing is said: the user did something else.
+    fn cancel_wait(&mut self, why: Cancel) {
+        if self.waiting.take().is_some() {
+            log(|| map::wait_line(WaitLog::Cancelled(why)));
         }
     }
 
@@ -449,6 +554,7 @@ impl ReaderThread {
         if self.voice.end_step() {
             self.clear_word();
         }
+        self.cancel_wait(if order == Order::Silence { Cancel::Silence } else { Cancel::Key });
         match order {
             Order::Silence => self.pausing(Session::silence),
             Order::Toggle(_) | Order::Steps(..) if !self.speech_on() => {}
@@ -527,20 +633,26 @@ impl ReaderThread {
         self.hub.publish(CoreEvent::ReadingNote { at, note });
     }
 
-    /// Finds the focused document, or the note that says why there is none.
-    fn find(&self) -> Result<(Front, Holder), ReadNote> {
-        let front = foreground().ok_or(ReadNote::Nothing)?;
+    /// Finds the focused document, or why there is none.
+    fn find(&self) -> Result<(Front, Holder), Missed> {
+        self.find_in(&foreground().ok_or(ReadNote::Nothing)?)
+    }
+
+    fn find_in(&self, front: &Foreground) -> Result<(Front, Holder), Missed> {
         // Before any UI Automation call: our own window is never asked.
         if front.pid == self.own_pid {
-            return Err(ReadNote::OwnWindow);
+            return Err(ReadNote::OwnWindow.into());
         }
         let reader = self.reader.as_ref().ok_or(ReadNote::Nothing)?;
-        match reader.find() {
-            Ok(Found::Holder(holder)) if holder.pid == self.own_pid => Err(ReadNote::OwnWindow),
-            Ok(Found::Holder(holder)) => Ok((Front { window: front.hwnd.0 as isize }, holder)),
-            Ok(Found::Nothing) => Err(ReadNote::Nothing),
-            Ok(Found::Password) => Err(ReadNote::Password),
-            Err(failed) => Err(failed_note(failed)),
+        let class = window_class(front.hwnd);
+        let front = Front { window: front.hwnd.0 as isize };
+        match reader.find(&class) {
+            Ok(Found::Holder(holder)) if holder.pid == self.own_pid => Err(ReadNote::OwnWindow.into()),
+            Ok(Found::Holder(holder)) => Ok((front, holder)),
+            Ok(Found::Nothing) => Err(ReadNote::Nothing.into()),
+            Ok(Found::Password) => Err(ReadNote::Password.into()),
+            Ok(Found::NotReady(why)) => Err(Missed::NotReady(front, why)),
+            Err(failed) => Err(failed_note(failed).into()),
         }
     }
 
@@ -549,7 +661,7 @@ impl ReaderThread {
         self.open = None;
         match self.find() {
             Ok((front, holder)) => self.start_in(at, began, front, holder),
-            Err(note) => self.note(at, note),
+            Err(missed) => self.missed(missed, at, Want::Read),
         }
     }
 
@@ -590,9 +702,9 @@ impl ReaderThread {
             });
         let (front, holder) = match found {
             Ok(found) => found,
-            Err(note) => {
+            Err(missed) => {
                 self.session.stop();
-                return self.note(at, note);
+                return self.missed(missed, at, Want::Read);
             }
         };
         match start {
@@ -618,7 +730,28 @@ impl ReaderThread {
             self.stop_voice();
         }
         let old = self.open.take();
-        match self.step_from(steps, at, began, place, old) {
+        match self.find() {
+            Ok(found) => self.step_in(steps, at, began, found, old.zip(place)),
+            Err(missed) => {
+                if matches!(missed, Missed::Say(_)) {
+                    log(|| "[read] step failed: ended".into());
+                }
+                self.session.stop();
+                self.missed(missed, at, Want::Steps(steps.to_vec()));
+            }
+        }
+    }
+
+    /// Does the steps in the document found. `old`: the document before, and the place in it.
+    fn step_in(
+        &mut self,
+        steps: &[ReadStep],
+        at: Instant,
+        began: Instant,
+        found: (Front, Holder),
+        old: Option<(Open, Place)>,
+    ) {
+        match self.step_from(steps, at, began, found, old) {
             Ok(None) => {}
             Ok(Some(note)) => self.note(at, note),
             Err(note) => {
@@ -637,13 +770,12 @@ impl ReaderThread {
         steps: &[ReadStep],
         at: Instant,
         began: Instant,
-        place: Option<Place>,
-        old: Option<Open>,
+        (front, holder): (Front, Holder),
+        old: Option<(Open, Place)>,
     ) -> Result<Option<ReadNote>, ReadNote> {
-        let (front, holder) = self.find()?;
         let reader = self.reader.as_ref().ok_or(ReadNote::Nothing)?;
         // The old document is asked for nothing when it is not the one in front.
-        let old = old.zip(place).filter(|(old, _)| {
+        let old = old.filter(|(old, _)| {
             let now = old.unchanged(&front, &holder);
             now.window && now.element && now.caret
         });
