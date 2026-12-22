@@ -17,11 +17,11 @@
 //!   collapsed to its start, one capped `GetText` each). Each unit says `hit yes` only when one of
 //!   its bounding rectangles contains the pointer: over blank space `RangeFromPoint` still gives
 //!   the nearest text.
-//! - `guard`: the range guard of ADR 0024, run on each unit's range as the hover thread runs it
-//!   on the word or line: the enclosing element's control type and `IsPassword`
-//!   (`IUIAutomationTextRange3::GetEnclosingElementBuildCache`), `IsPassword` of each element of
-//!   the chain up to the Text element and whether it reached it, the range's children and their
-//!   `IsPassword`, whether a password field was found under a child, allowed or refused, and ms.
+//! - `guard`: the range guard of ADR 0031, run on each unit's range as the hover thread runs it
+//!   on the word or line: for the range's last character (`last`) and the rest of it (`body`) the
+//!   enclosing element's control type, `IsPassword` of each element of the chain up to the Text
+//!   element and whether it reached it; then the password fields under the body's enclosing
+//!   element, whether each overlaps the range, and the search's ms; allowed or refused, and ms.
 //!   A unit's text is printed only when its guard allows it.
 //! - `value`: the Value pattern's value of the element under the pointer, then `value echo yes` or
 //!   `value echo no (...)`: whether the hover thread would speak that value (ADR 0026).
@@ -66,6 +66,7 @@ mod probe {
             IA2_TEXT_BOUNDARY_LINE, IA2_TEXT_BOUNDARY_WORD, IAccessibleText, accessible_text,
         },
         outline,
+        rules::{Chain, RANGE_FIELDS_MAX, RangeFacts, chain_join, overlaps, range_allowed},
     };
     use std::{
         ffi::c_void,
@@ -98,7 +99,7 @@ mod probe {
                     IAccessible, IUIAutomation, IUIAutomation2, IUIAutomationCacheRequest,
                     IUIAutomationCondition, IUIAutomationElement, IUIAutomationTextPattern,
                     IUIAutomationTextRange, IUIAutomationTextRange3, IUIAutomationTreeWalker,
-                    IUIAutomationValuePattern, TextPatternRangeEndpoint_End,
+                    IUIAutomationValuePattern, TextPatternRangeEndpoint, TextPatternRangeEndpoint_End,
                     TextPatternRangeEndpoint_Start, TextUnit, TextUnit_Character, TextUnit_Line,
                     TextUnit_Word, TreeScope_Descendants, UIA_BoundingRectanglePropertyId,
                     UIA_ClassNamePropertyId, UIA_ControlTypePropertyId, UIA_EditControlTypeId,
@@ -123,10 +124,8 @@ mod probe {
     /// Movement up to this many pixels on either axis still counts as resting.
     const RADIUS: i32 = 3;
     /// The most control-view steps up from the element to find a Text pattern, and up from the
-    /// range's enclosing element to the Text element (ADR 0024).
+    /// range's enclosing element to the Text element (ADR 0031).
     const WALK_MAX: usize = 8;
-    /// The most children of a range the guard looks at (ADR 0024).
-    const RANGE_CHILDREN_MAX: usize = 16;
     /// UI Automation's timeouts, as on the caret and focus threads.
     const UIA_TIMEOUT_MS: u32 = 500;
     /// Longest name, value or title printed; the rest is cut.
@@ -710,81 +709,157 @@ mod probe {
     /// What the range guard saw on one unit's range.
     #[derive(Default)]
     struct GuardSeen {
-        /// The range is an `IUIAutomationTextRange3`.
-        cast: bool,
-        /// The enclosing element's control type and `IsPassword`.
-        enclosing: Option<(String, Option<bool>)>,
-        /// How many chain elements came from `find_holder`'s path.
-        joined: usize,
-        child_count: usize,
+        /// The enclosing elements' control types.
+        last_in: String,
+        body_in: String,
+        /// The password fields found, and how long the search and the comparing took.
+        found: usize,
+        search_took: Duration,
         facts: RangeFacts,
     }
 
     impl GuardSeen {
         fn describe(&self, allowed: bool) -> String {
-            let verdict = if allowed { "allowed" } else { "refused" };
-            if !self.cast {
-                return format!("no IUIAutomationTextRange3 -> {verdict}");
-            }
-            let Some((kind, password)) = &self.enclosing else {
-                return format!("no enclosing element -> {verdict}");
+            let chain = |name: &str, kind: &str, chain: &Chain| {
+                let values: Vec<_> = chain.passwords.iter().map(|p| yes_no(*p)).collect();
+                let reached = if chain.reached { "yes" } else { "no" };
+                format!("{name} in {kind} [{}] reached {reached}", values.join(","))
             };
-            let values = |v: &[Option<bool>]| {
-                v.iter().map(|p| yes_no(*p)).collect::<Vec<_>>().join(",")
+            let body = match &self.facts.body {
+                Some(body) => chain("body", &self.body_in, body),
+                None => "no body".into(),
             };
-            let children = if self.facts.too_many {
-                format!("{} (over {RANGE_CHILDREN_MAX})", self.child_count)
+            let fields = if !self.facts.searched {
+                "not searched".into()
+            } else if self.facts.too_many {
+                format!("fields {} (over {RANGE_FIELDS_MAX}) in {}", self.found, ms(self.search_took))
             } else {
-                format!("{} [{}]", self.child_count, values(&self.facts.children))
+                format!(
+                    "fields {}, overlap {} in {}",
+                    self.found,
+                    if self.facts.fields.contains(&true) { "yes" } else { "no" },
+                    ms(self.search_took)
+                )
             };
             format!(
-                "in {kind} pw {}, chain [{}] joined {} reached {}, children {children}, found {} -> {verdict}",
-                yes_no(*password),
-                values(&self.facts.chain),
-                self.joined,
-                if self.facts.reached { "yes" } else { "no" },
-                if self.facts.found_inside { "yes" } else { "no" },
+                "{}, {body}, {fields} -> {}",
+                chain("last", &self.last_in, &self.facts.last),
+                if allowed { "allowed" } else { "refused" }
             )
         }
     }
 
-    /// The range guard of ADR 0024, as the hover thread runs it (crates/cv-platform-win/src/hover
-    /// read.rs `guard`): the enclosing element and its control-view parents up to the Text element
-    /// (or joined to `find_holder`'s path), then the range's children and a search under each for
-    /// `IsPassword` true.
+    /// The range guard of ADR 0031, as the hover thread runs it (src/range_guard.rs `guard`). Any
+    /// failed call is an error here, which the caller prints as refused.
     fn guard(
         reader: &Reader,
         range: &IUIAutomationTextRange,
         holder: &Holder,
     ) -> std::result::Result<GuardSeen, String> {
+        let failed = |what: &'static str| move |e: Error| format!("{} ({what})", describe(&e));
         let mut seen = GuardSeen::default();
-        let Ok(range) = range.cast::<IUIAutomationTextRange3>() else {
+
+        let body = unsafe { range.Clone() }.map_err(failed("Clone"))?;
+        let moved = unsafe {
+            body.MoveEndpointByUnit(TextPatternRangeEndpoint_End, TextUnit_Character, -1)
+        }
+        .map_err(failed("MoveEndpointByUnit"))?;
+        let last = unsafe { range.Clone() }.map_err(failed("Clone"))?;
+        let length = order(
+            &body,
+            TextPatternRangeEndpoint_End,
+            &body,
+            TextPatternRangeEndpoint_Start,
+        )?;
+        let has_body = moved != 0 && length > 0;
+        if has_body {
+            unsafe {
+                last.MoveEndpointByRange(
+                    TextPatternRangeEndpoint_Start,
+                    &body,
+                    TextPatternRangeEndpoint_End,
+                )
+            }
+            .map_err(failed("MoveEndpointByRange"))?;
+        }
+
+        let (chain, enclosing) = walk_up(reader, &last, holder)?;
+        seen.facts.last = chain;
+        seen.last_in = enclosing.as_ref().map_or("?".into(), cached_type);
+        if !has_body {
+            return Ok(seen);
+        }
+        let (chain, enclosing) = walk_up(reader, &body, holder)?;
+        let clean = chain.clean();
+        seen.facts.body = Some(chain);
+        seen.body_in = enclosing.as_ref().map_or("?".into(), cached_type);
+        let Some(enclosing) = enclosing.filter(|_| clean) else {
             return Ok(seen);
         };
-        seen.cast = true;
-        let mut current = match unsafe { range.GetEnclosingElementBuildCache(&reader.request) } {
+
+        let t = Instant::now();
+        match unsafe {
+            enclosing.FindAllBuildCache(
+                TreeScope_Descendants,
+                &reader.password_condition,
+                &reader.request,
+            )
+        } {
+            Ok(found) => {
+                seen.found = unsafe { found.Length() }.map_err(failed("fields Length"))?.max(0) as usize;
+                seen.facts.too_many = seen.found > RANGE_FIELDS_MAX;
+                let compared = if seen.facts.too_many { 0 } else { seen.found };
+                for i in 0..compared {
+                    let field = unsafe { found.GetElement(i as i32) }
+                        .map_err(failed("fields GetElement"))?;
+                    let overlap = field_overlaps(holder, &field, range).unwrap_or(true);
+                    seen.facts.fields.push(overlap);
+                    if overlap {
+                        break;
+                    }
+                }
+            }
+            Err(e) if e.code().is_ok() => {}
+            Err(e) => return Err(format!("{} (FindAllBuildCache)", describe(&e))),
+        }
+        seen.facts.searched = true;
+        seen.search_took = t.elapsed();
+        Ok(seen)
+    }
+
+    /// The range's enclosing element and its control-view parents up to the Text element (or
+    /// joined to `find_holder`'s path), and the enclosing element itself.
+    fn walk_up(
+        reader: &Reader,
+        range: &IUIAutomationTextRange,
+        holder: &Holder,
+    ) -> std::result::Result<(Chain, Option<IUIAutomationElement>), String> {
+        let mut chain = Chain::default();
+        let Ok(range) = range.cast::<IUIAutomationTextRange3>() else {
+            return Ok((chain, None));
+        };
+        let enclosing = match unsafe { range.GetEnclosingElementBuildCache(&reader.request) } {
             Ok(e) => e,
-            Err(e) if e.code().is_ok() => return Ok(seen),
+            Err(e) if e.code().is_ok() => return Ok((chain, None)),
             Err(e) => return Err(format!("{} (GetEnclosingElementBuildCache)", describe(&e))),
         };
-        seen.enclosing = Some((cached_type(&current), cached_password(&current)));
-        for step in 0..=WALK_MAX {
+        let mut current = enclosing.clone();
+        loop {
             let Some(id) = runtime_id(&current) else {
-                return Ok(seen);
+                return Ok((chain, Some(enclosing)));
             };
             if holder.id.as_deref() == Some(id.as_slice()) {
                 break;
             }
-            if let Some(i) = holder.path.iter().position(|(p, _)| p.as_deref() == Some(id.as_slice())) {
-                for (_, element) in &holder.path[i..] {
-                    seen.facts.chain.push(cached_password(element));
-                }
-                seen.joined = holder.path.len() - i;
+            if let Some(i) = chain_join(holder.path.iter().map(|(p, _)| p.as_deref()), &id) {
+                chain
+                    .passwords
+                    .extend(holder.path[i..].iter().map(|(_, e)| cached_password(e)));
                 break;
             }
-            seen.facts.chain.push(cached_password(&current));
-            if step == WALK_MAX {
-                return Ok(seen);
+            chain.passwords.push(cached_password(&current));
+            if chain.passwords.len() > WALK_MAX {
+                return Ok((chain, Some(enclosing)));
             }
             current = match unsafe {
                 reader
@@ -792,42 +867,38 @@ mod probe {
                     .GetParentElementBuildCache(&current, &reader.request)
             } {
                 Ok(parent) => parent,
-                Err(e) if e.code().is_ok() => return Ok(seen),
+                Err(e) if e.code().is_ok() => return Ok((chain, Some(enclosing))),
                 Err(e) => return Err(format!("{} (chain GetParentElementBuildCache)", describe(&e))),
             };
         }
-        seen.facts.reached = true;
+        chain.reached = true;
+        Ok((chain, Some(enclosing)))
+    }
 
-        let children = match unsafe { range.GetChildrenBuildCache(&reader.request) } {
-            Ok(children) => children,
-            Err(e) if e.code().is_ok() => return Ok(seen),
-            Err(e) => return Err(format!("{} (GetChildrenBuildCache)", describe(&e))),
-        };
-        let count = unsafe { children.Length() }
-            .map_err(|e| format!("{} (children Length)", describe(&e)))?
-            .max(0) as usize;
-        seen.child_count = count;
-        if count > RANGE_CHILDREN_MAX {
-            seen.facts.too_many = true;
-            return Ok(seen);
-        }
-        for i in 0..count {
-            let child = unsafe { children.GetElement(i as i32) }
-                .map_err(|e| format!("{} (children GetElement)", describe(&e)))?;
-            seen.facts.children.push(cached_password(&child));
-            match unsafe {
-                child.FindFirstBuildCache(
-                    TreeScope_Descendants,
-                    &reader.password_condition,
-                    &reader.request,
-                )
-            } {
-                Ok(_) => seen.facts.found_inside = true,
-                Err(e) if e.code().is_ok() => {}
-                Err(e) => return Err(format!("{} (FindFirstBuildCache)", describe(&e))),
-            }
-        }
-        Ok(seen)
+    fn field_overlaps(
+        holder: &Holder,
+        field: &IUIAutomationElement,
+        range: &IUIAutomationTextRange,
+    ) -> std::result::Result<bool, String> {
+        let (start, end) = (TextPatternRangeEndpoint_Start, TextPatternRangeEndpoint_End);
+        let field = unsafe { holder.pattern.RangeFromChild(field) }
+            .map_err(|e| format!("{} (RangeFromChild)", describe(&e)))?;
+        Ok(overlaps(
+            order(&field, start, range, end)?,
+            order(&field, end, range, start)?,
+            order(&field, start, range, start)?,
+        ))
+    }
+
+    /// Below 0 when `a`'s endpoint is earlier in the text than `b`'s, 0 when the same.
+    fn order(
+        a: &IUIAutomationTextRange,
+        a_end: TextPatternRangeEndpoint,
+        b: &IUIAutomationTextRange,
+        b_end: TextPatternRangeEndpoint,
+    ) -> std::result::Result<i32, String> {
+        unsafe { a.CompareEndpoints(a_end, b, b_end) }
+            .map_err(|e| format!("{} (CompareEndpoints)", describe(&e)))
     }
 
     /// The cached runtime id, a `SAFEARRAY` of `i32`; the variant is cleared after.
@@ -1296,29 +1367,6 @@ mod probe {
         cv_core::focus::value_allowed(point, msaa) && cv_core::focus::value_allowed(holder, msaa)
     }
 
-    /// What the range guard decides on (a copy of the hover thread's `map::RangeFacts`).
-    #[derive(Debug, Clone, Default, PartialEq, Eq)]
-    struct RangeFacts {
-        chain: Vec<Option<bool>>,
-        reached: bool,
-        children: Vec<Option<bool>>,
-        too_many: bool,
-        found_inside: bool,
-    }
-
-    /// The hover thread's `map::range_allowed` (ADR 0024): every chain element and child says
-    /// `IsPassword` false, the walk reached the Text element, not too many children, nothing found.
-    fn range_allowed(facts: &RangeFacts) -> bool {
-        facts.reached
-            && !facts.too_many
-            && !facts.found_inside
-            && facts
-                .chain
-                .iter()
-                .chain(&facts.children)
-                .all(|p| *p == Some(false))
-    }
-
     /// What to print in place of text or a value that may not be shown.
     fn withheld(own: Option<bool>, other: Option<bool>) -> &'static str {
         if own == Some(true) || other == Some(true) {
@@ -1577,44 +1625,6 @@ mod probe {
         }
 
         #[test]
-        fn guard_refuses_like_the_app() {
-            let ok = RangeFacts {
-                chain: vec![Some(false)],
-                reached: true,
-                children: vec![Some(false)],
-                ..RangeFacts::default()
-            };
-            assert!(range_allowed(&ok));
-            assert!(range_allowed(&RangeFacts {
-                reached: true,
-                ..RangeFacts::default()
-            }));
-            assert!(!range_allowed(&RangeFacts::default()), "nothing known");
-            for bad in [Some(true), None] {
-                assert!(!range_allowed(&RangeFacts {
-                    chain: vec![Some(false), bad],
-                    ..ok.clone()
-                }));
-                assert!(!range_allowed(&RangeFacts {
-                    children: vec![bad],
-                    ..ok.clone()
-                }));
-            }
-            assert!(!range_allowed(&RangeFacts {
-                too_many: true,
-                ..ok.clone()
-            }));
-            assert!(!range_allowed(&RangeFacts {
-                found_inside: true,
-                ..ok.clone()
-            }));
-            assert!(!range_allowed(&RangeFacts {
-                reached: false,
-                ..ok
-            }));
-        }
-
-        #[test]
         fn cant_tell_on_either_element_withholds() {
             assert!(!text_allowed(None, Some(false), Some(false)));
             assert!(!text_allowed(Some(false), None, Some(false)));
@@ -1705,3 +1715,8 @@ mod outline;
 #[cfg(windows)]
 #[path = "../src/hover/ia2_iface.rs"]
 mod ia2_iface;
+
+#[cfg(windows)]
+#[path = "../src/range_guard/rules.rs"]
+#[allow(dead_code)] // Each probe uses only some of it.
+mod rules;

@@ -5,8 +5,8 @@
 //! skipped), one `ElementFromPointBuildCache`, the element's process (ours: nothing), a Text
 //! element (the element or at most `HOVER_WALK` control-view parents), the word or line at the
 //! point when both elements say `IsPassword` false, a rectangle of it contains the point and the
-//! range guard allows it (ADR 0024: the range's enclosing chain up to the Text element and its
-//! children say `IsPassword` false and hold no password field); with no Text element under a
+//! range guard allows it (range_guard.rs, ADR 0031: the elements around it say `IsPassword` false
+//! and no password field overlaps it); with no Text element under a
 //! LibreOffice root, the word or line through IAccessible2 (ia2.rs, ADR 0025); with no Text
 //! element and an Edit under the point whose cached `IsPassword` is false, its value (ADR 0026);
 //! else the element by name, role and password mark. No other value is read.
@@ -25,9 +25,9 @@ use windows::{
         UI::{
             Accessibility::{
                 IUIAutomation, IUIAutomationCacheRequest, IUIAutomationCondition, IUIAutomationElement,
-                IUIAutomationTextPattern, IUIAutomationTextRange, IUIAutomationTextRange3, IUIAutomationTreeWalker,
+                IUIAutomationTextPattern, IUIAutomationTextRange, IUIAutomationTreeWalker,
                 TextPatternRangeEndpoint_End, TextPatternRangeEndpoint_Start, TextUnit_Line, TextUnit_Word,
-                TreeScope_Descendants, UIA_BoundingRectanglePropertyId, UIA_ControlTypePropertyId,
+                UIA_BoundingRectanglePropertyId, UIA_ControlTypePropertyId,
                 UIA_IsPasswordPropertyId, UIA_NamePropertyId, UIA_ProcessIdPropertyId, UIA_RuntimeIdPropertyId,
                 UIA_TextPatternId, UIA_ValueValuePropertyId,
             },
@@ -36,20 +36,21 @@ use windows::{
             },
         },
     },
-    core::{Interface, Result},
+    core::Result,
 };
 
 use super::{
     ia2,
-    map::{self, Guarded, HOVER_WALK, Ia2Miss, NoText, Outcome, Pick, Plan, RANGE_CHILDREN_MAX, RangeFacts, Via, Why},
+    map::{self, Guarded, HOVER_WALK, Ia2Miss, NoText, Outcome, Pick, Plan, Via, Why},
 };
 use crate::{
     caret::{UIA_TIMEOUT_MS, exe_name},
     focus::map::{cut_value, is_hung, uia_role},
+    range_guard::{self, Guard, PathEntry, TextElement, Tools, rules::range_allowed},
 };
 
 /// The UI Automation object, the one cache request every element read uses, the control-view
-/// walker, and the `IsPassword == true` condition the range guard searches with (ADR 0024).
+/// walker, and the `IsPassword == true` condition the range guard searches with (ADR 0031).
 pub(super) struct Reader {
     uia: IUIAutomation,
     request: IUIAutomationCacheRequest,
@@ -66,7 +67,7 @@ impl Reader {
             UIA_ProcessIdPropertyId,
             UIA_IsPasswordPropertyId,
             UIA_RuntimeIdPropertyId,
-            // For the element a refused range speaks instead (ADR 0024 step 5).
+            // For the element a refused range speaks instead (ADR 0031).
             UIA_BoundingRectanglePropertyId,
         ] {
             unsafe { request.AddProperty(property) }?;
@@ -190,7 +191,7 @@ fn read_uia(
     let app = AppId { pid, exe: exe.clone() };
     let point_password = cached_password(&element);
     // The element spoken when there is no text to speak: the one under the point, unless the range
-    // guard refused a range and picked another (ADR 0024 step 5).
+    // guard refused a range and picked another (ADR 0031).
     let mut element = element;
     // Why no text was spoken, for the log when the element says nothing too (B-006a).
     let mut no_text = NoText::NoPattern;
@@ -277,19 +278,12 @@ fn edit_value(element: &IUIAutomationElement) -> std::result::Result<Option<Stri
 }
 
 /// What `find_holder` found on the element holding a Text pattern: the pattern, `IsPassword`, the
-/// runtime id, and the path walked to it.
+/// runtime id, and the path walked to it, the element under the point first.
 struct Holder {
     pattern: IUIAutomationTextPattern,
     password: Option<bool>,
     id: Option<Vec<i32>>,
     path: Vec<PathEntry>,
-}
-
-/// One element on the way from the element under the point (first) up to, not including, the
-/// Text element (ADR 0024 step 2).
-struct PathEntry {
-    id: Option<Vec<i32>>,
-    element: IUIAutomationElement,
 }
 
 /// The element itself when it has a Text pattern, else the nearest control-view parent that does,
@@ -324,7 +318,7 @@ enum TextAt {
     Blank { rects: usize },
     /// The unit's text and the rectangle of it that contains the point.
     Text(String, ScreenRect),
-    /// The range guard refused it (ADR 0024); the element to speak instead, if one was picked.
+    /// The range guard refused it (ADR 0031); the element to speak instead, if one was picked.
     Refused(Option<IUIAutomationElement>),
 }
 
@@ -351,106 +345,32 @@ fn text_at(
     let Some(rect) = map::hit(&rects, p) else {
         return Ok(TextAt::Blank { rects: rects.len() });
     };
-    let guard = guard(reader, &range, holder)?;
-    if !map::range_allowed(&guard.facts) {
-        return Ok(TextAt::Refused(guard.pick(p)));
+    let tools = Tools {
+        walker: &reader.walker,
+        request: &reader.request,
+        password_condition: &reader.password_condition,
+        walk: HOVER_WALK,
+    };
+    let text_element = TextElement { pattern: &holder.pattern, id: holder.id.as_deref(), path: &holder.path };
+    let guard = range_guard::guard(&tools, &text_element, &range)?;
+    if !range_allowed(&guard.facts) {
+        return Ok(TextAt::Refused(pick(guard, p)));
     }
     let text = timed(|| unsafe { range.GetText(map::text_cap(unit) as i32) })?;
     Ok(TextAt::Text(text.to_string(), rect))
 }
 
-/// What the range guard looked at: the facts it decides on, and the elements behind them for the
-/// refusal pick.
-#[derive(Default)]
-struct Guard {
-    facts: RangeFacts,
-    chain: Vec<(Guarded, IUIAutomationElement)>,
-    children: Vec<(Guarded, IUIAutomationElement)>,
-    found: Vec<(Option<ScreenRect>, IUIAutomationElement)>,
-}
-
-impl Guard {
-    fn push_chain(&mut self, element: IUIAutomationElement) {
-        let guarded = guarded(&element);
-        self.facts.chain.push(guarded.password);
-        self.chain.push((guarded, element));
-    }
-
-    /// The element a refused range speaks instead (ADR 0024 step 5).
-    fn pick(self, p: ScreenPoint) -> Option<IUIAutomationElement> {
-        let chain: Vec<Guarded> = self.chain.iter().map(|(g, _)| *g).collect();
-        let children: Vec<Guarded> = self.children.iter().map(|(g, _)| *g).collect();
-        let found: Vec<Option<ScreenRect>> = self.found.iter().map(|(r, _)| *r).collect();
-        Some(match map::refusal_pick(&chain, &children, &found, p)? {
-            Pick::Chain(i) => self.chain.into_iter().nth(i)?.1,
-            Pick::Child(i) => self.children.into_iter().nth(i)?.1,
-            Pick::Found(i) => self.found.into_iter().nth(i)?.1,
-        })
-    }
-}
-
-/// The range guard (ADR 0024 steps 1 to 3). Anything it cannot read leaves the facts refusing:
-/// the cast failing, no enclosing element, an unreadable runtime id, the root or the walk's end
-/// before the Text element.
-fn guard(reader: &Reader, range: &IUIAutomationTextRange, holder: &Holder) -> std::result::Result<Guard, Failed> {
-    let mut guard = Guard::default();
-    let Ok(range) = range.cast::<IUIAutomationTextRange3>() else {
-        return Ok(guard);
+/// The element a refused range speaks instead (ADR 0031).
+fn pick(guard: Guard, p: ScreenPoint) -> Option<IUIAutomationElement> {
+    let body: Vec<Guarded> = guard.body.iter().map(guarded).collect();
+    let last: Vec<Guarded> = guard.last.iter().map(guarded).collect();
+    let fields: Vec<Option<ScreenRect>> = guard.fields.iter().map(cached_rect).collect();
+    let (elements, i) = match map::refusal_pick(&body, &last, &fields, p)? {
+        Pick::Body(i) => (guard.body, i),
+        Pick::Last(i) => (guard.last, i),
+        Pick::Field(i) => (guard.fields, i),
     };
-
-    // The chain: the enclosing element and its parents up to the Text element.
-    let Some(mut current) = timed_opt(|| unsafe { range.GetEnclosingElementBuildCache(&reader.request) })? else {
-        return Ok(guard);
-    };
-    let path_ids: Vec<Option<Vec<i32>>> = holder.path.iter().map(|entry| entry.id.clone()).collect();
-    for step in 0..=HOVER_WALK {
-        let Some(id) = runtime_id(&current) else {
-            return Ok(guard);
-        };
-        if holder.id.as_deref() == Some(id.as_slice()) {
-            break;
-        }
-        if let Some(i) = map::chain_join(&path_ids, &id) {
-            for entry in &holder.path[i..] {
-                guard.push_chain(entry.element.clone());
-            }
-            break;
-        }
-        guard.push_chain(current.clone());
-        if step == HOVER_WALK {
-            return Ok(guard);
-        }
-        let parent = timed_opt(|| unsafe { reader.walker.GetParentElementBuildCache(&current, &reader.request) })?;
-        let Some(parent) = parent else {
-            return Ok(guard);
-        };
-        current = parent;
-    }
-    guard.facts.reached = true;
-
-    // The children, and any password field under each.
-    let Some(children) = timed_opt(|| unsafe { range.GetChildrenBuildCache(&reader.request) })? else {
-        return Ok(guard);
-    };
-    let count = timed(|| unsafe { children.Length() })?.max(0) as usize;
-    if count > RANGE_CHILDREN_MAX {
-        guard.facts.too_many = true;
-        return Ok(guard);
-    }
-    for i in 0..count {
-        let child = timed(|| unsafe { children.GetElement(i as i32) })?;
-        let found = timed_opt(|| unsafe {
-            child.FindFirstBuildCache(TreeScope_Descendants, &reader.password_condition, &reader.request)
-        })?;
-        let guarded = guarded(&child);
-        guard.facts.children.push(guarded.password);
-        guard.children.push((guarded, child));
-        if let Some(found) = found {
-            guard.facts.found_inside = true;
-            guard.found.push((cached_rect(&found), found));
-        }
-    }
-    Ok(guard)
+    elements.into_iter().nth(i)
 }
 
 fn guarded(element: &IUIAutomationElement) -> Guarded {

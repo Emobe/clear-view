@@ -3,7 +3,7 @@
 //! cv-core's `reading::Session`.
 //!
 //! `Reader::guarded_text_to` is the only place that calls `GetText`, and only after the range guard
-//! (ADR 0024) allowed the range. Nothing here moves the app's caret or selection.
+//! (ADR 0031) allowed the range. Nothing here moves the app's caret or selection.
 
 use cv_core::ReadUnit;
 use cv_core::reading::{ChunkEnd, SentenceStep, StepFrom, clean, is_blank, sentence_start, sentence_step};
@@ -14,9 +14,9 @@ use windows::{
             Accessibility::{
                 IUIAutomation, IUIAutomationCacheRequest, IUIAutomationCondition, IUIAutomationElement,
                 IUIAutomationTextPattern, IUIAutomationTextPattern2, IUIAutomationTextRange,
-                IUIAutomationTextRange3, IUIAutomationTreeWalker, TextPatternRangeEndpoint,
+                IUIAutomationTreeWalker, TextPatternRangeEndpoint,
                 TextPatternRangeEndpoint_End as END, TextPatternRangeEndpoint_Start as START, TextUnit,
-                TextUnit_Character, TextUnit_Line, TextUnit_Paragraph, TextUnit_Word, TreeScope_Descendants,
+                TextUnit_Character, TextUnit_Line, TextUnit_Paragraph, TextUnit_Word,
                 UIA_BoundingRectanglePropertyId, UIA_ControlTypePropertyId, UIA_DocumentControlTypeId,
                 UIA_EditControlTypeId, UIA_IsPasswordPropertyId, UIA_ProcessIdPropertyId,
                 UIA_RuntimeIdPropertyId, UIA_TextPattern2Id, UIA_TextPatternId,
@@ -24,16 +24,16 @@ use windows::{
             WindowsAndMessaging::GetPhysicalCursorPos,
         },
     },
-    core::{BOOL, Interface, Result},
+    core::{BOOL, Result},
 };
 
 use super::map::{
-    self, CHUNK_LINES, READ_CHILDREN_MAX, READ_CHUNK_MAX, READ_WALK, START_ORDER, STEP_PARAGRAPH_MAX, Seen, StartAt,
+    self, CHUNK_LINES, READ_CHUNK_MAX, READ_WALK, START_ORDER, STEP_PARAGRAPH_MAX, Seen, StartAt,
     Take, Walked, utf16_head, utf16_len,
 };
-use crate::hover::{
-    map::RangeFacts,
-    read::{Failed, cached_password, runtime_id, timed, timed_opt},
+use crate::{
+    hover::read::{Failed, cached_password, runtime_id, timed, timed_opt},
+    range_guard::{TextElement, Tools, guard, rules::range_allowed},
 };
 
 type Range = IUIAutomationTextRange;
@@ -480,55 +480,20 @@ impl Reader {
 
     /// The same with another limit. The only call of `GetText` on this thread.
     fn guarded_text_to(&self, holder: &Holder, range: &Range, max: usize) -> Outcome<(Option<String>, Seen)> {
-        let facts = self.guard(holder, range)?;
-        let seen = Seen { steps: facts.chain.len(), children: facts.children.len() };
-        if !map::guard_allowed(&facts) {
+        let tools = Tools {
+            walker: &self.walker,
+            request: &self.request,
+            password_condition: &self.password_condition,
+            walk: READ_WALK,
+        };
+        let text_element = TextElement { pattern: &holder.pattern, id: holder.id.as_deref(), path: &[] };
+        let facts = guard(&tools, &text_element, range)?.facts;
+        let seen = Seen { steps: facts.steps(), fields: facts.fields.len() };
+        if !range_allowed(&facts) {
             return Ok((None, seen));
         }
         let text = timed(|| unsafe { range.GetText(max as i32 + 1) })?;
         Ok((Some(text.to_string()), seen))
-    }
-
-    /// ADR 0024's facts about a range, with this thread's limits: the enclosing element and its
-    /// parents up to the document, then the range's children and any password field under each.
-    /// Whatever can't be read leaves the facts refusing.
-    fn guard(&self, holder: &Holder, range: &Range) -> Outcome<RangeFacts> {
-        let mut facts = RangeFacts::default();
-        let Ok(range) = range.cast::<IUIAutomationTextRange3>() else { return Ok(facts) };
-        let enclosing = timed_opt(|| unsafe { range.GetEnclosingElementBuildCache(&self.request) })?;
-        let Some(mut current) = enclosing else { return Ok(facts) };
-        loop {
-            let Some(id) = runtime_id(&current) else { return Ok(facts) };
-            if holder.id.as_ref() == Some(&id) {
-                break;
-            }
-            facts.chain.push(cached_password(&current));
-            if facts.chain.len() > READ_WALK {
-                return Ok(facts);
-            }
-            let Some(parent) = self.parent(&current)? else { return Ok(facts) };
-            current = parent;
-        }
-        facts.reached = true;
-
-        // No list means no children, as on the hover thread.
-        let Some(children) = timed_opt(|| unsafe { range.GetChildrenBuildCache(&self.request) })? else {
-            return Ok(facts);
-        };
-        let count = timed(|| unsafe { children.Length() })?.max(0) as usize;
-        if count > READ_CHILDREN_MAX {
-            facts.too_many = true;
-            return Ok(facts);
-        }
-        for i in 0..count {
-            let child = timed(|| unsafe { children.GetElement(i as i32) })?;
-            facts.children.push(cached_password(&child));
-            let found = timed_opt(|| unsafe {
-                child.FindFirstBuildCache(TreeScope_Descendants, &self.password_condition, &self.request)
-            })?;
-            facts.found_inside |= found.is_some();
-        }
-        Ok(facts)
     }
 }
 

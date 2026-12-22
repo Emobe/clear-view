@@ -1,16 +1,20 @@
 # Next
 
 State: ready
-Item: B-013 Reading and stepping speak the bullets of a password field that is a paragraph of its own (blocks). It needs an ADR first: a stricter range guard adds to ADR 0024 and touches Invariant 9.
+Item: 12.4a cv-tts word progress from SAPI and OneCore, checked with `speech_probe`. Stop condition in ADR 0030.
 Branch: none
-ADR: none yet for B-013
-Last approved: 12.3b, step/12.3b-reading-steps, 2026-12-22
+ADR: 0030 (Accepted)
+Last approved: B-013, fix/B-013-password-paragraph, 2026-12-22
 Stacking: off
 Integration branch: none
 
 ## Resume
 
-- 12.3b approved by your /flow:approve 12.3b on 2026-12-22, with no notes. PR #147 not merged yet. Next is B-013 (docs/BUGS.md has the cause and a likely fix), before any roadmap item. After it: 12.4a (ADR 0030 Accepted; see "For 12.4a" below).
+- B-013 approved by your /flow:approve B-013 on 2026-12-22, with no notes and no test results given. PR #148 not merged yet. B-014 (minor) is open. Next is 12.4a.
+- B-013 built (2026-12-22, ADR 0031): cv-platform-win `range_guard.rs` (one guard for the hover and reader threads) and `range_guard/rules.rs` (pure rules, 17 unit tests; both probes include it). The children rule and both `CHILDREN_MAX` limits are gone. Seen in Chromium's source, not in a browser: going back one Character from the next paragraph's start steps over only the line break. The guard makes about 5 or 6 more calls a range than before in Notepad, more than the 2 ADR 0031 says; Verify 6 measures it. A failed call that is not a timeout now refuses the range, as ADR 0031 says; before, it ended the read. B-014 recorded (minor).
+- B-013 plan approved in chat on 2026-12-22, ADR 0031 as written, with: (1) a row of four one-character password boxes (empty, part filled, full) added to the Verify list; if it speaks a dot, B-013 is not fixed: stop and reopen ADR 0031; (2) your rule: a field's name and role may be spoken, never anything of its value, its length included, nor whether it is filled; (3) "Part not read" stays as it is when reading and stepping; (4) the one-character range that ends in the next text (ADR 0031 step 2 is not always true, from Chromium's source) gets its own bug.
+- ADR 0031 proposed on 2026-12-22 for B-013: search the enclosing element for password fields and refuse a range that overlaps one, for reading, steps and mouse echo. Found while writing it: Chromium's `GetChildren` never lists paragraphs, labels or plain containers, so the hole is wider than B-013's page, and the first-character check B-013 suggests would not close it (from Chromium's source; nothing was run). Accepted by your /flow:approve 0031 on 2026-12-22. Next: /flow:step B-013 on this branch.
+- 12.3b approved by your /flow:approve 12.3b on 2026-12-22, with no notes. Merged as PR #147. Next is B-013 (docs/BUGS.md has the cause and a likely fix), before any roadmap item. After it: 12.4a (ADR 0030 Accepted; see "For 12.4a" below).
 - 12.3b Verify list run by Claude at your request on 2026-12-22 (debug builds, docked top, SAPI Hazel, own test file in Notepad, own page and Wikipedia's "Screen magnifier" in Brave with a temporary profile; speech by log and character count, not heard; the magnified picture not looked at; settings.json restored). As expected: 1 all four units both ways, blank lines passed over, the first press doesn't move; 2 "Top of text" and "End of text" and away again; 3 R after a step reads from the start of its sentence, Right stops reading and steps on; 4 four quick presses with the modifiers held moved four units; 5 all four units both ways on the article; 7 U changed "Reading step" in the panel at once, and Word picked there with the mouse changed the steps; 8 speech off: no `[read]` or speech line, the docked window shown and hidden, zoom 7.7, 8.7, 7.7; 9 the same with `--no-default-features`, no speech controls in the panel. Exit code 0 and the system cursor shown in every run.
 - **6 failed in part, B-013 (blocks):** with the password field focused, "Password field", as it should. Stepping past one by sentence and by line said "Part not read". By **paragraph**, a field that is a paragraph of its own was spoken as bullets, so its length got out (never its characters). Reading with R on master does the same: it is ADR 0024's guard, not the steps. Not fixed here: a stricter guard needs an ADR (it touches Invariant 9).
 - Not tried: the three chords inside Word, Chrome, Edge and Explorer; a paragraph over 20,000 units; 200 blank lines in a row; a timeout during a step; OneCore.

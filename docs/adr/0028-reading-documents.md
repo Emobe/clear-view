@@ -1,6 +1,6 @@
 # 0028: Reading documents
 
-Status: Accepted
+Status: Accepted; partly superseded by 0031 (`READ_CHILDREN_MAX` = 64 in the Guard rule: the range's children are no longer read). Everything else here stands.
 Date: 2026-12-21
 Item: 12.1 (builds 12.2; 12.6 for the app order)
 Supersedes: in part 0013 (the `Kind::Reading` row "no resume until 12.1 decides", and "a batch queues behind its first item" for reading only)

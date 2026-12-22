@@ -1,6 +1,6 @@
 //! The reader thread's rules that need no Windows call (ADR 0028): the limits, what may be read,
-//! how a chunk is made and cut, and the `[read]` log lines. The guard's own rule is the hover
-//! thread's `range_allowed` (ADR 0024); only the limits differ here.
+//! how a chunk is made and cut, and the `[read]` log lines. The range guard's own rules are in
+//! range_guard/rules.rs (ADR 0031).
 
 use std::time::{Duration, Instant};
 
@@ -10,13 +10,10 @@ use cv_core::ReadUnit;
 use cv_core::reading::{ChunkEnd, READ_BLANK_MAX, ReadStep, clean, sentences};
 
 use super::ReaderCommand;
-use crate::hover::map::{RangeFacts, range_allowed};
 
 /// The most control-view parents looked at: from the focused element up to the document, and from
 /// a range's enclosing element up to the document. Wikipedia needed 11, more than ADR 0024's 8.
 pub(super) const READ_WALK: usize = 32;
-/// The most children of a range the guard looks at; more refuses it.
-pub(super) const READ_CHILDREN_MAX: usize = 64;
 /// A paragraph over the cap is read this many lines at a time.
 pub(super) const CHUNK_LINES: i32 = 8;
 /// The longest paragraph a sentence step looks for sentences in, in UTF-16 units. In a longer one
@@ -40,11 +37,6 @@ pub(super) const START_ORDER: [StartAt; 4] =
 /// with the document say `IsPassword` false. "Can't tell" counts as a password field.
 pub(super) fn path_allowed(passwords: &[Option<bool>]) -> bool {
     !passwords.is_empty() && passwords.iter().all(|p| *p == Some(false))
-}
-
-/// May a range's text be read? ADR 0024's rule within this thread's limits.
-pub(super) fn guard_allowed(facts: &RangeFacts) -> bool {
-    facts.chain.len() <= READ_WALK && facts.children.len() <= READ_CHILDREN_MAX && range_allowed(facts)
 }
 
 /// How a chunk is made.
@@ -249,7 +241,8 @@ pub(super) fn step_line(unit: ReadUnit, moves: i32, opening: bool, said: StepSai
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(super) struct Seen {
     pub(super) steps: usize,
-    pub(super) children: usize,
+    /// Password fields compared with it.
+    pub(super) fields: usize,
 }
 
 /// The `[read]` line for one chunk. `units` is `None` when the guard refused it: then not even a
@@ -257,9 +250,9 @@ pub(super) struct Seen {
 pub(super) fn chunk_line(session: u32, how: &str, units: Option<usize>, seen: Seen, took: Duration) -> String {
     let what = units.map_or("REFUSED".to_string(), |n| format!("allowed, {n} units"));
     format!(
-        "[read] session {session} chunk by {how}: {what}, {} steps, {} children, {:.1} ms",
+        "[read] session {session} chunk by {how}: {what}, {} steps, {} fields, {:.1} ms",
         seen.steps,
-        seen.children,
+        seen.fields,
         took.as_secs_f64() * 1000.0
     )
 }
@@ -272,15 +265,6 @@ pub(super) fn sentence_line(session: u32, index: u32, characters: usize, last: b
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn facts(chain: usize, children: usize) -> RangeFacts {
-        RangeFacts {
-            chain: vec![Some(false); chain],
-            reached: true,
-            children: vec![Some(false); children],
-            ..RangeFacts::default()
-        }
-    }
 
     #[test]
     fn start_order_is_caret_pointer_visible_document() {
@@ -296,27 +280,6 @@ mod tests {
             assert!(!path_allowed(&[Some(false), bad]), "the document: {bad:?}");
         }
         assert!(!path_allowed(&[]), "nothing known");
-    }
-
-    #[test]
-    fn guard_allows_32_steps_and_64_children() {
-        assert!(guard_allowed(&facts(0, 0)), "Notepad");
-        assert!(guard_allowed(&facts(11, 3)), "Wikipedia");
-        assert!(guard_allowed(&facts(32, 64)));
-    }
-
-    #[test]
-    fn guard_refuses_past_the_limits() {
-        assert!(!guard_allowed(&facts(33, 0)));
-        assert!(!guard_allowed(&facts(0, 65)));
-        assert!(!guard_allowed(&RangeFacts::default()), "nothing known");
-        assert!(!guard_allowed(&RangeFacts { reached: false, ..facts(1, 0) }));
-        assert!(!guard_allowed(&RangeFacts { too_many: true, ..facts(1, 0) }));
-        assert!(!guard_allowed(&RangeFacts { found_inside: true, ..facts(1, 1) }));
-        for bad in [Some(true), None] {
-            assert!(!guard_allowed(&RangeFacts { chain: vec![Some(false), bad], ..facts(0, 0) }), "{bad:?}");
-            assert!(!guard_allowed(&RangeFacts { children: vec![bad], ..facts(0, 0) }), "{bad:?}");
-        }
     }
 
     #[test]
@@ -360,10 +323,10 @@ mod tests {
 
     #[test]
     fn log_line_has_no_text() {
-        let seen = Seen { steps: 2, children: 1 };
+        let seen = Seen { steps: 2, fields: 1 };
         assert_eq!(
             chunk_line(3, "paragraph", Some(120), seen, Duration::from_micros(2500)),
-            "[read] session 3 chunk by paragraph: allowed, 120 units, 2 steps, 1 children, 2.5 ms"
+            "[read] session 3 chunk by paragraph: allowed, 120 units, 2 steps, 1 fields, 2.5 ms"
         );
         let refused = chunk_line(3, "line", None, seen, Duration::ZERO);
         assert!(refused.contains("REFUSED") && !refused.contains("units"), "{refused}");
