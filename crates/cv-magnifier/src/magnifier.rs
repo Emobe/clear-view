@@ -449,6 +449,8 @@ impl<R: Renderer> View<R> {
         // Keyboard focus moves the view only while the setting is on (roadmap 9.9). Set every
         // tick: the tracker is rebuilt when the target is lost.
         self.tracker.set_follow_focus(state.follow_focus);
+        // The same for the word being read aloud (ADR 0030).
+        self.tracker.set_follow_reading(state.tts_read_follow);
         if !tracking::log_enabled() {
             return self.tracker.update(now, self.pointer, events, view);
         }
@@ -2410,6 +2412,21 @@ mod tests {
         assert_eq!(gpu.first(), Some(&Gpu::Recreate(1280, 1024)));
         assert_eq!(count(&gpu, |c| matches!(c, Gpu::Resize(..))), 0);
         assert_eq!(rig.smooth(), (2500.0, 500.0));
+    }
+
+    #[test]
+    fn reading_word_moves_the_view_only_with_the_setting_on() {
+        for (docked, on) in [(false, true), (false, false), (true, true), (true, false)] {
+            let mut rig = if docked { docked_at_10x() } else { fullscreen_at_10x() };
+            rig.set(|s| s.tts_read_follow = on);
+            let before = rig.smooth();
+            // Low enough for the middle of the docked view, which is 27 px high.
+            let rect = Some(ScreenRect { left: 1480, top: 695, width: 40, height: 10 });
+            rig.events.send(CoreEvent::ReadingWord { at: rig.now, session: 1, rect }).unwrap();
+            rig.step();
+            let want = if on { (1500.0, 700.0) } else { before };
+            assert_eq!(rig.smooth(), want, "docked {docked}, on {on}");
+        }
     }
 
     #[test]
