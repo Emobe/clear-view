@@ -223,7 +223,13 @@ impl SpeechQueue {
                 ops.extend(self.start_next(now));
                 ops
             }
-            ReadNote::Nothing | ReadNote::OwnWindow | ReadNote::Password | ReadNote::Hung => {
+            ReadNote::Nothing
+            | ReadNote::OwnWindow
+            | ReadNote::Password
+            | ReadNote::Hung
+            | ReadNote::Top
+            | ReadNote::StepEnd
+            | ReadNote::StepSkipped => {
                 self.push(now, Utterance::new(Kind::Command, text))
             }
         }
@@ -418,6 +424,10 @@ pub fn utterances_for(event: &CoreEvent, settings: &SpeechSettings) -> Vec<Utter
         // Mouse echo skips repeats by what was spoken, so the speech thread passes these to
         // `PointerEcho` with the queue's `pointer_blocked` (ADR 0022).
         CoreEvent::PointerText { .. } => Vec::new(),
+        // A step answers its key: it cuts off everything, also the step before (ADR 0029).
+        CoreEvent::ReadingStep { unit, text, .. } => {
+            vec![Utterance::new(Kind::Command, crate::wording::step_text(*unit, text.as_str()))]
+        }
         // Reading a document is a session in the queue, so the speech thread passes these to
         // `push_reading`, `stop_reading` and `push_reading_note` (ADR 0028). The states are for the
         // reader thread.
@@ -1178,6 +1188,44 @@ mod tests {
         assert_eq!(q.push(b, u(Kind::Typing, "a")), vec![SpeechOp::Stop, speak(3, "a")]);
         assert_eq!(q.push_reading_note(b, ReadNote::End), vec![]);
         assert_eq!(q.finished(b, 3), vec![speak(4, "End of text")]);
+    }
+
+    #[test]
+    fn step_notes_cut_off_speech() {
+        let b = t0();
+        for (note, words) in [
+            (ReadNote::Top, "Top of text"),
+            (ReadNote::StepEnd, "End of text"),
+            (ReadNote::StepSkipped, "Part not read"),
+        ] {
+            let mut q = in_session(b);
+            assert_eq!(q.push_reading_note(b, note), vec![SpeechOp::Stop, speak(2, words)]);
+            assert_eq!(q.take_reading_states(), vec![(7, CutOff)], "{note:?}");
+            // The step before is cut off too.
+            assert_eq!(q.push_reading_note(b, note), vec![SpeechOp::Stop, speak(3, words)]);
+        }
+    }
+
+    #[test]
+    fn reading_step_is_one_command() {
+        let step = |text: &str| CoreEvent::ReadingStep {
+            at: Instant::now(),
+            app: AppId { pid: 1, exe: "notepad.exe".into() },
+            session: 1,
+            unit: crate::reading::ReadUnit::Sentence,
+            text: crate::events::HiddenText(text.into()),
+        };
+        let on = SpeechSettings { enabled: true, verbosity: Verbosity::Normal, caret_echo: false };
+        let one = utterances_for(&step("One.\r"), &on);
+        assert_eq!(one, vec![u(Kind::Command, "One.")]);
+        assert!(utterances_for(&step("One."), &SpeechSettings { enabled: false, ..on }).is_empty());
+
+        // It ends the reading session, and the next step cuts it off.
+        let b = t0();
+        let mut q = in_session(b);
+        assert_eq!(q.push_batch(b, one), vec![SpeechOp::Stop, speak(2, "One.")]);
+        assert_eq!(q.take_reading_states(), vec![(7, CutOff)]);
+        assert_eq!(q.push_batch(b, utterances_for(&step("Two."), &on)), vec![SpeechOp::Stop, speak(3, "Two.")]);
     }
 
     #[test]

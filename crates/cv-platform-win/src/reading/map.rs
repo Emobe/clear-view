@@ -4,6 +4,8 @@
 
 use std::time::Duration;
 
+/// The longest chunk, in UTF-16 units.
+pub(super) use cv_core::reading::READ_CHUNK_MAX;
 use cv_core::reading::{ChunkEnd, clean, sentences};
 
 use crate::hover::map::{RangeFacts, range_allowed};
@@ -13,8 +15,6 @@ use crate::hover::map::{RangeFacts, range_allowed};
 pub(super) const READ_WALK: usize = 32;
 /// The most children of a range the guard looks at; more refuses it.
 pub(super) const READ_CHILDREN_MAX: usize = 64;
-/// The longest chunk, in UTF-16 units.
-pub(super) const READ_CHUNK_MAX: usize = 2000;
 /// A paragraph over the cap is read this many lines at a time.
 pub(super) const CHUNK_LINES: i32 = 8;
 

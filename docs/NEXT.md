@@ -1,16 +1,21 @@
 # Next
 
 State: ready
-Item: 12.3a cv-core: `ReadUnit` and its setting, the actions and bindings, sentence stepping, wording.
+Item: 12.3b cv-platform-win and app: the steps, Ctrl+Alt+Shift+Left, Right and U, the panel selector.
 Branch: none
 ADR: 0029 (Accepted 2026-12-21)
-Last approved: B-010, fix/B-010-sapi-early-finish, 2026-12-22
+Last approved: 12.3a, step/12.3a-step-core, 2026-12-22
 Stacking: off
 Integration branch: none
 
 ## Resume
 
-- B-010 approved by your /flow:approve B-010 on 2026-12-22, with no notes. PR #145 not merged yet.
+- 12.3a approved by your /flow:approve 12.3a on 2026-12-22, with no notes. PR #146 not merged yet. Next is 12.3b (ADR 0029 Accepted); start from "For 12.3b" below.
+- 12.3a Verify list run by Claude at your request on 2026-12-22 (debug builds, docked top, Hazel, a test file in Notepad): all 5 as expected. 1: all 13 chords were taken while the app ran, no registration failure. 2: R started, paused and resumed at the sentence it was in; Ctrl paused it. Right and Left did nothing but silence. 3: `tts_read_unit` went from Sentence to Paragraph, nothing spoken. 4: speech off, R did nothing, Z showed and hid the docked window, Up and Down went 7.7, 8.7, 7.7. 5: only Z, Up and Down taken, the other ten chords free, no speech controls in the panel. Exit code 0 and the system cursor shown both times. Speech was checked from the log, not heard, and nobody looked at the magnified picture. settings.json was put back.
+- 12.3a built (2026-12-22, ADR 0029): cv-core, plus the key map in cv-platform-win's hotkey.rs and `READ_CHUNK_MAX` moved from its reading/map.rs to `reading`. `ReadUnit` (`next`, `label`), `AppState::tts_read_unit`, `Action::ReadNext`, `ReadPrevious`, `CycleReadUnit` and their three bindings; `reading::is_blank`, `ReadStep`, `waiting_moves`, `sentence_step` (`StepFrom`, `SentenceStep`), `Session::step_key` and `stepped`; `CoreEvent::ReadingStep`; `ReadNote::Top`, `StepEnd`, `StepSkipped`; `wording::step_text`, `read_unit_spoken`. cv-tts already speaks `ReadingStep` through `utterances_for`.
+- For 12.3b: (1) app's action closure needs arms for the three actions: the first two go to the reader, U speaks `read_unit_spoken` and wakes the panel. `tts_read_unit` goes in `apply_changes`. (2) A step press: `step_key()`; with a place, check `Unchanged` and move by `waiting_moves(steps, false)`; with `None` or a changed document, find the start point and move by `waiting_moves(steps, true)`. Each chord's own Ctrl comes between the steps as a `Silence`, so steps are gathered across silences. (3) After a step `stepped()` gives the place: keep the unit's start under its chunk number, at offset 0. `Press::Resume` then gives that place, and reading must go on from the start of the sentence holding it (`sentence_at`). (4) A step at the edge says `Top` or `StepEnd` and keeps the place; a refused unit says `StepSkipped` and becomes the place. Never `End` or `Skipped` for a step: they queue instead of cutting off. (5) The chord check against Word, Chrome, Edge and Explorer: a web search on 2026-12-22 found no clash, but the full lists were not read. (6) TESTER.md lists no reading keys.
+- 12.3a plan approved 2026-12-22, with: three new notes (`ReadNote::Top`, `StepEnd`, `StepSkipped`, all `Kind::Command`, so a step's answer cuts speech off), and the three chords in `DEFAULT_BINDINGS` now, as ADR 0029 says, so they are registered before 12.3b gives them something to do.
+- B-010 approved by your /flow:approve B-010 on 2026-12-22, with no notes. Merged as PR #145.
 - B-010 plan approved 2026-12-22, with Claude to run the Verify list ("You verify it"). Cause proved: SAPI gives the stream after a stop the stopped one's number, and the stopped one's end event was read afterwards. On the old code the new `sapi_probe` rounds finished early 10 of 10 (13 ms); fixed, 0 of 10 (3.9 s). Fix, in cv-tts only: `stop` takes and drops SAPI's queued events, and `Streams` counts an end only after that stream's start (`SPEI_START_INPUT_STREAM` is now in the interest mask; read as a detail of ADR 0013, no new ADR).
 - For 12.4a (ADR 0030): word events must go through the same loop (`take_events`) and the same started check in `Streams`, or a stopped utterance's words are taken for the new one's.
 - B-012 recorded (minor, open): mouse echo timed out over a text box in Claude's .NET test window. Not part of B-010.

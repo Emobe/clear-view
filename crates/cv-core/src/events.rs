@@ -9,6 +9,7 @@ use std::time::Instant;
 
 use crate::ScreenRect;
 use crate::focus::{Control, DialogNode, ReadOutcome, Role, Value, WindowInfo};
+use crate::reading::ReadUnit;
 use crate::typing::{CaretUnit, TypedKey};
 
 /// Something the core saw happen. New kinds (element, text) are added as new variants.
@@ -102,6 +103,17 @@ pub enum CoreEvent {
     /// (roadmap 12.2c). On the same channel as [`ReadingText`](Self::ReadingText), so it never
     /// overtakes a sentence.
     ReadingStop { at: Instant, session: u32 },
+    /// The unit a step key moved to (ADR 0029), from the reader thread. Its `Debug` and
+    /// [`describe`](Self::describe) never show the text.
+    ReadingStep {
+        /// When the last of the step keys was pressed, so a later silence drops it.
+        at: Instant,
+        app: AppId,
+        session: u32,
+        unit: ReadUnit,
+        /// As read; `wording::step_text` cleans and cuts it.
+        text: HiddenText,
+    },
     /// Something reading has to say that is not text of the document (ADR 0028).
     ReadingNote { at: Instant, note: ReadNote },
 }
@@ -130,6 +142,13 @@ pub enum ReadNote {
     Skipped,
     /// The end of the document was reached.
     End,
+    /// A step found nothing before its place (ADR 0029).
+    Top,
+    /// A step found nothing after its place. Unlike [`End`](Self::End) it answers a key.
+    StepEnd,
+    /// A step came to a unit that may hold a password. Unlike [`Skipped`](Self::Skipped) it
+    /// answers a key.
+    StepSkipped,
 }
 
 /// Which text unit mouse echo reads (ADR 0022).
@@ -213,6 +232,7 @@ impl CoreEvent {
             | Self::ReadingText { at, .. }
             | Self::ReadingState { at, .. }
             | Self::ReadingStop { at, .. }
+            | Self::ReadingStep { at, .. }
             | Self::ReadingNote { at, .. } => *at,
         }
     }
@@ -263,6 +283,9 @@ impl CoreEvent {
             ),
             Self::ReadingState { session, state, .. } => format!("reading session {session} {state:?}"),
             Self::ReadingStop { session, .. } => format!("reading session {session} stopped"),
+            Self::ReadingStep { app, session, unit, .. } => {
+                format!("reading session {session} step by {} in {}", unit.label().to_lowercase(), app.exe)
+            }
             Self::ReadingNote { note, .. } => format!("reading note {note:?}"),
         }
     }
@@ -653,5 +676,20 @@ mod tests {
         let note = CoreEvent::ReadingNote { at, note: ReadNote::Skipped };
         assert_eq!(note.at(), at);
         assert_eq!(note.describe(), "reading note Skipped");
+    }
+
+    #[test]
+    fn reading_step_hides_its_text() {
+        let at = Instant::now();
+        let step = CoreEvent::ReadingStep {
+            at,
+            app: app(),
+            session: 5,
+            unit: ReadUnit::Word,
+            text: HiddenText("Secret".into()),
+        };
+        assert_eq!(step.at(), at);
+        assert_eq!(step.describe(), "reading session 5 step by word in notepad.exe");
+        assert!(!format!("{step:?}").contains("Secret"), "{step:?}");
     }
 }

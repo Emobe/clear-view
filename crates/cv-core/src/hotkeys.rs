@@ -13,6 +13,8 @@ pub enum Key {
     Letter(char),
     Up,
     Down,
+    Left,
+    Right,
     PageUp,
     PageDown,
 }
@@ -24,6 +26,8 @@ impl Key {
             Key::Letter(c) => c.to_string(),
             Key::Up => "Up".to_string(),
             Key::Down => "Down".to_string(),
+            Key::Left => "Left".to_string(),
+            Key::Right => "Right".to_string(),
             Key::PageUp => "PageUp".to_string(),
             Key::PageDown => "PageDown".to_string(),
         }
@@ -55,7 +59,7 @@ const fn letter(c: char) -> Chord {
 
 // The Win key is avoided: the shell owns those combinations (Win+= is Windows Magnifier).
 // Silence is not here: it is a lone Ctrl, not a chord (`SilenceKey`).
-pub const DEFAULT_BINDINGS: [Binding; 10] = [
+pub const DEFAULT_BINDINGS: [Binding; 13] = [
     Binding { chord: letter('Z'), action: Action::Toggle, label: "Ctrl+Alt+Shift+Z", speech: false },
     Binding {
         chord: Chord { key: Key::Up },
@@ -92,6 +96,21 @@ pub const DEFAULT_BINDINGS: [Binding; 10] = [
     },
     // Start, pause or resume reading the document (roadmap 12.2c, ADR 0028): ADR 0014's R.
     Binding { chord: letter('R'), action: Action::ReadToggle, label: "Ctrl+Alt+Shift+R", speech: true },
+    // Step through the document, and change what a step moves by (roadmap 12.3a, ADR 0029). The
+    // steps themselves are roadmap 12.3b.
+    Binding {
+        chord: Chord { key: Key::Right },
+        action: Action::ReadNext,
+        label: "Ctrl+Alt+Shift+Right",
+        speech: true,
+    },
+    Binding {
+        chord: Chord { key: Key::Left },
+        action: Action::ReadPrevious,
+        label: "Ctrl+Alt+Shift+Left",
+        speech: true,
+    },
+    Binding { chord: letter('U'), action: Action::CycleReadUnit, label: "Ctrl+Alt+Shift+U", speech: true },
 ];
 
 /// The magnifier on/off binding, for the settings panel.
@@ -172,6 +191,9 @@ mod tests {
                     | Action::CycleTypingEcho
                     | Action::CycleMouseEcho
                     | Action::ReadToggle
+                    | Action::ReadNext
+                    | Action::ReadPrevious
+                    | Action::CycleReadUnit
             );
             assert_eq!(b.speech, is_speech, "{}", b.label);
         }
@@ -279,6 +301,18 @@ mod tests {
     }
 
     #[test]
+    fn step_bindings_use_the_chords_of_adr_0029() {
+        let by_action = |a: Action| {
+            let b = DEFAULT_BINDINGS.iter().find(|b| b.action == a).expect("bound");
+            (b.chord, b.label, b.speech)
+        };
+        let key = |key| Chord { key };
+        assert_eq!(by_action(Action::ReadNext), (key(Key::Right), "Ctrl+Alt+Shift+Right", true));
+        assert_eq!(by_action(Action::ReadPrevious), (key(Key::Left), "Ctrl+Alt+Shift+Left", true));
+        assert_eq!(by_action(Action::CycleReadUnit), (letter('U'), "Ctrl+Alt+Shift+U", true));
+    }
+
+    #[test]
     fn only_the_reading_actions_have_a_read_command() {
         use crate::ReadCommand;
         assert_eq!(Action::ReadTitle.read_command(), Some(ReadCommand::Title));
@@ -295,6 +329,9 @@ mod tests {
             Action::CycleMouseEcho,
             // Answered by the reader thread (ADR 0028).
             Action::ReadToggle,
+            Action::ReadNext,
+            Action::ReadPrevious,
+            Action::CycleReadUnit,
         ] {
             assert_eq!(a.read_command(), None);
         }
