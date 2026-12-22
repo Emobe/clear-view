@@ -18,6 +18,7 @@ pub struct Player {
     render: IAudioRenderClient,
     buffer_frames: u32,
     frame_bytes: usize,
+    sample_rate: u32,
     pcm: Vec<u8>,
     written: usize,
 }
@@ -62,7 +63,8 @@ impl Player {
             client.SetEventHandle(event.handle()).map_err(|e| step("SetEventHandle", e))?;
             let buffer_frames = client.GetBufferSize().map_err(|e| step("GetBufferSize", e))?;
             let render: IAudioRenderClient = client.GetService().map_err(|e| step("GetService", e))?;
-            let mut player = Self { client, render, buffer_frames, frame_bytes, pcm, written: 0 };
+            let mut player =
+                Self { client, render, buffer_frames, frame_bytes, sample_rate: wav.sample_rate, pcm, written: 0 };
             // Fill the buffer before starting so the first period is not silence.
             player.fill()?;
             player.client.Start().map_err(|e| step("IAudioClient::Start", e))?;
@@ -79,6 +81,15 @@ impl Player {
         let padding = unsafe { self.client.GetCurrentPadding() }
             .map_err(|e| format!("GetCurrentPadding failed: {e}"))?;
         Ok(padding == 0)
+    }
+
+    /// How much of the audio the device has taken to play, in 100 ns units: what was written less
+    /// what still waits in the buffer (ADR 0030).
+    pub fn played(&self) -> Result<i64, String> {
+        let padding = unsafe { self.client.GetCurrentPadding() }
+            .map_err(|e| format!("GetCurrentPadding failed: {e}"))?;
+        let written = (self.written / self.frame_bytes) as u64;
+        Ok(frames_to_time(written.saturating_sub(u64::from(padding)), self.sample_rate))
     }
 
     fn fill(&mut self) -> Result<(), String> {
@@ -109,9 +120,26 @@ impl Player {
     }
 }
 
+/// `frames` at `sample_rate` in 100 ns units. The rate is never 0 (`parse_wav` refuses it).
+fn frames_to_time(frames: u64, sample_rate: u32) -> i64 {
+    (frames * 10_000_000 / u64::from(sample_rate)) as i64
+}
+
 impl Drop for Player {
     fn drop(&mut self) {
         // After `stop` this is a second Stop on a stopped stream, which WASAPI allows.
         let _ = unsafe { self.client.Stop() };
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn frames_become_100_ns_units() {
+        assert_eq!(frames_to_time(0, 16_000), 0);
+        assert_eq!(frames_to_time(16_000, 16_000), 10_000_000);
+        assert_eq!(frames_to_time(11_025, 22_050), 5_000_000);
     }
 }

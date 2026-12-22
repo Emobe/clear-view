@@ -540,7 +540,7 @@ impl Speaker {
                     self.log.line(format_args!("engine stop took {} ms", began.elapsed().as_millis()));
                 }
                 SpeechOp::Speak { id, text } => {
-                    let spoke = self.engines.as_mut().is_some_and(|e| e.speak(id, &text));
+                    let spoke = self.engines.as_mut().is_some_and(|e| e.speak(id, &text, false));
                     if spoke {
                         self.speaking = Some(id);
                         self.log.line(format_args!("speak id {id}: {} characters", text.chars().count()));

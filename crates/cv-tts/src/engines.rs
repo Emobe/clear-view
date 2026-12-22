@@ -1,6 +1,7 @@
 //! Both engines behind one voice list (ADR 0012): OneCore voices first, then SAPI voices. A voice
 //! picks the engine that speaks. Before one is picked, OneCore speaks with its own default voice.
 
+use cv_core::WordSpan;
 use cv_core::voice::{Engine, VoiceId, VoiceInfo};
 use windows::Win32::Foundation::HANDLE;
 use windows::Win32::Globalization::GetUserDefaultUILanguage;
@@ -103,8 +104,8 @@ impl SpeechBackend for Engines {
         self.both().for_each(|b| b.set_volume(neutral));
     }
 
-    fn speak(&mut self, id: u32, text: &str) -> bool {
-        self.active_backend().is_some_and(|b| b.speak(id, text))
+    fn speak(&mut self, id: u32, text: &str, words: bool) -> bool {
+        self.active_backend().is_some_and(|b| b.speak(id, text, words))
     }
 
     fn stop(&mut self) {
@@ -113,6 +114,10 @@ impl SpeechBackend for Engines {
 
     fn take_finished(&mut self) -> Vec<u32> {
         self.both().flat_map(|b| b.take_finished()).collect()
+    }
+
+    fn take_words(&mut self) -> Vec<(u32, WordSpan)> {
+        self.both().flat_map(|b| b.take_words()).collect()
     }
 }
 

@@ -84,7 +84,7 @@ fn run(args: Args) -> Result<(), String> {
 
     let start = Instant::now();
     let id = 1;
-    if !backend.speak(id, &args.say) {
+    if !backend.speak(id, &args.say, false) {
         return Err("speak was refused".into());
     }
     println!("[tts] {:>6} ms speak id {id}: {}", start.elapsed().as_millis(), args.say);
@@ -94,7 +94,7 @@ fn run(args: Args) -> Result<(), String> {
 
     let start = Instant::now();
     let id = 2;
-    if !backend.speak(id, LONG) {
+    if !backend.speak(id, LONG, false) {
         return Err("speak was refused".into());
     }
     println!("[tts] {:>6} ms speak id {id}: long sentence", start.elapsed().as_millis());
@@ -111,14 +111,14 @@ fn cut_off_rounds(backend: &mut SapiBackend) -> Result<(), String> {
     let mut early = 0;
     for round in 1..=ROUNDS {
         let (long, short) = (100 + round * 2, 101 + round * 2);
-        if !backend.speak(long, LONG) {
+        if !backend.speak(long, LONG, false) {
             return Err("speak was refused".into());
         }
         // Different lengths, so the stop lands at different points of the audio.
         std::thread::sleep(Duration::from_millis(u64::from(round) * 100));
         backend.stop();
         let start = Instant::now();
-        if !backend.speak(short, SHORT) {
+        if !backend.speak(short, SHORT, false) {
             return Err("speak was refused".into());
         }
         println!("[tts] round {round}: cut off id {long}, speak id {short}");

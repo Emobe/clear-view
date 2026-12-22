@@ -91,7 +91,7 @@ fn run(args: Args) -> Result<(), String> {
 
     let start = Instant::now();
     let id = 1;
-    if !engines.speak(id, &args.say) {
+    if !engines.speak(id, &args.say, false) {
         return Err("speak was refused".into());
     }
     println!("[tts] {:>6} ms speak id {id}: {}", start.elapsed().as_millis(), args.say);
@@ -101,7 +101,7 @@ fn run(args: Args) -> Result<(), String> {
 
     let start = Instant::now();
     let id = 2;
-    if !engines.speak(id, LONG) {
+    if !engines.speak(id, LONG, false) {
         return Err("speak was refused".into());
     }
     println!("[tts] {:>6} ms speak id {id}: long sentence", start.elapsed().as_millis());
