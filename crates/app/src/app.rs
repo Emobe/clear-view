@@ -381,6 +381,22 @@ impl eframe::App for ClearViewApp {
                             .suffix(" ms"),
                         )
                         .on_hover_text("How long the pointer rests before mouse echo speaks.");
+                        // What the step keys move by (ADR 0029). Ctrl+Alt+Shift+U cycles it too.
+                        ui.horizontal(|ui| {
+                            ui.label("Reading step");
+                            egui::ComboBox::from_id_salt("tts_read_unit")
+                                .selected_text(s.tts_read_unit.label())
+                                .show_ui(ui, |ui| {
+                                    for unit in cv_core::ReadUnit::ALL {
+                                        ui.selectable_value(&mut s.tts_read_unit, unit, unit.label());
+                                    }
+                                })
+                                .response
+                                .on_hover_text(
+                                    "What Ctrl+Alt+Shift+Right and Left move by in a document. \
+                                     Ctrl+Alt+Shift+U cycles it: word, line, sentence, paragraph.",
+                                );
+                        });
                     });
 
                     ui.add_space(4.0);
@@ -470,6 +486,7 @@ fn apply_changes(live: &mut AppState, before: &AppState, after: &AppState) {
         tts_caret_echo,
         tts_mouse_echo,
         tts_mouse_echo_delay_ms,
+        tts_read_unit,
     );
     // Not `Copy`, so outside the macro.
     if after.tts_voice != before.tts_voice {
@@ -556,6 +573,15 @@ mod tests {
             tts_mouse_echo_delay_ms: 800,
             ..before.clone()
         };
+        let mut live = AppState { enabled: true, ..before.clone() };
+        apply_changes(&mut live, &before, &after);
+        assert_eq!(live, AppState { enabled: true, ..after });
+    }
+
+    #[test]
+    fn the_reading_step_is_copied() {
+        let before = AppState::default();
+        let after = AppState { tts_read_unit: cv_core::ReadUnit::Paragraph, ..before.clone() };
         let mut live = AppState { enabled: true, ..before.clone() };
         apply_changes(&mut live, &before, &after);
         assert_eq!(live, AppState { enabled: true, ..after });
