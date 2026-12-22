@@ -14,6 +14,8 @@
 //!   any other failed call ends it.
 //! - `CV_READ_LOG=1` gives `[read]` lines: session, sentence, character count, guard and ms. Never
 //!   text.
+//! - The step keys (ADR 0029) pause reading, move by the saved unit and speak the unit there as
+//!   `CoreEvent::ReadingStep`. All that wait when the thread wakes are done as one.
 //! - It changes nothing system-wide, and never moves the app's caret.
 
 mod map;
@@ -31,8 +33,8 @@ use std::{
 };
 
 use cv_core::{
-    AppId, CoreEvent, EventHub, ReadNote, SharedState,
-    reading::{Place, Press, Sentence, Session, Step, Unchanged},
+    AppId, CoreEvent, EventHub, HiddenText, ReadNote, SharedState,
+    reading::{Place, Press, ReadStep, Sentence, Session, Step, Unchanged, waiting_moves},
 };
 use windows::Win32::{
     System::{
@@ -46,7 +48,8 @@ use crate::{
     caret::{create_uia, exe_name, foreground},
     hover::read::Failed,
 };
-use read::{Found, Holder, Position, Reader};
+use map::{Order, StepSaid, Walked};
+use read::{Found, Holder, Position, Reader, Unit};
 
 /// How long `shutdown` waits for the thread. A call blocked in a hung app can take up to about
 /// twice the UI Automation timeout; after this the thread is left to end with the process.
@@ -65,6 +68,8 @@ fn log(line: impl FnOnce() -> String) {
 pub enum ReaderCommand {
     /// `Action::ReadToggle`: start, pause or resume.
     Toggle,
+    /// `Action::ReadNext` or `ReadPrevious`: speak the unit after or before.
+    Step(ReadStep),
     /// Speech is being silenced. Send it before the speech thread is told (ADR 0028), so a press
     /// of the read key can tell its own Ctrl from a silence before it.
     Silence,
@@ -182,6 +187,8 @@ struct Open {
     last_said: Option<u32>,
     /// The app's caret when reading paused. `None`: not paused, or it could not be read.
     paused_caret: Option<Option<IUIAutomationTextRange>>,
+    /// A step made this place, so reading goes on from the start of the sentence holding it.
+    stepped: bool,
 }
 
 /// A chunk's place in the document, to resume from. No `Debug`: it holds text.
@@ -203,6 +210,26 @@ impl Open {
             chunks: VecDeque::new(),
             last_said: None,
             paused_caret: None,
+            stepped: false,
+        }
+    }
+
+    /// Paused at the unit a step came to, which starts at `start`.
+    fn stepped(at: Instant, front: &Front, holder: Holder, start: IUIAutomationTextRange, place: Place) -> Self {
+        let caret = read::caret(&holder).ok();
+        let mut open = Self::new(at, front, holder, start.clone());
+        open.chunks.push_back(Kept { number: place.chunk, start, text: String::new() });
+        open.paused_caret = caret;
+        open.stepped = true;
+        open
+    }
+
+    /// What is as it was when reading paused.
+    fn unchanged(&self, front: &Front, holder: &Holder) -> Unchanged {
+        Unchanged {
+            window: front.window == self.window,
+            element: holder.same(&self.holder),
+            caret: caret_unmoved(self, holder),
         }
     }
 
@@ -242,12 +269,16 @@ impl ReaderThread {
             // Taken before the commands and handled after them. A silence is sent here before
             // speech is told, so a `CutOff` it caused never arrives without it.
             let events: Vec<CoreEvent> = events.try_iter().collect();
+            let mut waiting = Vec::new();
             for message in commands.try_iter() {
                 match message {
                     Message::Shutdown => return,
                     Message::Wake => {}
-                    Message::Command(command, at) => self.command(command, at),
+                    Message::Command(command, at) => waiting.push((command, at)),
                 }
+            }
+            for order in map::orders(waiting) {
+                self.order(order);
             }
             if self.open.is_some() && !self.speech_on() {
                 log(|| "[read] speech is off: ended".into());
@@ -280,11 +311,12 @@ impl ReaderThread {
         self.state.read().tts_enabled
     }
 
-    fn command(&mut self, command: ReaderCommand, at: Instant) {
-        match command {
-            ReaderCommand::Silence => self.pausing(Session::silence),
-            ReaderCommand::Toggle if !self.speech_on() => {}
-            ReaderCommand::Toggle => {
+    fn order(&mut self, order: Order) {
+        match order {
+            Order::Silence => self.pausing(Session::silence),
+            Order::Toggle(_) | Order::Steps(..) if !self.speech_on() => {}
+            Order::Steps(steps, at) => self.steps(&steps, at),
+            Order::Toggle(at) => {
                 let press = self.pausing(Session::press);
                 log(|| format!("[read] key: {}", press_name(press)));
                 match press {
@@ -369,11 +401,7 @@ impl ReaderThread {
         let found = self.find();
         let old = self.open.take();
         let unchanged = match (&old, &found) {
-            (Some(old), Ok((front, holder))) => Unchanged {
-                window: front.window == old.window,
-                element: holder.same(&old.holder),
-                caret: caret_unmoved(old, holder),
-            },
+            (Some(old), Ok((front, holder))) => old.unchanged(front, holder),
             _ => Unchanged { window: false, element: false, caret: false },
         };
         // The old document is asked for nothing when it is not the one in front.
@@ -382,7 +410,10 @@ impl ReaderThread {
             .as_ref()
             .filter(|_| as_it_was)
             .zip(self.reader.as_ref())
-            .and_then(|(old, reader)| resume_at(reader, old, place));
+            .and_then(|(old, reader)| {
+                let start = resume_at(reader, old, place)?;
+                if old.stepped { sentence_holding(reader, old, start) } else { Some(start) }
+            });
         let (front, holder) = match found {
             Ok(found) => found,
             Err(note) => {
@@ -401,6 +432,87 @@ impl ReaderThread {
                 self.start_in(at, began, front, holder);
             }
         }
+    }
+
+    /// The step keys: moves by all of `steps` and speaks the unit it comes to. The first of them
+    /// only opens when there is no place to step from.
+    fn steps(&mut self, steps: &[ReadStep], at: Instant) {
+        let began = Instant::now();
+        let was_reading = self.session.is_reading();
+        let place = self.pausing(Session::step_key);
+        if was_reading {
+            self.stop_voice();
+        }
+        let old = self.open.take();
+        match self.step_from(steps, at, began, place, old) {
+            Ok(None) => {}
+            Ok(Some(note)) => self.note(at, note),
+            Err(note) => {
+                log(|| "[read] step failed: ended".into());
+                self.session.stop();
+                self.open = None;
+                self.note(at, note);
+            }
+        }
+    }
+
+    /// Sets the new place, and speaks the unit there or gives the note to say. `Err` when the
+    /// document can't be read, which ends the session.
+    fn step_from(
+        &mut self,
+        steps: &[ReadStep],
+        at: Instant,
+        began: Instant,
+        place: Option<Place>,
+        old: Option<Open>,
+    ) -> Result<Option<ReadNote>, ReadNote> {
+        let (front, holder) = self.find()?;
+        let reader = self.reader.as_ref().ok_or(ReadNote::Nothing)?;
+        // The old document is asked for nothing when it is not the one in front.
+        let old = old.zip(place).filter(|(old, _)| {
+            let now = old.unchanged(&front, &holder);
+            now.window && now.element && now.caret
+        });
+        let from = old.as_ref().and_then(|(old, place)| resume_at(reader, old, *place));
+        let opening = from.is_none();
+        let from = match from {
+            Some(from) => from,
+            None => reader.start(&holder).map_err(failed_note)?.1,
+        };
+        let unit = self.state.read().tts_read_unit;
+        let moves = waiting_moves(steps, opening);
+        let walked = reader.step(&holder, &from, unit, moves, opening).map_err(failed_note)?;
+
+        let (reached, note, said) = match walked {
+            Walked::Unit(reached) => match &reached.text {
+                Some(text) => {
+                    let characters = text.chars().count();
+                    (Some(reached), None, StepSaid::Text(characters))
+                }
+                None => (Some(reached), Some(ReadNote::StepSkipped), StepSaid::Refused),
+            },
+            Walked::Edge { forward: true, reached } => (reached, Some(ReadNote::StepEnd), StepSaid::End),
+            Walked::Edge { forward: false, reached } => (reached, Some(ReadNote::Top), StepSaid::Top),
+            Walked::Blank(reached) => (Some(reached), Some(ReadNote::Nothing), StepSaid::Blank),
+        };
+        log(|| map::step_line(unit, moves, opening, said, began.elapsed()));
+        let Some(reached) = reached else {
+            // The place stays; without one there is nothing to go on from.
+            self.open = old.filter(|_| !opening).map(|(old, _)| old);
+            if self.open.is_none() {
+                self.session.stop();
+            }
+            return Ok(note);
+        };
+        let start = reached.start().map_err(failed_note)?;
+        let (session, place) = self.session.stepped();
+        let open = Open::stepped(at, &front, holder, start, place);
+        let app = open.app.clone();
+        self.open = Some(open);
+        if let (None, Unit { text: Some(text), .. }) = (note, reached) {
+            self.hub.publish(CoreEvent::ReadingStep { at, app, session, unit, text: HiddenText(text) });
+        }
+        Ok(note)
     }
 
     fn say(&mut self, sentence: Sentence) {
@@ -499,6 +611,16 @@ fn resume_at(reader: &Reader, old: &Open, place: Place) -> Option<IUIAutomationT
     match reader.forward(&old.holder, &chunk.start, before) {
         Ok(Some(start)) => Some(start),
         Ok(None) | Err(Failed { hung: false }) => Some(chunk.start.clone()),
+        Err(Failed { hung: true }) => None,
+    }
+}
+
+/// Where the sentence holding `start` begins, to read on after a step; `start` itself when that
+/// can't be told. `None` when a call timed out.
+fn sentence_holding(reader: &Reader, old: &Open, start: IUIAutomationTextRange) -> Option<IUIAutomationTextRange> {
+    match reader.sentence_at(&old.holder, &start) {
+        Ok(sentence) => Some(sentence),
+        Err(Failed { hung: false }) => Some(start),
         Err(Failed { hung: true }) => None,
     }
 }
