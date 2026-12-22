@@ -1,8 +1,8 @@
 # Next
 
-State: ready
+State: in-progress
 Item: 12.5 Highlight the spoken word in the magnified view, with colour and shape settings (ADR 0030).
-Branch: none
+Branch: step/12.5-spoken-word-highlight
 ADR: 0030 (Accepted), 0034 for steps (Accepted)
 Last approved: 12.4c, step/12.4c-follow-step, 2026-12-22
 Stacking: off
@@ -10,6 +10,7 @@ Integration branch: none
 
 ## Notes
 
+- 12.5 plan approved in chat on 2026-12-22, with six readings of ADR 0030 and 0034: (1) words are looked up and the document scrolls while follow or the highlight is on, so follow off alone no longer stops scrolling; (2) after a scroll in a browser the mark can sit on the wrong text for about a word, or longer in a paragraph taller than the window, because sending "no word" would release the caret events ADR 0033 holds; (3) the mark goes after `READING_FOR` (10 s) without a new word; (4) the underline is just below the word's rectangle; (5) thickness does nothing for Block; (6) switching the magnifier off drops the mark, and it comes back with the next word.
 - 12.4c plan approved in chat on 2026-12-22, with four readings of ADR 0034: (1) for a Word step the queue drops words SAPI reports unasked; (2) any failed lookup, not only a timeout, ends following for that step; (3) a word still waiting from the step before is dropped when a new one starts; (4) steps use the `[read]` word line, with "whole unit" for Word. B-018 may show more often, because every finished step publishes `rect: None`; it is left alone.
 - 12.4b plan approved in chat on 2026-12-22, with eight readings of ADR 0030, 0032 and 0033: (1) a sentence's start is found from its chunk by Characters, else by `FindText` of the sentence in its paragraph, else that sentence isn't followed; (2) the first word is looked up on `Started`, for every engine; (3) a word's `GetText` goes through the range guard, and a refused word publishes nothing; (4) a timeout ends following for that sentence only; (5) the next sentence goes to speech first, then the word is looked up, then the next chunk is read; (6) with another window in front nothing is looked up or scrolled, and `rect: None` is published once, so the caret there is not held; (7) "inside the middle area" means the whole word; (8) a word that isn't found publishes nothing. Build order: cv-core, then the reader, the tracker wiring and the setting, then **stop for the owner's first check** (words give rectangles under the fullscreen overlay; Notepad and a Brave page scroll), then the panel checkbox, docs, gate and PR.
 - ADRs proposed on 2026-12-22 for what was still open from 12.4b up to Phase 13: 0032 scrolling to the word (12.4b), 0033 caret events while following (12.4b), 0034 the view and the mark follow a step (new 12.4c), 0035 the first press in a new browser window (new 12.6a), 0036 where reading starts on a scrolled web page (new 12.6b). Written from the code, Microsoft's docs and Chromium's source; nothing was run.
