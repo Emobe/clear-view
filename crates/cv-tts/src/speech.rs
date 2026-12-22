@@ -20,8 +20,9 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use cv_core::voice::{SpeechState, SpeechStatus, VoiceChoice, VoiceId, choose_voice};
+use cv_core::wording::step_text;
 use cv_core::{
-    CoreEvent, EventHub, FocusMemory, MouseEchoMode, PointerEcho, ReadCommand, SharedState, SpeechOp, SpeechQueue,
+    CoreEvent, EventHub, FocusMemory, MouseEchoMode, PointerEcho, ReadCommand, ReadUnit, SharedState, SpeechOp, SpeechQueue,
     SpeechSettings, TypingEcho, TypingEchoMode, Utterance, Verbosity, utterances_for,
 };
 use windows::Win32::Foundation::WAIT_FAILED;
@@ -629,13 +630,19 @@ fn event_utterances(
     items
 }
 
-/// What an event about reading a document does to the queue (ADR 0028). A sentence or note from
+/// What an event about reading a document does to the queue (ADR 0028). A sentence, step or note from
 /// before the last silence is refused; a stop never is. Other events do nothing here.
 fn reading_ops(queue: &mut SpeechQueue, now: Instant, event: &CoreEvent) -> Vec<SpeechOp> {
     match event {
         CoreEvent::ReadingStop { session, .. } => queue.stop_reading(now, *session),
         CoreEvent::ReadingText { at, session, index, text, last, .. } if queue.accepts_event(*at) => {
             queue.push_reading(now, *session, *index, text.as_str(), *last)
+        }
+        // The whole of a Word step is where its rectangle is, and a named character has no words of
+        // the document in it (ADR 0034).
+        CoreEvent::ReadingStep { at, session, unit, text, .. } if queue.accepts_event(*at) => {
+            let words = *unit != ReadUnit::Word;
+            queue.push_reading_step(now, *session, step_text(*unit, text.as_str()), words)
         }
         CoreEvent::ReadingNote { at, note } if queue.accepts_event(*at) => queue.push_reading_note(now, *note),
         _ => Vec::new(),
@@ -780,6 +787,41 @@ mod tests {
         let note = CoreEvent::ReadingNote { at: pressed, note: cv_core::ReadNote::Skipped };
         assert!(reading_ops(&mut queue, silenced, &note).is_empty());
         assert!(!reading_ops(&mut queue, silenced, &sentence(silenced, 0, "One.")).is_empty(), "a new press");
+    }
+
+    fn step(at: Instant, unit: ReadUnit, text: &str) -> CoreEvent {
+        CoreEvent::ReadingStep {
+            at,
+            app: cv_core::AppId { pid: 1, exe: "notepad.exe".into() },
+            session: 4,
+            unit,
+            text: cv_core::HiddenText(text.into()),
+        }
+    }
+
+    #[test]
+    fn reading_step_is_pushed_with_words() {
+        let now = Instant::now();
+        for unit in ReadUnit::ALL {
+            let mut queue = SpeechQueue::new();
+            let ops = reading_ops(&mut queue, now, &step(now, unit, " One.\r"));
+            let words = unit != ReadUnit::Word;
+            assert_eq!(ops, [SpeechOp::Speak { id: 1, text: "One.".into(), words }], "{unit:?}");
+            // It is spoken once: nothing else makes an utterance of it.
+            let items = event_utterances(&mut TypingEcho::new(), &step(now, unit, "One."), TypingEchoMode::Both, &settings());
+            assert!(items.is_empty(), "{unit:?}");
+        }
+    }
+
+    #[test]
+    fn late_reading_step_is_refused() {
+        let pressed = Instant::now();
+        let silenced = pressed + ms(10);
+        let mut queue = SpeechQueue::new();
+        let _ = queue.silence(silenced);
+        assert!(reading_ops(&mut queue, silenced, &step(pressed, ReadUnit::Line, "One.")).is_empty());
+        assert!(reading_states(&mut queue, silenced).is_empty());
+        assert!(!reading_ops(&mut queue, silenced, &step(silenced, ReadUnit::Line, "One.")).is_empty());
     }
 
     #[test]

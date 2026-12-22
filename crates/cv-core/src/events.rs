@@ -95,7 +95,8 @@ pub enum CoreEvent {
         /// No sentence follows this one.
         last: bool,
     },
-    /// What became of a sentence, from the speech thread to the reader thread (ADR 0028).
+    /// What became of a sentence, or of the unit of a step, which counts as sentence 0 of its
+    /// session (ADR 0034). From the speech thread to the reader thread (ADR 0028).
     ReadingState { at: Instant, session: u32, state: ReadProgress },
     /// The reader thread ended or paused this session itself: a second press of the read key,
     /// another window, or a document that can't be read any more. The speech thread stops the
@@ -119,8 +120,8 @@ pub enum CoreEvent {
     ReadingWord {
         at: Instant,
         session: u32,
-        /// `None`: no word is followed any more. Reading paused, stopped or ended, following was
-        /// switched off, or another window is in front.
+        /// `None`: no word is followed any more. Reading paused, stopped or ended, a step was
+        /// spoken or cut off, following was switched off, or another window is in front.
         rect: Option<ScreenRect>,
     },
     /// Something reading has to say that is not text of the document (ADR 0028).
@@ -141,7 +142,7 @@ pub enum ReadProgress {
     /// The voice reached this word of the sentence (ADR 0030).
     Word(u32, WordSpan),
     Finished(u32),
-    /// Foreground speech, a silence or a new session ended it. Sent once per cut session.
+    /// Foreground speech, a silence or a new session ended it. Sent once per cut session or step.
     CutOff,
 }
 
