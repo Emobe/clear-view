@@ -1,15 +1,16 @@
 # Next
 
-State: awaiting-approval
-Item: 12.3b cv-platform-win and app: the steps, Ctrl+Alt+Shift+Left, Right and U, the panel selector.
-Branch: step/12.3b-reading-steps
-ADR: 0029 (Accepted 2026-12-21)
-Last approved: 12.3a, step/12.3a-step-core, 2026-12-22
+State: ready
+Item: B-013 Reading and stepping speak the bullets of a password field that is a paragraph of its own (blocks). It needs an ADR first: a stricter range guard adds to ADR 0024 and touches Invariant 9.
+Branch: none
+ADR: none yet for B-013
+Last approved: 12.3b, step/12.3b-reading-steps, 2026-12-22
 Stacking: off
 Integration branch: none
 
 ## Resume
 
+- 12.3b approved by your /flow:approve 12.3b on 2026-12-22, with no notes. PR #147 not merged yet. Next is B-013 (docs/BUGS.md has the cause and a likely fix), before any roadmap item. After it: 12.4a (ADR 0030 Accepted; see "For 12.4a" below).
 - 12.3b Verify list run by Claude at your request on 2026-12-22 (debug builds, docked top, SAPI Hazel, own test file in Notepad, own page and Wikipedia's "Screen magnifier" in Brave with a temporary profile; speech by log and character count, not heard; the magnified picture not looked at; settings.json restored). As expected: 1 all four units both ways, blank lines passed over, the first press doesn't move; 2 "Top of text" and "End of text" and away again; 3 R after a step reads from the start of its sentence, Right stops reading and steps on; 4 four quick presses with the modifiers held moved four units; 5 all four units both ways on the article; 7 U changed "Reading step" in the panel at once, and Word picked there with the mouse changed the steps; 8 speech off: no `[read]` or speech line, the docked window shown and hidden, zoom 7.7, 8.7, 7.7; 9 the same with `--no-default-features`, no speech controls in the panel. Exit code 0 and the system cursor shown in every run.
 - **6 failed in part, B-013 (blocks):** with the password field focused, "Password field", as it should. Stepping past one by sentence and by line said "Part not read". By **paragraph**, a field that is a paragraph of its own was spoken as bullets, so its length got out (never its characters). Reading with R on master does the same: it is ADR 0024's guard, not the steps. Not fixed here: a stricter guard needs an ADR (it touches Invariant 9).
 - Not tried: the three chords inside Word, Chrome, Edge and Explorer; a paragraph over 20,000 units; 200 blank lines in a row; a timeout during a step; OneCore.
@@ -49,17 +50,7 @@ Integration branch: none
 
 ## Verify
 
-Branch step/12.3b-reading-steps. In PowerShell: `$env:CV_READ_LOG=1; cargo run`, speech on. Right, Left, U and R below mean Ctrl+Alt+Shift with that key.
-
-1. Notepad, a few paragraphs with several sentences and some blank lines: U says "Step by paragraph", "word", "line", "sentence" in turn. With each unit, Right and Left speak the next and the previous one, and blank lines are passed over. The very first press speaks the unit at the start of the caret's sentence (so with Word, its first word) and doesn't move.
-2. At the top, Left says "Top of text"; at the end, Right says "End of text". The other key then moves away again.
-3. Step a few times, then R: it reads on from the start of the sentence you stepped to. While it reads, Right stops it and speaks the next unit.
-4. Hold Ctrl+Alt+Shift and press Right quickly 4 times: it ends 4 units further on, and you hear the last one.
-5. An article in Brave: all four units, both ways.
-6. A web page with a password field between paragraphs, with test text typed in it: stepping past it never speaks what was typed ("Part not read" may be heard, and the next step goes past it). With the password field focused, Right says "Password field".
-7. Panel open: U changes "Reading step" at once. Picking a unit there changes what Right and Left move by.
-8. Speech off: Right, Left and U say nothing, and the magnifier goes on and off, zooms and follows as before.
-9. `cargo run -p app --no-default-features`: no speech controls in the panel, and the magnifier works as before.
+Nothing waiting.
 
 ## Notes
 
