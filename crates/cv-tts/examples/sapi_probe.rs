@@ -5,6 +5,10 @@
 //! Lists the SAPI voices, speaks a short sentence (or `--say`) and waits for its finished report,
 //! then speaks a long sentence and stops it after 500 ms. Every step prints a `[tts]` line with a
 //! time in milliseconds, so the stop can be compared with what you hear.
+//!
+//! Last, [`ROUNDS`] times: speaks the long sentence, stops it and speaks a short one at once, the
+//! way one announcement cuts off another. The short one must be reported finished when it has been
+//! heard, not at once (B-010). An early report is flagged and makes the exit code 1.
 
 use std::time::{Duration, Instant};
 
@@ -14,6 +18,11 @@ use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx, CoUninit
 const LONG: &str = "This is a long sentence that goes on and on, so that there is plenty of speech \
 left to stop. It keeps going for several seconds, and the only thing that should end it early is \
 the stop call that this probe makes half a second after it starts speaking.";
+
+const SHORT: &str = "This second sentence should be heard to its end.";
+const ROUNDS: u32 = 10;
+/// [`SHORT`] takes well over a second at any rate this probe is useful at.
+const EARLY: Duration = Duration::from_millis(500);
 
 struct Args {
     voice: Option<usize>,
@@ -95,7 +104,34 @@ fn run(args: Args) -> Result<(), String> {
     // A stopped utterance is never reported, so nothing should print here.
     wait_finished(&mut backend, id, start, Duration::from_secs(2));
     println!("[tts] {:>6} ms done", start.elapsed().as_millis());
-    Ok(())
+    cut_off_rounds(&mut backend)
+}
+
+fn cut_off_rounds(backend: &mut SapiBackend) -> Result<(), String> {
+    let mut early = 0;
+    for round in 1..=ROUNDS {
+        let (long, short) = (100 + round * 2, 101 + round * 2);
+        if !backend.speak(long, LONG) {
+            return Err("speak was refused".into());
+        }
+        // Different lengths, so the stop lands at different points of the audio.
+        std::thread::sleep(Duration::from_millis(u64::from(round) * 100));
+        backend.stop();
+        let start = Instant::now();
+        if !backend.speak(short, SHORT) {
+            return Err("speak was refused".into());
+        }
+        println!("[tts] round {round}: cut off id {long}, speak id {short}");
+        if !wait_finished(backend, short, start, Duration::from_secs(15)) {
+            return Err(format!("round {round}: no finished report within 15 s"));
+        }
+        if start.elapsed() < EARLY {
+            early += 1;
+            println!("[tts] round {round}: EARLY, it was only just given to the engine");
+        }
+    }
+    println!("[tts] {early} of {ROUNDS} finished early");
+    if early > 0 { Err("a report from the stopped utterance was taken for the new one".into()) } else { Ok(()) }
 }
 
 fn main() {

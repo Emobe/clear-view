@@ -37,14 +37,13 @@ Severity: normal
 Repro: not given (found by reading; the test passes today but could crash at random).
 Notes: In crates/cv-platform-win/src/hover/map.rs the test looks like it frees the string by hand, then windows 0.62.2 frees it again when the `VARIANT` is dropped. The app's own code isn't affected, because it clears the value properly. The same automatic cleanup suggests B-008 isn't a real leak.
 
-### B-010 An utterance that cuts off another is reported finished at once (SAPI)
+### B-012 Mouse echo times out over a text box in a .NET window
 
-Found: 2026-12-21, during 12.2b
-Severity: major
-Area: cv-tts `SapiBackend` (`stop`, `take_finished`)
-Repro: SAPI voice, speech on, `CV_TTS_LOG=1`. Move the focus to another control while speech is still talking. The log gives `engine stop`, `speak id 2`, then `finished id 2` within 1 ms, though the engine has only just been given it. Seen every time an utterance directly followed a stop (3 of 3), on master (e00cba1) as well as on step/12.2b-reading-core.
-Notes: Likely cause, not proved: SAPI reports the end of the stopped stream late, and stream numbers start again after `SPF_PURGEBEFORESPEAK`, so the late report matches the new utterance's number. `streams.clear()` only helps when the numbers differ.
-Effect, by reading `SpeechQueue`: the queue thinks nothing is speaking. Mouse echo is then not held back by focus speech (seen: the hover utterance was given to the engine about 100 ms later), the next utterance does not stop this one, and a Ctrl press gives no `Stop` (not seen, not tried). For 12.2c it would make `ReadingState::Finished` come too early. Worth fixing before 12.2c.
+Found: 2026-12-22, during B-010
+Severity: minor
+Area: cv-platform-win `hover/read.rs` (not looked into)
+Repro: a WinForms window (pwsh 7, `System.Windows.Forms.TextBox`, multiline) with text, speech on, mouse echo Word, hover delay 100 ms. Move the focus to a button in it, then rest on a word in the box. The log gives `[hover] timed out (word) in pwsh.exe at 370,1008, 533 ms`, and the next rest in the window gives `hung`. Seen 2 of 2.
+Notes: Cause unknown. In the second run a separate UI Automation client had already read the word at that point three times, so a slow first read does not explain it. The reader thread read the same text box in about 4 ms per chunk. Seen only in Claude's test window; no real program has shown it. Not checked on master, but B-010 changes only cv-tts.
 
 ## Fixed
 
@@ -107,3 +106,14 @@ Seen: master: hover 9 of 20, focus 8 of 20, nothing failed in 3 of 20. step/12.2
 Notes: Cause, proved on 2026-12-22 with a console program outside the repo (four threads, 100 runs each): the first call on a new `CUIAutomation8` object fails while another thread makes the first call on its own object. As now, every run had failures; warming up one object first, 100 of 100; a lock around the creation only, 7; one retry, 10; the speech threads locked but not the caret thread, 98; creation and first call under one lock on all four threads, 0. Calls that overlap after set-up never failed (0 of 100 runs of 4 x 300 rounds). Hover and reader never try again. Focus falls back to a second request, which worked every time, and loses only "3 of 7".
 Effect: with the reader dead, Ctrl+Alt+Shift+R says "Nothing to read here" everywhere; with hover dead, mouse echo says nothing. Only stderr shows why. Not B-006: there the thread was working.
 Fix: `create_uia` makes each UI Automation object and its first call under one lock, on every thread.
+
+### B-010 An utterance that cuts off another is reported finished at once (SAPI)
+
+Found: 2026-12-21, during 12.2b
+Fixed: 2026-12-22, on fix/B-010-sapi-early-finish
+Severity: major
+Area: cv-tts `SapiBackend` (`stop`, `take_finished`)
+Repro: SAPI voice, speech on, `CV_TTS_LOG=1`. Move the focus to another control while speech is still talking. The log gives `engine stop`, `speak id 2`, then `finished id 2` within 1 ms, though the engine has only just been given it. Seen every time an utterance directly followed a stop (3 of 3), on master (e00cba1) as well as on step/12.2b-reading-core.
+Notes: Likely cause, not proved: SAPI reports the end of the stopped stream late, and stream numbers start again after `SPF_PURGEBEFORESPEAK`, so the late report matches the new utterance's number. `streams.clear()` only helps when the numbers differ.
+Effect, by reading `SpeechQueue`: the queue thinks nothing is speaking. Mouse echo is then not held back by focus speech (seen: the hover utterance was given to the engine about 100 ms later), the next utterance does not stop this one, and a Ctrl press gives no `Stop` (not seen, not tried). For 12.2c it would make `ReadingState::Finished` come too early. Worth fixing before 12.2c.
+Fix: `stop` drops the events SAPI has queued, and an end event counts only after its stream's start event. The likely cause was right: a stream after a stop gets the stopped one's number.

@@ -24,7 +24,7 @@ use windows::{
     Win32::Globalization::LCIDToLocaleName,
     Win32::Media::Speech::{
         ISpObjectToken, ISpObjectTokenCategory, ISpVoice, SPCAT_VOICES, SPEI_END_INPUT_STREAM,
-        SPEVENT, SPF_ASYNC, SPF_IS_NOT_XML, SPF_PURGEBEFORESPEAK, SpObjectToken, SpObjectTokenCategory, SpVoice,
+        SPEI_START_INPUT_STREAM, SPEVENT, SPF_ASYNC, SPF_IS_NOT_XML, SPF_PURGEBEFORESPEAK, SpObjectToken, SpObjectTokenCategory, SpVoice,
     },
     Win32::System::Com::{CLSCTX_ALL, CoCreateInstance, CoTaskMemFree},
     core::{HSTRING, IUnknown, PCWSTR, PWSTR},
@@ -55,20 +55,38 @@ pub trait SpeechBackend {
     fn take_finished(&mut self) -> Vec<u32>;
 }
 
-/// Maps an engine's own utterance numbers to the caller's ids.
-#[derive(Default)]
-struct IdMap(Vec<(u32, u32)>);
+/// One utterance given to SAPI and not yet reported finished.
+struct Stream {
+    number: u32,
+    id: u32,
+    started: bool,
+}
 
-impl IdMap {
-    fn insert(&mut self, engine: u32, id: u32) {
-        self.0.push((engine, id));
+/// Maps SAPI's stream numbers to the caller's ids.
+///
+/// SAPI uses a number again once nothing is queued, so the first utterance after a stop usually
+/// has the stopped one's number, and the stopped one's end event can still arrive. An end counts
+/// only after the start of the same stream, so that late end is not taken for the new utterance's
+/// (B-010).
+#[derive(Default)]
+struct Streams(Vec<Stream>);
+
+impl Streams {
+    fn insert(&mut self, number: u32, id: u32) {
+        self.0.push(Stream { number, id, started: false });
     }
 
-    /// The caller's id for the engine's number, forgetting the pair. None if it is not known, for
-    /// example after `clear`.
-    fn take(&mut self, engine: u32) -> Option<u32> {
-        let at = self.0.iter().position(|&(e, _)| e == engine)?;
-        Some(self.0.remove(at).1)
+    fn start(&mut self, number: u32) {
+        if let Some(stream) = self.0.iter_mut().find(|s| s.number == number) {
+            stream.started = true;
+        }
+    }
+
+    /// The caller's id for a started stream, forgetting it. None if the stream is not known, for
+    /// example after `clear`, or has not started.
+    fn end(&mut self, number: u32) -> Option<u32> {
+        let at = self.0.iter().position(|s| s.number == number && s.started)?;
+        Some(self.0.remove(at).id)
     }
 
     fn clear(&mut self) {
@@ -147,7 +165,7 @@ fn voice_info(token: &ISpObjectToken) -> Option<VoiceInfo> {
 /// `take_finished` reports the ids whose speech has ended.
 pub struct SapiBackend {
     voice: ISpVoice,
-    streams: IdMap,
+    streams: Streams,
 }
 
 impl SapiBackend {
@@ -160,16 +178,30 @@ impl SapiBackend {
             voice
                 .SetOutput(None::<&IUnknown>, true)
                 .map_err(|e| format!("SetOutput failed: {e}"))?;
-            let interest = event_interest(&[SPEI_END_INPUT_STREAM.0]);
+            let interest = event_interest(&[SPEI_START_INPUT_STREAM.0, SPEI_END_INPUT_STREAM.0]);
             voice.SetInterest(interest, interest).map_err(|e| format!("SetInterest failed: {e}"))?;
             voice.SetNotifyWin32Event().map_err(|e| format!("SetNotifyWin32Event failed: {e}"))?;
         }
-        Ok(Self { voice, streams: IdMap::default() })
+        Ok(Self { voice, streams: Streams::default() })
     }
 
     /// Signalled when SAPI has an event to report. Wait on it and call `take_finished`.
     pub fn wait_handle(&self) -> HANDLE {
         unsafe { self.voice.GetNotifyEventHandle() }
+    }
+
+    /// Takes every event SAPI has queued, as (event id, stream number), oldest first.
+    fn take_events(&self) -> Vec<(i32, u32)> {
+        let mut out = Vec::new();
+        loop {
+            let mut events = [SPEVENT::default(); 8];
+            let mut fetched = 0u32;
+            let got = unsafe { self.voice.GetEvents(events.len() as u32, events.as_mut_ptr(), &mut fetched) };
+            if got.is_err() || fetched == 0 {
+                return out;
+            }
+            out.extend(events[..fetched as usize].iter().map(|e| (event_id(e._bitfield), e.ulStreamNum)));
+        }
     }
 }
 
@@ -268,25 +300,20 @@ impl SpeechBackend for SapiBackend {
         if let Err(e) = result {
             eprintln!("[tts] stop failed: {e}");
         }
-        // SAPI may still report the purged streams; with the pairs forgotten they map to nothing.
+        // What SAPI has queued by now is about the purged streams, whose numbers the next `speak`
+        // uses again. An end that arrives later still is refused by `Streams`.
+        self.take_events();
         self.streams.clear();
     }
 
     fn take_finished(&mut self) -> Vec<u32> {
         let mut finished = Vec::new();
-        loop {
-            let mut events = [SPEVENT::default(); 8];
-            let mut fetched = 0u32;
-            let got = unsafe { self.voice.GetEvents(events.len() as u32, events.as_mut_ptr(), &mut fetched) };
-            if got.is_err() || fetched == 0 {
-                break;
+        for (event, number) in self.take_events() {
+            if event == SPEI_START_INPUT_STREAM.0 {
+                self.streams.start(number);
+            } else if event == SPEI_END_INPUT_STREAM.0 {
+                finished.extend(self.streams.end(number));
             }
-            finished.extend(
-                events[..fetched as usize]
-                    .iter()
-                    .filter(|e| event_id(e._bitfield) == SPEI_END_INPUT_STREAM.0)
-                    .filter_map(|e| self.streams.take(e.ulStreamNum)),
-            );
         }
         finished
     }
@@ -298,29 +325,61 @@ mod tests {
     use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx, CoUninitialize};
 
     #[test]
-    fn interest_sets_the_flag_check_bits_and_the_event() {
-        let mask = event_interest(&[SPEI_END_INPUT_STREAM.0]);
-        assert_eq!(mask, (1 << 2) | (1 << 30) | (1 << 33));
+    fn interest_sets_the_flag_check_bits_and_the_events() {
+        let mask = event_interest(&[SPEI_START_INPUT_STREAM.0, SPEI_END_INPUT_STREAM.0]);
+        assert_eq!(mask, (1 << 1) | (1 << 2) | (1 << 30) | (1 << 33));
         assert_eq!(event_interest(&[]), SPFEI_FLAGCHECK);
     }
 
     #[test]
-    fn engine_numbers_map_to_caller_ids_once() {
-        let mut map = IdMap::default();
-        map.insert(7, 100);
-        map.insert(8, 101);
-        assert_eq!(map.take(8), Some(101));
-        assert_eq!(map.take(8), None);
-        assert_eq!(map.take(9), None);
-        assert_eq!(map.take(7), Some(100));
+    fn an_end_after_its_start_gives_the_id_once() {
+        let mut streams = Streams::default();
+        streams.insert(1, 100);
+        streams.start(1);
+        assert_eq!(streams.end(1), Some(100));
+        assert_eq!(streams.end(1), None);
+        assert_eq!(streams.end(9), None, "never given out");
+    }
+
+    /// B-010: a stopped utterance and the next one, both stream 1.
+    #[test]
+    fn an_end_without_a_start_is_ignored() {
+        let mut streams = Streams::default();
+        streams.insert(1, 100);
+        streams.start(1);
+        streams.clear();
+        streams.insert(1, 101);
+        assert_eq!(streams.end(1), None, "the stopped utterance's end, arriving late");
     }
 
     #[test]
-    fn cleared_engine_numbers_map_to_nothing() {
-        let mut map = IdMap::default();
-        map.insert(7, 100);
-        map.clear();
-        assert_eq!(map.take(7), None);
+    fn the_real_end_still_counts_after_a_stale_one() {
+        let mut streams = Streams::default();
+        streams.insert(1, 101);
+        assert_eq!(streams.end(1), None);
+        streams.start(1);
+        assert_eq!(streams.end(1), Some(101));
+    }
+
+    #[test]
+    fn queued_streams_finish_in_order() {
+        let mut streams = Streams::default();
+        streams.insert(1, 100);
+        streams.insert(2, 101);
+        streams.start(1);
+        assert_eq!(streams.end(2), None, "not started yet");
+        assert_eq!(streams.end(1), Some(100));
+        streams.start(2);
+        assert_eq!(streams.end(2), Some(101));
+    }
+
+    #[test]
+    fn cleared_streams_map_to_nothing() {
+        let mut streams = Streams::default();
+        streams.insert(1, 100);
+        streams.clear();
+        streams.start(1);
+        assert_eq!(streams.end(1), None);
     }
 
     #[test]
