@@ -1,10 +1,10 @@
 # Next
 
-State: awaiting-approval
-Item: 12.4b The reader maps words to rectangles, `ReadingWord`, the `Tracker` rule, scrolling text into view, the follow setting (ADR 0030).
-Branch: step/12.4b-follow-word
-ADR: 0030, 0032, 0033 (Accepted)
-Last approved: 12.4a, step/12.4a-word-progress, 2026-12-22
+State: ready
+Item: 12.4c The view follows a step word by word: `Part::Step` and `push_reading_step` in cv-core, cv-tts, the reader's mapping (ADR 0034).
+Branch: none
+ADR: 0034 (Accepted)
+Last approved: 12.4b, step/12.4b-follow-word, 2026-12-22
 Stacking: off
 Integration branch: none
 
@@ -18,6 +18,7 @@ Integration branch: none
 
 ## Resume
 
+- 12.4b approved by your /flow:approve 12.4b on 2026-12-22, with no notes and no test results of your own given. PR #151 not merged yet. Next is 12.4c. B-017 (normal) and B-018 (minor) are open; neither blocks.
 - **12.4b Verify list run by Claude at your request on 2026-12-22** (debug builds, SAPI Hazel at rate 75 to 95, own test file in Notepad, own page and Wikipedia's "Screen magnifier" in Brave with a temporary profile; judged from the log, not heard, and the magnified picture not looked at; settings.json restored). 1 **the first check passes**: words give rectangles under the fullscreen overlay in both apps, and both scroll (Notepad by range, Brave by element). In every run, each word followed was inside the view: Notepad 10x fullscreen 84 of 84 and 202 of 202, docked top 20x 143 of 143, Brave 10x 178 of 178. A lookup takes a median of 6 to 7 ms in Notepad and 10 ms in Brave, at most 26. 3 one scroll a sentence, back on the words at once in Notepad and at the next word in Brave. 4 the wheel: it came back once. 5 the mouse took the view, and a word took it back. 6 the caret events of our own scrolling were held; Down went to the caret, and with both echoes off it did not move the view. 7 second monitor: the overlay moved there, 115 of 115. 8 another window: reading paused, no scroll, the caret there was followed. 9 unticked, and with the magnifier off: words spoken, none looked up, no scroll; the checkbox was saved and still off after a restart. 10 no password text in the log, **but reading ended silently at the field: B-017** (older than 12.4b). 11 and 12 the same `[track]` lines in both builds, nothing spoken. Exit code 0 and the system cursor shown every time.
 - Fixed in that run: a first word of a wrapped line in Brave gives a 1 px rectangle at the end of the line above first; a word where a link or bold text starts gives none (it wasted the sentence's scroll); Notepad gives 1 px of a line cut off by the window's edge. `map::shown_rect` passes over slivers, and `word_rect` asks for the Word unit when a word gives nothing.
 - Not tried: 20x in Brave and fullscreen, docked on the other edges, unticking while a word is being followed, OneCore, a timeout during a lookup. A line cut off by less than that (more than 5 px left) still counts as visible, so it is not scrolled to until the next line.
@@ -77,20 +78,7 @@ Integration branch: none
 
 ## Verify
 
-Start with `$env:CV_READ_LOG=1; $env:CV_TRACK_LOG=1; cargo run` in PowerShell (not the existing exe: the gate builds it without speech last). Speech on, magnifier on, zoom 10x.
-
-1. **First check (ADR 0030, 0032).** Fullscreen. In Notepad, a text longer than the window with long wrapped sentences: caret a few lines above the bottom, Ctrl+Alt+Shift+R, let it read past the bottom. The same on a long page in Brave with the pointer on a paragraph near the bottom. `[read] ... word` lines give a position with the magnifier on, and after a `scroll by` line the page has moved. Fails if visible words all say "no rectangle", or neither app scrolls: then the ADR is raised again.
-2. Notepad and Brave at 10x and 20x, fullscreen and docked: the view stays on the spoken word.
-3. Past the bottom, with sentences over three lines, a heading, a list and a link: the page moves at most once per sentence, and the view catches up within a word or two.
-4. Scroll away with the wheel while it reads: it comes back at most once per sentence.
-5. Move the mouse while it reads: the view goes to the mouse, and the next word after it has been still takes it back.
-6. Notepad, caret at the top, reading past the bottom: `[track] event msaa ...` lines may appear, and the view stays on the words. Press Down while it reads: the view goes to the caret. With typing echo and caret echo both off, Down does not move the view until you pause.
-7. A document on the second monitor: the view goes there.
-8. Alt+Tab while it reads: nothing scrolls behind you, and typing in the new window is followed.
-9. Untick "Follow the word being read" while it reads, then tick it and turn the magnifier off instead: reading goes on both times, with no following and no scrolling. Restart: the checkbox is as you left it.
-10. A page with a password field: "Part not read" as before, and no text anywhere in the log.
-11. Speech off: mouse and caret tracking exactly as before, and no `[read]` lines.
-12. `cargo run -p app --no-default-features`: the same as 11, with no speech controls in the panel.
+Nothing waiting.
 
 ## Notes
 
