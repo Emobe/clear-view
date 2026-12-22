@@ -1,6 +1,6 @@
 # Next
 
-State: in-progress
+State: awaiting-approval
 Item: 12.3a cv-core: `ReadUnit` and its setting, the actions and bindings, sentence stepping, wording.
 Branch: step/12.3a-step-core
 ADR: 0029 (Accepted 2026-12-21)
@@ -10,6 +10,8 @@ Integration branch: none
 
 ## Resume
 
+- 12.3a built (2026-12-22, ADR 0029): cv-core, plus the key map in cv-platform-win's hotkey.rs and `READ_CHUNK_MAX` moved from its reading/map.rs to `reading`. `ReadUnit` (`next`, `label`), `AppState::tts_read_unit`, `Action::ReadNext`, `ReadPrevious`, `CycleReadUnit` and their three bindings; `reading::is_blank`, `ReadStep`, `waiting_moves`, `sentence_step` (`StepFrom`, `SentenceStep`), `Session::step_key` and `stepped`; `CoreEvent::ReadingStep`; `ReadNote::Top`, `StepEnd`, `StepSkipped`; `wording::step_text`, `read_unit_spoken`. cv-tts already speaks `ReadingStep` through `utterances_for`.
+- For 12.3b: (1) app's action closure needs arms for the three actions: the first two go to the reader, U speaks `read_unit_spoken` and wakes the panel. `tts_read_unit` goes in `apply_changes`. (2) A step press: `step_key()`; with a place, check `Unchanged` and move by `waiting_moves(steps, false)`; with `None` or a changed document, find the start point and move by `waiting_moves(steps, true)`. Each chord's own Ctrl comes between the steps as a `Silence`, so steps are gathered across silences. (3) After a step `stepped()` gives the place: keep the unit's start under its chunk number, at offset 0. `Press::Resume` then gives that place, and reading must go on from the start of the sentence holding it (`sentence_at`). (4) A step at the edge says `Top` or `StepEnd` and keeps the place; a refused unit says `StepSkipped` and becomes the place. Never `End` or `Skipped` for a step: they queue instead of cutting off. (5) The chord check against Word, Chrome, Edge and Explorer: a web search on 2026-12-22 found no clash, but the full lists were not read. (6) TESTER.md lists no reading keys.
 - 12.3a plan approved 2026-12-22, with: three new notes (`ReadNote::Top`, `StepEnd`, `StepSkipped`, all `Kind::Command`, so a step's answer cuts speech off), and the three chords in `DEFAULT_BINDINGS` now, as ADR 0029 says, so they are registered before 12.3b gives them something to do.
 - B-010 approved by your /flow:approve B-010 on 2026-12-22, with no notes. Merged as PR #145.
 - B-010 plan approved 2026-12-22, with Claude to run the Verify list ("You verify it"). Cause proved: SAPI gives the stream after a stop the stopped one's number, and the stopped one's end event was read afterwards. On the old code the new `sapi_probe` rounds finished early 10 of 10 (13 ms); fixed, 0 of 10 (3.9 s). Fix, in cv-tts only: `stop` takes and drops SAPI's queued events, and `Streams` counts an end only after that stream's start (`SPEI_START_INPUT_STREAM` is now in the interest mask; read as a detail of ADR 0013, no new ADR).
@@ -39,7 +41,13 @@ Integration branch: none
 
 ## Verify
 
-Nothing waiting.
+On step/12.3a-step-core. Nothing steps or speaks yet; this checks that nothing else changed.
+
+1. `cargo run`. The panel shows no hotkey failure.
+2. Speech on, a text file in Notepad: Ctrl+Alt+Shift+R starts, pauses and resumes reading as before.
+3. Press Ctrl+Alt+Shift+U once and close the app. settings.json has `"tts_read_unit": "Paragraph"`. Nothing is spoken for U.
+4. Speech off: the magnifier goes on and off and zooms as before.
+5. `cargo run -p app --no-default-features`: the magnifier works, no speech controls, and Ctrl+Alt+Shift+Left, Right and U are left to other programs.
 
 ## Notes
 
