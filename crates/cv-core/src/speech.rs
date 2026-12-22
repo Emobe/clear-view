@@ -18,7 +18,7 @@ use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
-use crate::events::{CoreEvent, PointerUnit, ReadNote, ReadProgress};
+use crate::events::{CoreEvent, PointerUnit, ReadNote, ReadProgress, WordSpan};
 use crate::focus::{Control, WindowInfo};
 use crate::wording::{
     Verbosity, focus_utterances, read_command_utterances, reading_note, window_read_utterances,
@@ -86,7 +86,8 @@ impl Utterance {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SpeechOp {
     /// Start speaking `text` as utterance `id`. The backend reports `id` when it has finished.
-    Speak { id: u32, text: String },
+    /// `words` is true for a sentence of a document: its words are wanted too (ADR 0030).
+    Speak { id: u32, text: String, words: bool },
     /// Stop what is speaking now. Anything not yet given to the backend is already gone.
     Stop,
 }
@@ -114,6 +115,8 @@ struct Current {
     id: u32,
     kind: Kind,
     part: Part,
+    /// The length of its text in UTF-16 units.
+    units: u32,
 }
 
 impl Waiting {
@@ -284,6 +287,24 @@ impl SpeechQueue {
         }
     }
 
+    /// The voice reached a word of utterance `id` (ADR 0030). Reported only for the sentence of a
+    /// document being spoken now, and only when `span` lies inside its text. A newer word takes the
+    /// place of one not yet taken: only where the voice is now matters.
+    pub fn word(&mut self, id: u32, span: WordSpan) {
+        let Some(Current { part: Part::Sentence { session, index, .. }, units, .. }) =
+            self.current.filter(|c| c.id == id)
+        else {
+            return;
+        };
+        if span.len == 0 || span.start.checked_add(span.len).is_none_or(|end| end > units) {
+            return;
+        }
+        if matches!(self.reading_states.last(), Some((s, ReadProgress::Word(i, _))) if (*s, *i) == (session, index)) {
+            self.reading_states.pop();
+        }
+        self.reading_states.push((session, ReadProgress::Word(index, span)));
+    }
+
     /// Drops queued pointer utterances that have waited [`POINTER_EXPIRY`]. Starting an
     /// utterance checks this too, so `tick` only keeps the queue and
     /// [`next_deadline`](Self::next_deadline) honest.
@@ -379,11 +400,16 @@ impl SpeechQueue {
                 continue;
             }
             self.next_id = self.next_id.wrapping_add(1);
-            self.current = Some(Current { id: self.next_id, kind: w.kind, part: w.part });
+            let units = w.text.encode_utf16().count() as u32;
+            self.current = Some(Current { id: self.next_id, kind: w.kind, part: w.part, units });
             if let Part::Sentence { session, index, .. } = w.part {
                 self.reading_states.push((session, ReadProgress::Started(index)));
             }
-            return Some(SpeechOp::Speak { id: self.next_id, text: w.text });
+            return Some(SpeechOp::Speak {
+                id: self.next_id,
+                text: w.text,
+                words: matches!(w.part, Part::Sentence { .. }),
+            });
         }
         None
     }
@@ -702,7 +728,12 @@ mod tests {
     }
 
     fn speak(id: u32, text: &str) -> SpeechOp {
-        SpeechOp::Speak { id, text: text.into() }
+        SpeechOp::Speak { id, text: text.into(), words: false }
+    }
+
+    /// A sentence of a document, whose words are wanted.
+    fn sentence(id: u32, text: &str) -> SpeechOp {
+        SpeechOp::Speak { id, text: text.into(), words: true }
     }
 
     #[test]
@@ -959,14 +990,83 @@ mod tests {
 
     // --- Reading a document (ADR 0028) ---
 
-    use ReadProgress::{CutOff, Finished, Started};
+    use ReadProgress::{CutOff, Finished, Started, Word};
 
     /// A queue in session 7 with sentence 0 speaking as utterance 1; its report is taken.
     fn in_session(b: Instant) -> SpeechQueue {
         let mut q = SpeechQueue::new();
-        assert_eq!(q.push_reading(b, 7, 0, "One.", false), vec![speak(1, "One.")]);
+        assert_eq!(q.push_reading(b, 7, 0, "One.", false), vec![sentence(1, "One.")]);
         assert_eq!(q.take_reading_states(), vec![(7, Started(0))]);
         q
+    }
+
+    fn span(start: u32, len: u32) -> WordSpan {
+        WordSpan { start, len }
+    }
+
+    #[test]
+    fn a_word_of_the_sentence_being_spoken_is_reported() {
+        let b = t0();
+        let mut q = in_session(b);
+        q.word(1, span(0, 3));
+        assert_eq!(q.take_reading_states(), vec![(7, Word(0, span(0, 3)))]);
+        q.push_reading(b, 7, 1, "Two.", true);
+        q.word(1, span(0, 3));
+        q.finished(b, 1);
+        q.word(2, span(0, 3));
+        // Each in its place between the other reports.
+        assert_eq!(
+            q.take_reading_states(),
+            vec![(7, Word(0, span(0, 3))), (7, Finished(0)), (7, Started(1)), (7, Word(1, span(0, 3)))]
+        );
+    }
+
+    #[test]
+    fn only_the_newest_word_is_kept() {
+        let mut q = in_session(t0());
+        q.word(1, span(0, 1));
+        q.word(1, span(1, 1));
+        q.word(1, span(2, 2));
+        assert_eq!(q.take_reading_states(), vec![(7, Word(0, span(2, 2)))]);
+    }
+
+    #[test]
+    fn a_word_outside_the_text_is_dropped() {
+        let mut q = SpeechQueue::new();
+        // 7 UTF-16 units: "é" is one, the emoji two.
+        q.push_reading(t0(), 7, 0, "né 😀 a", true);
+        q.take_reading_states();
+        for bad in [span(6, 2), span(7, 1), span(0, 0), span(u32::MAX, 2)] {
+            q.word(1, bad);
+            assert!(q.take_reading_states().is_empty(), "{bad:?}");
+        }
+        q.word(1, span(6, 1));
+        assert_eq!(q.take_reading_states(), vec![(7, Word(0, span(6, 1)))]);
+    }
+
+    #[test]
+    fn a_word_of_a_cut_off_or_other_utterance_is_ignored() {
+        let b = t0();
+        let mut q = in_session(b);
+        q.word(9, span(0, 3));
+        assert!(q.take_reading_states().is_empty(), "never given out");
+        q.push(b, u(Kind::Command, "Title"));
+        q.word(1, span(0, 3));
+        q.word(2, span(0, 3));
+        assert_eq!(q.take_reading_states(), vec![(7, CutOff)], "cut off, and not a sentence");
+    }
+
+    #[test]
+    fn only_reading_sentences_ask_for_words() {
+        let b = t0();
+        let mut q = SpeechQueue::new();
+        assert_eq!(q.push_reading(b, 7, 0, "One.", false), vec![sentence(1, "One.")]);
+        q.push_reading_note(b, ReadNote::End);
+        assert_eq!(q.finished(b, 1), vec![speak(2, "End of text")]);
+        for kind in [Kind::Command, Kind::Focus, Kind::Typing, Kind::Caret, Kind::Test, Kind::Pointer] {
+            let ops = SpeechQueue::new().push(b, u(kind, "Hello"));
+            assert_eq!(ops, vec![speak(1, "Hello")], "{kind:?}");
+        }
     }
 
     #[test]
@@ -974,11 +1074,11 @@ mod tests {
         let b = t0();
         let mut q = in_session(b);
         assert_eq!(q.push_reading(b, 7, 1, "Two.", false), vec![]);
-        assert_eq!(q.finished(b, 1), vec![speak(2, "Two.")]);
+        assert_eq!(q.finished(b, 1), vec![sentence(2, "Two.")]);
         assert_eq!(q.take_reading_states(), vec![(7, Finished(0)), (7, Started(1))]);
         // A sentence that comes after the last one finished starts at once.
         assert_eq!(q.finished(b, 2), vec![]);
-        assert_eq!(q.push_reading(b, 7, 2, "Three.", true), vec![speak(3, "Three.")]);
+        assert_eq!(q.push_reading(b, 7, 2, "Three.", true), vec![sentence(3, "Three.")]);
         assert_eq!(q.take_reading_states(), vec![(7, Finished(1)), (7, Started(2))]);
         assert!(q.take_reading_states().is_empty(), "taken once");
     }
@@ -990,7 +1090,7 @@ mod tests {
         q.push(b, u(Kind::Focus, "Document"));
         assert_eq!(q.push_reading(b, 7, 0, "One.", false), vec![]);
         assert!(q.take_reading_states().is_empty(), "not started yet");
-        assert_eq!(q.finished(b, 1), vec![speak(2, "One.")]);
+        assert_eq!(q.finished(b, 1), vec![sentence(2, "One.")]);
         assert_eq!(q.take_reading_states(), vec![(7, Started(0))]);
     }
 
@@ -1027,7 +1127,7 @@ mod tests {
         assert!(!q.is_speaking());
         assert!(q.pointer_blocked());
         assert!(q.push(b, u(Kind::Pointer, "link")).is_empty());
-        assert_eq!(q.push_reading(b, 7, 1, "Two.", false), vec![speak(2, "Two.")]);
+        assert_eq!(q.push_reading(b, 7, 1, "Two.", false), vec![sentence(2, "Two.")]);
     }
 
     #[test]
@@ -1081,7 +1181,7 @@ mod tests {
         let mut q = in_session(b);
         q.push_reading(b, 7, 1, "Two.", false);
         q.push_reading_note(b, ReadNote::Skipped);
-        assert_eq!(q.push_reading(b, 8, 0, "New.", false), vec![SpeechOp::Stop, speak(2, "New.")]);
+        assert_eq!(q.push_reading(b, 8, 0, "New.", false), vec![SpeechOp::Stop, sentence(2, "New.")]);
         assert_eq!(q.waiting(), 0, "the old session's note goes with it");
         assert_eq!(q.take_reading_states(), vec![(7, CutOff), (8, Started(0))]);
     }
@@ -1100,7 +1200,7 @@ mod tests {
         assert_eq!(q.push_reading(b, 7, 2, "Three.", false), vec![], "a late sentence");
         // No silence: a press made before the stop is not refused.
         assert!(q.accepts_event(b));
-        assert_eq!(q.push_reading(b, 8, 0, "New.", false), vec![speak(2, "New.")]);
+        assert_eq!(q.push_reading(b, 8, 0, "New.", false), vec![sentence(2, "New.")]);
     }
 
     #[test]
@@ -1140,7 +1240,7 @@ mod tests {
         assert_eq!(q.push_reading_note(b, ReadNote::Skipped), vec![]);
         q.push_reading(b, 7, 1, "Two.", true);
         assert_eq!(q.finished(b, 1), vec![speak(2, "Part not read")]);
-        assert_eq!(q.finished(b, 2), vec![speak(3, "Two.")]);
+        assert_eq!(q.finished(b, 2), vec![sentence(3, "Two.")]);
         // A note after the last sentence, then the end: both are spoken.
         q.push_reading_note(b, ReadNote::Skipped);
         assert_eq!(q.finished(b, 3), vec![speak(4, "Part not read")]);
@@ -1159,14 +1259,14 @@ mod tests {
         let mut q = SpeechQueue::new();
         assert_eq!(q.push_reading_note(b, ReadNote::Skipped), vec![speak(1, "Part not read")]);
         assert_eq!(q.push_reading(b, 7, 0, "One.", false), vec![]);
-        assert_eq!(q.finished(b, 1), vec![speak(2, "One.")]);
+        assert_eq!(q.finished(b, 1), vec![sentence(2, "One.")]);
         // The same behind foreground speech.
         let mut q = SpeechQueue::new();
         q.push(b, u(Kind::Focus, "Document"));
         q.push_reading_note(b, ReadNote::Skipped);
         q.push_reading(b, 7, 0, "One.", false);
         assert_eq!(q.finished(b, 1), vec![speak(2, "Part not read")]);
-        assert_eq!(q.finished(b, 2), vec![speak(3, "One.")]);
+        assert_eq!(q.finished(b, 2), vec![sentence(3, "One.")]);
     }
 
     #[test]

@@ -18,13 +18,15 @@ pub use engines::{Engines, display_language};
 pub use onecore::OneCoreBackend;
 pub use speech::{SpeechHandle, spawn_speech};
 
+use cv_core::WordSpan;
 use cv_core::voice::{Engine, VoiceId, VoiceInfo, sapi_rate, sapi_volume};
 use windows::{
     Win32::Foundation::HANDLE,
     Win32::Globalization::LCIDToLocaleName,
     Win32::Media::Speech::{
         ISpObjectToken, ISpObjectTokenCategory, ISpVoice, SPCAT_VOICES, SPEI_END_INPUT_STREAM,
-        SPEI_START_INPUT_STREAM, SPEVENT, SPF_ASYNC, SPF_IS_NOT_XML, SPF_PURGEBEFORESPEAK, SpObjectToken, SpObjectTokenCategory, SpVoice,
+        SPEI_START_INPUT_STREAM, SPEI_WORD_BOUNDARY, SPEVENT, SPF_ASYNC, SPF_IS_NOT_XML, SPF_PURGEBEFORESPEAK,
+        SpObjectToken, SpObjectTokenCategory, SpVoice,
     },
     Win32::System::Com::{CLSCTX_ALL, CoCreateInstance, CoTaskMemFree},
     core::{HSTRING, IUnknown, PCWSTR, PWSTR},
@@ -33,8 +35,8 @@ use windows::{
 /// What the speech thread needs from an engine (ADR 0012, ADR 0013).
 ///
 /// Utterance ids are the caller's: `speak` is given one, and `take_finished` reports it back. The
-/// caller keeps them unique. `take_finished` does not block, but it is also what moves OneCore
-/// along (collecting synthesis, feeding the audio device), so call it each time a wait handle of
+/// caller keeps them unique. `take_finished` and `take_words` do not block, but they are also what
+/// moves OneCore along (collecting synthesis, feeding the audio device), so call them each time a wait handle of
 /// the backend is signalled and at least every few tens of milliseconds while audio plays.
 pub trait SpeechBackend {
     /// Every installed voice of this engine.
@@ -46,13 +48,19 @@ pub trait SpeechBackend {
     fn set_rate(&mut self, neutral: u32);
     /// Neutral volume 0 to 100 (cv-core `voice`), applied from the next utterance.
     fn set_volume(&mut self, neutral: u32);
-    /// Queues `text` as utterance `id`; several calls play in order. False for empty text or if the
-    /// engine refuses it.
-    fn speak(&mut self, id: u32, text: &str) -> bool;
-    /// Stops what is speaking and discards what is queued. Discarded ids are never reported.
+    /// Queues `text` as utterance `id`; several calls play in order. `words` asks for its words in
+    /// [`take_words`](Self::take_words); an engine may report them unasked. False for empty text or
+    /// if the engine refuses it.
+    fn speak(&mut self, id: u32, text: &str, words: bool) -> bool;
+    /// Stops what is speaking and discards what is queued. Discarded ids are never reported, nor
+    /// their words.
     fn stop(&mut self);
     /// The ids whose speech has ended since the last call.
     fn take_finished(&mut self) -> Vec<u32>;
+    /// The words speech has reached since the last call, oldest first, each with its utterance's id
+    /// (ADR 0030). Call it before `take_finished`: a word is only of use while its utterance is
+    /// still the one speaking.
+    fn take_words(&mut self) -> Vec<(u32, WordSpan)>;
 }
 
 /// One utterance given to SAPI and not yet reported finished.
@@ -82,6 +90,12 @@ impl Streams {
         }
     }
 
+    /// The caller's id for a started stream. None as for [`end`](Self::end), so a stopped
+    /// utterance's late words are not taken for the new one's.
+    fn started(&self, number: u32) -> Option<u32> {
+        self.0.iter().find(|s| s.number == number && s.started).map(|s| s.id)
+    }
+
     /// The caller's id for a started stream, forgetting it. None if the stream is not known, for
     /// example after `clear`, or has not started.
     fn end(&mut self, number: u32) -> Option<u32> {
@@ -106,6 +120,20 @@ fn event_interest(ids: &[i32]) -> u64 {
 /// The event id in an `SPEVENT`: the low 16 bits of its first bitfield word.
 fn event_id(bitfield: i32) -> i32 {
     bitfield & 0xFFFF
+}
+
+/// The word in a `SPEI_WORD_BOUNDARY` event: its length is in `wParam` and its position in
+/// `lParam` (SPEVENTENUM). None if they make no sense.
+fn word_span(wparam: usize, lparam: isize) -> Option<WordSpan> {
+    Some(WordSpan { start: u32::try_from(lparam).ok()?, len: u32::try_from(wparam).ok()? })
+}
+
+/// One event from SAPI's queue.
+struct SapiEvent {
+    id: i32,
+    stream: u32,
+    wparam: usize,
+    lparam: isize,
 }
 
 /// The LCIDs in a voice token's `Language` attribute: hex numbers separated by `;`, for example
@@ -166,6 +194,9 @@ fn voice_info(token: &ISpObjectToken) -> Option<VoiceInfo> {
 pub struct SapiBackend {
     voice: ISpVoice,
     streams: Streams,
+    /// Reports not taken yet.
+    finished: Vec<u32>,
+    words: Vec<(u32, WordSpan)>,
 }
 
 impl SapiBackend {
@@ -178,11 +209,12 @@ impl SapiBackend {
             voice
                 .SetOutput(None::<&IUnknown>, true)
                 .map_err(|e| format!("SetOutput failed: {e}"))?;
-            let interest = event_interest(&[SPEI_START_INPUT_STREAM.0, SPEI_END_INPUT_STREAM.0]);
+            let interest =
+                event_interest(&[SPEI_START_INPUT_STREAM.0, SPEI_END_INPUT_STREAM.0, SPEI_WORD_BOUNDARY.0]);
             voice.SetInterest(interest, interest).map_err(|e| format!("SetInterest failed: {e}"))?;
             voice.SetNotifyWin32Event().map_err(|e| format!("SetNotifyWin32Event failed: {e}"))?;
         }
-        Ok(Self { voice, streams: Streams::default() })
+        Ok(Self { voice, streams: Streams::default(), finished: Vec::new(), words: Vec::new() })
     }
 
     /// Signalled when SAPI has an event to report. Wait on it and call `take_finished`.
@@ -190,8 +222,8 @@ impl SapiBackend {
         unsafe { self.voice.GetNotifyEventHandle() }
     }
 
-    /// Takes every event SAPI has queued, as (event id, stream number), oldest first.
-    fn take_events(&self) -> Vec<(i32, u32)> {
+    /// Takes every event SAPI has queued, oldest first.
+    fn take_events(&self) -> Vec<SapiEvent> {
         let mut out = Vec::new();
         loop {
             let mut events = [SPEVENT::default(); 8];
@@ -200,7 +232,28 @@ impl SapiBackend {
             if got.is_err() || fetched == 0 {
                 return out;
             }
-            out.extend(events[..fetched as usize].iter().map(|e| (event_id(e._bitfield), e.ulStreamNum)));
+            out.extend(events[..fetched as usize].iter().map(|e| SapiEvent {
+                id: event_id(e._bitfield),
+                stream: e.ulStreamNum,
+                wparam: e.wParam.0,
+                lparam: e.lParam.0,
+            }));
+        }
+    }
+
+    /// Sorts SAPI's queued events into `finished` and `words`.
+    fn drain(&mut self) {
+        for event in self.take_events() {
+            if event.id == SPEI_START_INPUT_STREAM.0 {
+                self.streams.start(event.stream);
+            } else if event.id == SPEI_END_INPUT_STREAM.0 {
+                self.finished.extend(self.streams.end(event.stream));
+            } else if event.id == SPEI_WORD_BOUNDARY.0
+                && let Some(id) = self.streams.started(event.stream)
+                && let Some(span) = word_span(event.wparam, event.lparam)
+            {
+                self.words.push((id, span));
+            }
         }
     }
 }
@@ -271,8 +324,9 @@ impl SpeechBackend for SapiBackend {
         }
     }
 
-    /// Several calls queue in order; stopping first is the caller's rule (ADR 0013).
-    fn speak(&mut self, id: u32, text: &str) -> bool {
+    /// Several calls queue in order; stopping first is the caller's rule (ADR 0013). SAPI reports
+    /// words for every utterance, asked for or not.
+    fn speak(&mut self, id: u32, text: &str, _words: bool) -> bool {
         if text.is_empty() {
             return false;
         }
@@ -304,18 +358,18 @@ impl SpeechBackend for SapiBackend {
         // uses again. An end that arrives later still is refused by `Streams`.
         self.take_events();
         self.streams.clear();
+        self.finished.clear();
+        self.words.clear();
     }
 
     fn take_finished(&mut self) -> Vec<u32> {
-        let mut finished = Vec::new();
-        for (event, number) in self.take_events() {
-            if event == SPEI_START_INPUT_STREAM.0 {
-                self.streams.start(number);
-            } else if event == SPEI_END_INPUT_STREAM.0 {
-                finished.extend(self.streams.end(number));
-            }
-        }
-        finished
+        self.drain();
+        std::mem::take(&mut self.finished)
+    }
+
+    fn take_words(&mut self) -> Vec<(u32, WordSpan)> {
+        self.drain();
+        std::mem::take(&mut self.words)
     }
 }
 
@@ -326,8 +380,8 @@ mod tests {
 
     #[test]
     fn interest_sets_the_flag_check_bits_and_the_events() {
-        let mask = event_interest(&[SPEI_START_INPUT_STREAM.0, SPEI_END_INPUT_STREAM.0]);
-        assert_eq!(mask, (1 << 1) | (1 << 2) | (1 << 30) | (1 << 33));
+        let mask = event_interest(&[SPEI_START_INPUT_STREAM.0, SPEI_END_INPUT_STREAM.0, SPEI_WORD_BOUNDARY.0]);
+        assert_eq!(mask, (1 << 1) | (1 << 2) | (1 << 5) | (1 << 30) | (1 << 33));
         assert_eq!(event_interest(&[]), SPFEI_FLAGCHECK);
     }
 
@@ -383,6 +437,24 @@ mod tests {
     }
 
     #[test]
+    fn a_sapi_word_event_becomes_a_span() {
+        assert_eq!(word_span(4, 10), Some(WordSpan { start: 10, len: 4 }));
+        assert_eq!(word_span(4, -1), None);
+    }
+
+    /// As B-010: the stopped utterance's words must not count for the next one, also stream 1.
+    #[test]
+    fn a_word_before_its_streams_start_is_ignored() {
+        let mut streams = Streams::default();
+        streams.insert(1, 101);
+        assert_eq!(streams.started(1), None);
+        streams.start(1);
+        assert_eq!(streams.started(1), Some(101));
+        assert_eq!(streams.end(1), Some(101));
+        assert_eq!(streams.started(1), None, "over");
+    }
+
+    #[test]
     fn event_id_is_the_low_sixteen_bits() {
         assert_eq!(event_id(0x0001_0002), 2);
         assert_eq!(event_id(2), 2);
@@ -422,7 +494,7 @@ mod tests {
             assert!(!voices.is_empty());
             assert!(voices.iter().all(|v| v.id.engine == Engine::Sapi && !v.name.is_empty()));
             assert!(backend.set_voice(&voices[0].id));
-            assert!(!backend.speak(1, ""));
+            assert!(!backend.speak(1, "", false));
         }
         unsafe { CoUninitialize() };
     }

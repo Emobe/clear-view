@@ -1,15 +1,21 @@
 # Next
 
 State: ready
-Item: 12.4a cv-tts word progress from SAPI and OneCore, checked with `speech_probe`. Stop condition in ADR 0030.
+Item: 12.4b The reader maps words to rectangles, `ReadingWord`, the `Tracker` rule, scrolling text into view, the follow setting (ADR 0030).
 Branch: none
 ADR: 0030 (Accepted)
-Last approved: B-013, fix/B-013-password-paragraph, 2026-12-22
+Last approved: 12.4a, step/12.4a-word-progress, 2026-12-22
 Stacking: off
 Integration branch: none
 
 ## Resume
 
+- 12.4a approved by your /flow:approve 12.4a on 2026-12-22, with no notes and no test results given. PR #149 not merged yet. Next is 12.4b. SAPI's word events and both engines' timing are not recorded as checked: if 12.4b's words are wrong or late with a SAPI voice, run `speech_probe` with that voice first.
+- 12.4a built (2026-12-22, ADR 0030). cv-core: `WordSpan`, `ReadProgress::Word(index, span)`, `SpeechOp::Speak { words }`, `SpeechQueue::word` (checks the id and that the span lies in the text; keeps the newest); `Session::progress` ignores `Word`. cv-tts: `SpeechBackend::take_words` and `speak(id, text, words)`; SAPI word events go through `Streams::started` (B-010's rule); OneCore reads its `SpeechWord` cues in the completion callback and gives each when `Player::played` passes its time; the speech thread takes words before finished reports. With `CV_TTS_LOG=1` each word is a `reading session N Word(..)` line, numbers only.
+- **OneCore's half of the stop condition passes** (2026-12-22, `onecore_word_cues_match_utf16_positions`, run by Claude, no sound): the default voice and every other OneCore voice installed gave 10 cues for "The café is open 😀 until late, says René today."; offsets are UTF-16 units past the "é" and the emoji, and the end is the last character's (inclusive), as ADR 0030 says. The emoji gets a cue of its own.
+- Not checked: SAPI's word events (two Microsoft pages disagree on which of `wParam` and `lParam` is the length; the code follows SPEVENTENUM and ADR 0030), and how well either engine's words keep time with the voice. Verify 1 and 2 cover both.
+- For 12.4b: spans are in the sentence as spoken (after `reading::clean`), not in the document. A cue can be an emoji, so the "word" to look for is not always letters.
+- 12.4a plan approved in chat on 2026-12-22, with four readings of ADR 0030: (1) the word report is `ReadProgress::Word(u32, WordSpan)` inside `CoreEvent::ReadingState`; (2) `SpeechOp::Speak` and `SpeechBackend::speak` carry `words: bool`, true for reading sentences only; OneCore sets its option from it, SAPI ignores it; (3) SAPI's word events for other speech are dropped by the queue, step speech included; (4) if OneCore's end offset is exclusive, stop and reopen ADR 0030. Claude may run the silent ignored test `onecore_word_cues_match_utf16_positions`; the probes make sound and are yours. Order: OneCore cues and that test first.
 - B-013 approved by your /flow:approve B-013 on 2026-12-22, with no notes and no test results given. PR #148 not merged yet. B-014 (minor) is open. Next is 12.4a.
 - B-013 built (2026-12-22, ADR 0031): cv-platform-win `range_guard.rs` (one guard for the hover and reader threads) and `range_guard/rules.rs` (pure rules, 17 unit tests; both probes include it). The children rule and both `CHILDREN_MAX` limits are gone. Seen in Chromium's source, not in a browser: going back one Character from the next paragraph's start steps over only the line break. The guard makes about 5 or 6 more calls a range than before in Notepad, more than the 2 ADR 0031 says; Verify 6 measures it. A failed call that is not a timeout now refuses the range, as ADR 0031 says; before, it ended the read. B-014 recorded (minor).
 - B-013 plan approved in chat on 2026-12-22, ADR 0031 as written, with: (1) a row of four one-character password boxes (empty, part filled, full) added to the Verify list; if it speaks a dot, B-013 is not fixed: stop and reopen ADR 0031; (2) your rule: a field's name and role may be spoken, never anything of its value, its length included, nor whether it is filled; (3) "Part not read" stays as it is when reading and stepping; (4) the one-character range that ends in the next text (ADR 0031 step 2 is not always true, from Chromium's source) gets its own bug.

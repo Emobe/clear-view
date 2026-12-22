@@ -118,10 +118,19 @@ pub enum CoreEvent {
     ReadingNote { at: Instant, note: ReadNote },
 }
 
+/// Where a spoken word is in the text of its utterance, in UTF-16 units (ADR 0030).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WordSpan {
+    pub start: u32,
+    pub len: u32,
+}
+
 /// How far speech has got in a reading session (ADR 0028). The numbers are sentence indexes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ReadProgress {
     Started(u32),
+    /// The voice reached this word of the sentence (ADR 0030).
+    Word(u32, WordSpan),
     Finished(u32),
     /// Foreground speech, a silence or a new session ended it. Sent once per cut session.
     CutOff,
