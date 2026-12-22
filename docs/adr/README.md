@@ -66,3 +66,8 @@ What gets easier, what gets harder, what to revisit and when.
 - 0029 Stepping keys for reading (Accepted; fills in the row 0014 left to 12.1, supersedes nothing)
 - 0030 Following and highlighting the spoken word (Accepted; extends 0004, 0010 and 0013, supersedes nothing)
 - 0031 The range guard searches the enclosing element for password fields (Accepted; supersedes in part 0024: the range's children in steps 3 to 5; and 0028's `READ_CHILDREN_MAX`)
+- 0032 Scrolling to the word being read (Accepted; supersedes in part 0030: `ScrollIntoView(false)` on the word)
+- 0033 Caret events while reading is followed (Accepted; supersedes in part 0030: "`None` changes nothing" and the caret rules deciding between a word and a caret; extends 0008)
+- 0034 The view and the mark follow a step (Accepted; supersedes in part 0029: how `ReadingStep` reaches the queue; and 0030: OneCore's words for `Kind::Reading` only)
+- 0035 The first read press in a new browser window (Accepted; supersedes in part 0028: "Anything else is `Nothing`", for a browser page that is not ready)
+- 0036 Where reading starts on a scrolled web page (Accepted; supersedes in part 0028: the list of start points)
