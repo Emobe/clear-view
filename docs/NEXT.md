@@ -31,7 +31,19 @@ Integration branch: none
 
 ## Verify
 
-Not run by Claude: only the gate and the unit tests were run, never the app. B-010 is not fixed, so choose a OneCore voice in the panel first (the saved one, Hazel, is SAPI).
+Run by Claude at your request on 2026-12-22 (debug builds, 100% scale, docked top, OneCore George, mouse echo off, own Notepad window and an Edge page; speech by log and character count, not heard; settings.json restored). All 11 items pass whenever the reader thread starts, but **it fails to start in about half of all runs: B-011** (new, major, on master too for mouse echo). Worth fixing before approving.
+
+- 1 to 3: started at the sentence holding the caret, "End of text" at the end; Ctrl then R, R twice, and R twice with the modifiers held all resumed at the same sentence.
+- 4: typing "ab " paused it when the word was spoken, about 0.3 s after the first letter. 5: started at the new caret.
+- 6: Edge in front paused at once (focus speech cuts reading off). With our own panel in front it read on for 4.4 s, to the next chunk, as ADR 0028 says ("compared before every chunk"); a chunk can be 2000 characters, so it can be much longer. R there: "our own window".
+- 7: a paragraph of 2,348 characters, 30 sentences of different lengths, once by 8 lines and once by the cut (1,974 units): every sentence once and in order. Render 38 to 40/s and tick 3.4 to 3.9 ms on average with the pointer moving, the same as when not reading. No file of many pages was tried.
+- 8: password field in Edge: only the password note, twice. Tab to a link, R: the paragraph with the link.
+- 9: 20 to 37 ms between sentences (58 gaps).
+- 10: speech off and `--no-default-features`: R read nothing, on and off, zoom 7.7 to 8.7 and back, cursor shown.
+- 11: closed while a sentence was speaking: exit code 0, cursor shown.
+- Not checked: hearing it, the picture, the panel's look, Brave, a SAPI voice (B-010).
+
+To run it yourself: B-010 is not fixed, so choose a OneCore voice in the panel first (the saved one, Hazel, is SAPI). If stderr says `[read] cache request failed`, start again (B-011).
 
 Run `CV_READ_LOG=1 CV_TTS_LOG=1 cargo run` with speech on.
 
