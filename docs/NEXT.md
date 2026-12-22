@@ -31,12 +31,21 @@ Integration branch: none
 
 ## Verify
 
-Not run by Claude: only the gate, the `--no-default-features` build and the unit tests (the new one 20 times). The app was not started.
+Run by Claude at your request on 2026-12-22 (debug builds of this branch, docked top, Notepad): all 4 passed. Results are under the list. Not approved.
 
 1. `cargo run` five times, closing it each time. No start prints `cache request failed`, `position properties off` or `first UI Automation call failed`. Before the fix, 17 of 20 starts printed one.
 2. Speech and mouse echo on: rest the pointer on a word in Notepad. It is spoken.
 3. Speech off: the magnifier goes on and off, zooms and follows the caret in Notepad as before.
 4. `cargo run -p app --no-default-features`: the same as 3, and no speech controls.
+
+Results (the built exe was started directly, not through `cargo run`):
+
+1. Passed. 20 starts with speech on: no failure line in any, speech came on in all 20, every exit code 0. The same check on a master build failed in 10 of 10 starts (focus 7, hover 3), so it does catch the bug.
+2. Passed. Your settings with only speech switched on (Hazel, Word, 100 ms). Rests on "understanding", "fifteen" and "responsibilities", magnifier off and then on: 6 of 6 gave `[hover] text (word)`, an utterance of the word's length, and sound from the app (its audio level rose from 0). An earlier run had two kinds of rest that don't count: the settings panel covered the word (`own`), and the long focus announcement was still playing, which holds mouse echo back (ADR 0022).
+3. Passed. Speech off: the overlay (2560x331 at the top) appeared and went away, zoom went 7.7, 8.7, 7.7, the view followed the caret through Down 10 times and End, and went back to the pointer when it moved. No `[tts]` line and no `[hover]` read. Exit code 0, system cursor shown.
+4. Passed. The same results, no speech, hover or focus thread lines, and the settings panel has no Speech or Keyboard focus section (screenshots compared).
+
+Not checked: the magnified picture (the overlay is kept out of screen captures; the overlay window and the `[track]` lines were checked instead), whether the voice said the right word (only its length and that there was sound), speech off with a start count, fullscreen, and the reader thread, which is not on this branch (12.2c).
 
 ## Notes
 
