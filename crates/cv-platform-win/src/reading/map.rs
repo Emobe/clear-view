@@ -1,7 +1,7 @@
 //! The reader thread's rules that need no Windows call (ADR 0028): the limits, what may be read,
 //! how a chunk is made and cut, which word is looked up and how the app is scrolled to it (ADR 0030,
-//! 0032), and the `[read]` log lines. The range guard's own rules are in
-//! range_guard/rules.rs (ADR 0031).
+//! 0032), when a browser page is waited for (ADR 0035), and the `[read]` log lines. The range
+//! guard's own rules are in range_guard/rules.rs (ADR 0031).
 
 use std::time::{Duration, Instant};
 
@@ -9,6 +9,8 @@ use std::time::{Duration, Instant};
 pub(super) use cv_core::reading::READ_CHUNK_MAX;
 use cv_core::{ReadProgress, ReadUnit, ScreenRect, WordSpan};
 use cv_core::reading::{ChunkEnd, READ_BLANK_MAX, ReadStep, clean, sentence_start, sentences};
+
+use windows::Win32::UI::Accessibility::{UIA_CONTROLTYPE_ID, UIA_PaneControlTypeId};
 
 use super::ReaderCommand;
 use crate::hover::read::Failed;
@@ -39,6 +41,113 @@ pub(super) const START_ORDER: [StartAt; 4] =
 /// with the document say `IsPassword` false. "Can't tell" counts as a password field.
 pub(super) fn path_allowed(passwords: &[Option<bool>]) -> bool {
     !passwords.is_empty() && passwords.iter().all(|p| *p == Some(false))
+}
+
+/// From the end of one try to find a browser's page to the next (ADR 0035).
+pub(super) const READ_RETRY_EVERY: Duration = Duration::from_millis(100);
+/// No try starts later than this after the key press.
+pub(super) const READ_RETRY_FOR: Duration = Duration::from_millis(2000);
+
+/// The top-level window class of Chromium browsers, and of other programs built on Chromium.
+const BROWSER_CLASS: &str = "Chrome_WidgetWin_1";
+
+pub(super) fn is_browser(class: &str) -> bool {
+    class == BROWSER_CLASS
+}
+
+/// What the walk up from the focused element ended at.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum WalkEnd {
+    /// No Edit or Document with a Text pattern.
+    NoText,
+    Edit,
+    Document { empty: bool },
+}
+
+/// Why a browser's page can't be read yet.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum NotReady {
+    /// The focus is on a Pane and there is no page.
+    Pane,
+    EmptyDocument,
+}
+
+/// Whether to wait for the page (ADR 0035). `passwords` is `IsPassword` from the focused element up
+/// to where the walk ended. One that may be a password field is never waited for.
+pub(super) fn not_ready(
+    class: &str,
+    focused_kind: Option<UIA_CONTROLTYPE_ID>,
+    passwords: &[Option<bool>],
+    end: WalkEnd,
+) -> Option<NotReady> {
+    if !is_browser(class) {
+        return None;
+    }
+    match end {
+        WalkEnd::NoText => (focused_kind == Some(UIA_PaneControlTypeId) && passwords.first() == Some(&Some(false)))
+            .then_some(NotReady::Pane),
+        WalkEnd::Document { empty: true } => path_allowed(passwords).then_some(NotReady::EmptyDocument),
+        WalkEnd::Document { empty: false } | WalkEnd::Edit => None,
+    }
+}
+
+/// What to do now while waiting for a page.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum WaitStep {
+    Try,
+    Sleep(Duration),
+    GiveUp,
+}
+
+/// `pressed` is when the key was pressed, `next` when the next try is due.
+pub(super) fn wait_step(now: Instant, pressed: Instant, next: Instant) -> WaitStep {
+    let limit = pressed + READ_RETRY_FOR;
+    if now >= limit {
+        WaitStep::GiveUp
+    } else if now >= next {
+        WaitStep::Try
+    } else {
+        WaitStep::Sleep(next.min(limit) - now)
+    }
+}
+
+/// What ended a wait before it had an answer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Cancel {
+    Silence,
+    /// The read key or a step key, which starts again by itself.
+    Key,
+    /// Another window is in front, or none.
+    Window,
+    SpeechOff,
+}
+
+/// Something to log about a wait. `took` is from the key press.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum WaitLog {
+    Began(NotReady),
+    Ready { tries: u32, took: Duration },
+    GaveUp { tries: u32, took: Duration },
+    Cancelled(Cancel),
+}
+
+/// The `[read]` line for it. It takes no name or text, so it can never print one.
+pub(super) fn wait_line(what: WaitLog) -> String {
+    match what {
+        WaitLog::Began(NotReady::Pane) => "[read] not ready (pane)".into(),
+        WaitLog::Began(NotReady::EmptyDocument) => "[read] not ready (empty document)".into(),
+        WaitLog::Ready { tries, took } => format!("[read] ready after {tries} tries, {} ms", took.as_millis()),
+        WaitLog::GaveUp { tries, took } => format!("[read] gave up after {tries} tries, {} ms", took.as_millis()),
+        WaitLog::Cancelled(why) => {
+            let why = match why {
+                Cancel::Silence => "silence",
+                Cancel::Key => "key",
+                Cancel::Window => "window",
+                Cancel::SpeechOff => "speech off",
+            };
+            format!("[read] wait cancelled: {why}")
+        }
+    }
 }
 
 /// How a chunk is made.
@@ -532,6 +641,115 @@ mod tests {
         let refused = chunk_line(3, "line", None, seen, Duration::ZERO);
         assert!(refused.contains("REFUSED") && !refused.contains("units"), "{refused}");
         assert_eq!(sentence_line(3, 4, 82, true), "[read] session 3 sentence 4: 82 characters, last");
+    }
+
+    // ── Waiting for a browser page (ADR 0035) ──
+
+    use windows::Win32::UI::Accessibility::{
+        UIA_ButtonControlTypeId, UIA_DocumentControlTypeId, UIA_EditControlTypeId,
+    };
+
+    const PANE: Option<UIA_CONTROLTYPE_ID> = Some(UIA_PaneControlTypeId);
+    const DOCUMENT: Option<UIA_CONTROLTYPE_ID> = Some(UIA_DocumentControlTypeId);
+    const PLAIN: &[Option<bool>] = &[Some(false), Some(false)];
+    const EMPTY: WalkEnd = WalkEnd::Document { empty: true };
+
+    fn ms(ms: u64) -> Duration {
+        Duration::from_millis(ms)
+    }
+
+    #[test]
+    fn a_pane_in_a_browser_is_not_ready() {
+        assert_eq!(not_ready(BROWSER_CLASS, PANE, PLAIN, WalkEnd::NoText), Some(NotReady::Pane));
+        // The page is there: the Pane on the way to it does not matter.
+        assert_eq!(not_ready(BROWSER_CLASS, PANE, PLAIN, WalkEnd::Document { empty: false }), None);
+    }
+
+    #[test]
+    fn a_pane_elsewhere_is_nothing() {
+        for class in ["CabinetWClass", "MozillaWindowClass", "Chrome_WidgetWin_0", ""] {
+            assert_eq!(not_ready(class, PANE, PLAIN, WalkEnd::NoText), None, "{class}");
+            assert_eq!(not_ready(class, DOCUMENT, PLAIN, EMPTY), None, "{class}");
+        }
+    }
+
+    #[test]
+    fn a_button_in_a_browser_is_nothing() {
+        for kind in [Some(UIA_ButtonControlTypeId), DOCUMENT, None] {
+            assert_eq!(not_ready(BROWSER_CLASS, kind, PLAIN, WalkEnd::NoText), None, "{kind:?}");
+        }
+    }
+
+    #[test]
+    fn a_pane_that_may_be_a_password_field_does_not_wait() {
+        for passwords in [&[Some(true), Some(false)][..], &[None, Some(false)], &[]] {
+            assert_eq!(not_ready(BROWSER_CLASS, PANE, passwords, WalkEnd::NoText), None, "{passwords:?}");
+        }
+    }
+
+    #[test]
+    fn a_password_path_wins_over_not_ready() {
+        for passwords in [&[Some(true), Some(false)][..], &[Some(false), None], &[Some(false), Some(true)], &[]] {
+            assert_eq!(not_ready(BROWSER_CLASS, DOCUMENT, passwords, EMPTY), None, "{passwords:?}");
+        }
+    }
+
+    #[test]
+    fn an_empty_document_waits_and_an_empty_edit_does_not() {
+        assert_eq!(not_ready(BROWSER_CLASS, DOCUMENT, PLAIN, EMPTY), Some(NotReady::EmptyDocument));
+        // Whatever inside the page has the focus.
+        assert_eq!(
+            not_ready(BROWSER_CLASS, Some(UIA_ButtonControlTypeId), PLAIN, EMPTY),
+            Some(NotReady::EmptyDocument)
+        );
+        assert_eq!(not_ready(BROWSER_CLASS, Some(UIA_EditControlTypeId), PLAIN, WalkEnd::Edit), None);
+    }
+
+    #[test]
+    fn waits_100_ms_between_tries() {
+        let pressed = Instant::now();
+        let ended = pressed + ms(40);
+        let next = ended + READ_RETRY_EVERY;
+        assert_eq!(wait_step(ended, pressed, next), WaitStep::Sleep(ms(100)));
+        assert_eq!(wait_step(next, pressed, next), WaitStep::Try);
+    }
+
+    #[test]
+    fn an_early_wake_does_not_try() {
+        let pressed = Instant::now();
+        let next = pressed + ms(140);
+        assert_eq!(wait_step(pressed + ms(139), pressed, next), WaitStep::Sleep(ms(1)));
+    }
+
+    #[test]
+    fn gives_up_2_s_after_the_press() {
+        let pressed = Instant::now();
+        assert_eq!(wait_step(pressed + ms(1999), pressed, pressed + ms(1990)), WaitStep::Try);
+        // Also with a try due.
+        assert_eq!(wait_step(pressed + ms(2000), pressed, pressed + ms(1990)), WaitStep::GiveUp);
+        assert_eq!(wait_step(pressed + ms(9000), pressed, pressed + ms(9100)), WaitStep::GiveUp);
+    }
+
+    #[test]
+    fn the_last_sleep_ends_at_the_2_s_mark() {
+        let pressed = Instant::now();
+        assert_eq!(wait_step(pressed + ms(1950), pressed, pressed + ms(2050)), WaitStep::Sleep(ms(50)));
+    }
+
+    #[test]
+    fn wait_lines_have_only_numbers_and_reasons() {
+        for (what, line) in [
+            (WaitLog::Began(NotReady::Pane), "[read] not ready (pane)"),
+            (WaitLog::Began(NotReady::EmptyDocument), "[read] not ready (empty document)"),
+            (WaitLog::Ready { tries: 4, took: ms(420) }, "[read] ready after 4 tries, 420 ms"),
+            (WaitLog::GaveUp { tries: 17, took: ms(2003) }, "[read] gave up after 17 tries, 2003 ms"),
+            (WaitLog::Cancelled(Cancel::Silence), "[read] wait cancelled: silence"),
+            (WaitLog::Cancelled(Cancel::Key), "[read] wait cancelled: key"),
+            (WaitLog::Cancelled(Cancel::Window), "[read] wait cancelled: window"),
+            (WaitLog::Cancelled(Cancel::SpeechOff), "[read] wait cancelled: speech off"),
+        ] {
+            assert_eq!(wait_line(what), line);
+        }
     }
 
     // ── Steps (ADR 0029) ──

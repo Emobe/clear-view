@@ -28,8 +28,8 @@ use windows::{
 };
 
 use super::map::{
-    self, CHUNK_LINES, READ_CHUNK_MAX, READ_WALK, START_ORDER, STEP_PARAGRAPH_MAX, Seen, StartAt,
-    ScrollBy, Take, Walked, WordBy, scroll_by, utf16_head, utf16_len, utf16_part,
+    self, CHUNK_LINES, NotReady, READ_CHUNK_MAX, READ_WALK, START_ORDER, STEP_PARAGRAPH_MAX, Seen, StartAt,
+    ScrollBy, Take, WalkEnd, Walked, WordBy, scroll_by, utf16_head, utf16_len, utf16_part,
 };
 use crate::{
     hover::read::{Failed, bounding_rects, cached_password, runtime_id, timed, timed_opt},
@@ -79,6 +79,8 @@ pub(super) enum Found {
     Nothing,
     /// A password field is on the way, or one that can't be told from it.
     Password,
+    /// A browser whose page is not there yet (ADR 0035).
+    NotReady(NotReady),
 }
 
 /// One chunk of the document.
@@ -172,10 +174,11 @@ impl Reader {
     }
 
     /// The focused element, else the nearest of its control-view parents, that is an Edit or a
-    /// Document with a Text pattern.
-    pub(super) fn find(&self) -> Outcome<Found> {
+    /// Document with a Text pattern. `class` is the foreground window's.
+    pub(super) fn find(&self, class: &str) -> Outcome<Found> {
         let focused = timed_opt(|| unsafe { self.uia.GetFocusedElementBuildCache(&self.request) })?;
         let Some(mut current) = focused else { return Ok(Found::Nothing) };
+        let focused_kind = unsafe { current.CachedControlType() }.ok();
         let mut passwords = Vec::new();
         for step in 0..=READ_WALK {
             passwords.push(cached_password(&current));
@@ -189,6 +192,14 @@ impl Reader {
                     return Ok(Found::Password);
                 }
                 let document = timed(|| unsafe { pattern.DocumentRange() })?;
+                let end = if kind == Some(UIA_EditControlTypeId) {
+                    WalkEnd::Edit
+                } else {
+                    WalkEnd::Document { empty: map::is_browser(class) && is_empty(&document)? }
+                };
+                if let Some(why) = map::not_ready(class, focused_kind, &passwords, end) {
+                    return Ok(Found::NotReady(why));
+                }
                 let id = runtime_id(&current);
                 let pid = unsafe { current.CachedProcessId() }.map_or(0, |pid| pid as u32);
                 return Ok(Found::Holder(Holder { element: current, pattern, id, document, pid }));
@@ -200,7 +211,11 @@ impl Reader {
             current = parent;
         }
         // A password field with no text to read at all still says what it is.
-        Ok(if passwords.first() == Some(&Some(true)) { Found::Password } else { Found::Nothing })
+        if passwords.first() == Some(&Some(true)) {
+            return Ok(Found::Password);
+        }
+        let not_ready = map::not_ready(class, focused_kind, &passwords, WalkEnd::NoText);
+        Ok(not_ready.map_or(Found::Nothing, Found::NotReady))
     }
 
     /// Where reading starts: the beginning of the sentence at the first start point there is.
@@ -707,6 +722,14 @@ fn first_visible(holder: &Holder) -> Outcome<Option<Range>> {
 /// Whether two empty ranges are at the same place. `false` when that can't be told.
 pub(super) fn same_place(a: &Range, b: &Range) -> bool {
     matches!(order(a, START, b, START), Ok(0))
+}
+
+/// Whether nothing is in `range`. `false` when the app can't say.
+fn is_empty(range: &Range) -> Outcome<bool> {
+    match order(range, START, range, END) {
+        Err(Failed { hung: false }) => Ok(false),
+        order => Ok(order? == 0),
+    }
 }
 
 /// An empty copy at one end of `range`.

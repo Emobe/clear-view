@@ -38,7 +38,7 @@
 //! - It changes nothing system-wide; its hooks are removed when it ends.
 
 mod cache;
-mod dialog;
+pub(crate) mod dialog;
 mod caret_text;
 mod inner;
 // The hover thread shares the role table, the key hash and the hung rule (ADR 0022).
