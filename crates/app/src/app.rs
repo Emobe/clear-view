@@ -397,6 +397,12 @@ impl eframe::App for ClearViewApp {
                                      Ctrl+Alt+Shift+U cycles it: word, line, sentence, paragraph.",
                                 );
                         });
+                        // The view follows the voice while a document is read (ADR 0030, 0032).
+                        ui.checkbox(&mut s.tts_read_follow, "Follow the word being read")
+                            .on_hover_text(
+                                "While a document is read aloud, the view moves with the voice, and the \
+                                 document scrolls to the word when it is out of view.",
+                            );
                     });
 
                     ui.add_space(4.0);
@@ -443,9 +449,10 @@ impl eframe::App for ClearViewApp {
                     if s.tts_enabled != before.tts_enabled || s.tts_mouse_echo != before.tts_mouse_echo {
                         self.hover.wake();
                     }
-                    // Turning speech off ends reading a document (ADR 0028).
+                    // Turning speech off ends reading a document (ADR 0028). Turning following off gives
+                    // the view back to the caret (ADR 0033).
                     #[cfg(feature = "tts")]
-                    if s.tts_enabled != before.tts_enabled {
+                    if s.tts_enabled != before.tts_enabled || s.tts_read_follow != before.tts_read_follow {
                         self.reader.wake();
                     }
                 }
@@ -487,6 +494,7 @@ fn apply_changes(live: &mut AppState, before: &AppState, after: &AppState) {
         tts_mouse_echo,
         tts_mouse_echo_delay_ms,
         tts_read_unit,
+        tts_read_follow,
     );
     // Not `Copy`, so outside the macro.
     if after.tts_voice != before.tts_voice {
@@ -582,6 +590,15 @@ mod tests {
     fn the_reading_step_is_copied() {
         let before = AppState::default();
         let after = AppState { tts_read_unit: cv_core::ReadUnit::Paragraph, ..before.clone() };
+        let mut live = AppState { enabled: true, ..before.clone() };
+        apply_changes(&mut live, &before, &after);
+        assert_eq!(live, AppState { enabled: true, ..after });
+    }
+
+    #[test]
+    fn the_follow_reading_setting_is_copied() {
+        let before = AppState::default();
+        let after = AppState { tts_read_follow: false, ..before.clone() };
         let mut live = AppState { enabled: true, ..before.clone() };
         apply_changes(&mut live, &before, &after);
         assert_eq!(live, AppState { enabled: true, ..after });
