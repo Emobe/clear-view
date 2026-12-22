@@ -4,12 +4,13 @@ State: awaiting-approval
 Item: 12.2c The reader thread in cv-platform-win, cv-tts reporting started, finished and cut off, app wiring, Ctrl+Alt+Shift+R to start, pause and resume.
 Branch: step/12.2c-reader-thread
 ADR: 0028 (Accepted 2026-12-21)
-Last approved: 12.2b, step/12.2b-reading-core, 2026-12-21
+Last approved: B-011, fix/B-011-uia-setup-race, 2026-12-22
 Stacking: off
 Integration branch: none
 
 ## Resume
 
+- B-011 approved by your /flow:approve B-011 on 2026-12-22, with no notes. Merged as PR #144. `create_uia` (caret/mod.rs) holds one static lock over creating the object, its timeouts and one throwaway first call; every thread of the app must get its object there. Examples in crates/cv-platform-win/examples keep their own set-up.
 - 12.2c built (2026-12-21, ADR 0028), waiting for your test. cv-platform-win `reading/` (`spawn_reader(hub, state)`, `ReaderHandle`, `ReaderWaker`, `ReaderCommand::{Toggle, Silence}`), `CoreEvent::ReadingStop`, `SpeechQueue::stop_reading`, the R binding, `SPF_IS_NOT_XML`, `spawn_speech` takes `Arc<EventHub>`, `CV_READ_LOG`. The reader takes hub events before commands and handles them after, so a `CutOff` never overtakes the silence that caused it.
 - Found while building, inside the approved readings: when a start point's paragraph may not be read, reading starts at the point itself; when the cut of a chunk over the cap does not match by Characters, one line is read instead, so nothing is said twice; a single line over 2000 units is cut and its rest is not read.
 - 12.2c plan approved 2026-12-21 with seven readings of ADR 0028: guard walk limit 32; anything on the way up not saying `IsPassword` false is "Password field"; the sentence start is read from the paragraph (else 8 lines back, else the line start when Characters do not match); a resume that does not match goes on from the chunk start; a fourth event `ReadingStop { at, session }` stops the voice without a silence; a UIA error or a position that does not advance stops with a log line only; no retry for the first press in a new browser window (12.6). B-010 is not fixed here: test with a OneCore voice, or fix it first.

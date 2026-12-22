@@ -46,16 +46,6 @@ Repro: SAPI voice, speech on, `CV_TTS_LOG=1`. Move the focus to another control 
 Notes: Likely cause, not proved: SAPI reports the end of the stopped stream late, and stream numbers start again after `SPF_PURGEBEFORESPEAK`, so the late report matches the new utterance's number. `streams.clear()` only helps when the numbers differ.
 Effect, by reading `SpeechQueue`: the queue thinks nothing is speaking. Mouse echo is then not held back by focus speech (seen: the hover utterance was given to the engine about 100 ms later), the next utterance does not stop this one, and a Ctrl press gives no `Stop` (not seen, not tried). For 12.2c it would make `ReadingState::Finished` come too early. Worth fixing before 12.2c.
 
-### B-011 UI Automation setup fails in about half of all starts, so reading or mouse echo is dead until a restart
-
-Found: 2026-12-22, during the test of 12.2c
-Severity: major
-Area: cv-platform-win: the hover, reader and focus threads' set-up (`Reader::new` in `hover/read.rs` and `reading/read.rs`, `request` in `focus/read.rs`)
-Repro: start the app and read stderr, 20 starts per build (debug, Windows build 26300.10251). `[hover] cache request failed: Unspecified error (0x80004005); mouse echo off`, `[read] cache request failed: ...; documents are not read`, or `[focus] position properties off: ...`. Speech off as well as on.
-Seen: master: hover 9 of 20, focus 8 of 20, nothing failed in 3 of 20. step/12.2c-reader-thread: reader 9 of 20 and hover 8 of 20; a copy with extra log lines: reader 7, hover 11, focus 11 of 20.
-Notes: In the copy with extra log lines, all 18 hover and reader failures were `CreateCacheRequest`, the first call after `create_uia`. The threads reach it in the same millisecond, so the likely cause is that the call fails while another thread makes its first one (not proved). Hover and reader never try again. Focus falls back to a second request, which worked every time, and loses only "3 of 7".
-Effect: with the reader dead, Ctrl+Alt+Shift+R says "Nothing to read here" everywhere; with hover dead, mouse echo says nothing. Only stderr shows why. Not B-006: there the thread was working.
-
 ## Fixed
 
 ### B-003 Mouse echo reads text inside a password field in Brave
@@ -105,3 +95,15 @@ Severity: minor
 Repro: File Explorer in Details view, speech on, mouse echo Word, rest on a file's name. Every file says "Name, edit".
 Notes: `hover_probe`: under the name text the element is Edit "Name", class "UIProperty" (DirectUI), whose value is the file name; elsewhere on the row the ListItem with the file name is read and spoken correctly.
 Fix: ADR 0026. An Edit with no Text pattern whose `IsPassword` is false is spoken by its value.
+
+### B-011 UI Automation setup fails in about half of all starts, so reading or mouse echo is dead until a restart
+
+Found: 2026-12-22, during the test of 12.2c
+Fixed: 2026-12-22, on fix/B-011-uia-setup-race
+Severity: major
+Area: cv-platform-win: the hover, reader and focus threads' set-up (`Reader::new` in `hover/read.rs` and `reading/read.rs`, `request` in `focus/read.rs`)
+Repro: start the app and read stderr, 20 starts per build (debug, Windows build 26300.10251). `[hover] cache request failed: Unspecified error (0x80004005); mouse echo off`, `[read] cache request failed: ...; documents are not read`, or `[focus] position properties off: ...`. Speech off as well as on.
+Seen: master: hover 9 of 20, focus 8 of 20, nothing failed in 3 of 20. step/12.2c-reader-thread: reader 9 of 20 and hover 8 of 20; a copy with extra log lines: reader 7, hover 11, focus 11 of 20.
+Notes: Cause, proved on 2026-12-22 with a console program outside the repo (four threads, 100 runs each): the first call on a new `CUIAutomation8` object fails while another thread makes the first call on its own object. As now, every run had failures; warming up one object first, 100 of 100; a lock around the creation only, 7; one retry, 10; the speech threads locked but not the caret thread, 98; creation and first call under one lock on all four threads, 0. Calls that overlap after set-up never failed (0 of 100 runs of 4 x 300 rounds). Hover and reader never try again. Focus falls back to a second request, which worked every time, and loses only "3 of 7".
+Effect: with the reader dead, Ctrl+Alt+Shift+R says "Nothing to read here" everywhere; with hover dead, mouse echo says nothing. Only stderr shows why. Not B-006: there the thread was working.
+Fix: `create_uia` makes each UI Automation object and its first call under one lock, on every thread.
