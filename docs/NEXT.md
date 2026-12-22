@@ -3,14 +3,14 @@
 State: blocked-on-adr
 Item: B-013 Reading and stepping speak the bullets of a password field that is a paragraph of its own (blocks). It needs an ADR first: a stricter range guard adds to ADR 0024 and touches Invariant 9.
 Branch: fix/B-013-password-paragraph
-ADR: 0031 (Proposed)
+ADR: 0031 (Accepted)
 Last approved: 12.3b, step/12.3b-reading-steps, 2026-12-22
 Stacking: off
 Integration branch: none
 
 ## Resume
 
-- ADR 0031 proposed on 2026-12-22 for B-013: search the enclosing element for password fields and refuse a range that overlaps one, for reading, steps and mouse echo. Found while writing it: Chromium's `GetChildren` never lists paragraphs, labels or plain containers, so the hole is wider than B-013's page, and the first-character check B-013 suggests would not close it (from Chromium's source; nothing was run). Review it, then /flow:approve 0031, then /flow:step B-013.
+- ADR 0031 proposed on 2026-12-22 for B-013: search the enclosing element for password fields and refuse a range that overlaps one, for reading, steps and mouse echo. Found while writing it: Chromium's `GetChildren` never lists paragraphs, labels or plain containers, so the hole is wider than B-013's page, and the first-character check B-013 suggests would not close it (from Chromium's source; nothing was run). Accepted by your /flow:approve 0031 on 2026-12-22. Next: /flow:step B-013 on this branch.
 - 12.3b approved by your /flow:approve 12.3b on 2026-12-22, with no notes. Merged as PR #147. Next is B-013 (docs/BUGS.md has the cause and a likely fix), before any roadmap item. After it: 12.4a (ADR 0030 Accepted; see "For 12.4a" below).
 - 12.3b Verify list run by Claude at your request on 2026-12-22 (debug builds, docked top, SAPI Hazel, own test file in Notepad, own page and Wikipedia's "Screen magnifier" in Brave with a temporary profile; speech by log and character count, not heard; the magnified picture not looked at; settings.json restored). As expected: 1 all four units both ways, blank lines passed over, the first press doesn't move; 2 "Top of text" and "End of text" and away again; 3 R after a step reads from the start of its sentence, Right stops reading and steps on; 4 four quick presses with the modifiers held moved four units; 5 all four units both ways on the article; 7 U changed "Reading step" in the panel at once, and Word picked there with the mouse changed the steps; 8 speech off: no `[read]` or speech line, the docked window shown and hidden, zoom 7.7, 8.7, 7.7; 9 the same with `--no-default-features`, no speech controls in the panel. Exit code 0 and the system cursor shown in every run.
 - **6 failed in part, B-013 (blocks):** with the password field focused, "Password field", as it should. Stepping past one by sentence and by line said "Part not read". By **paragraph**, a field that is a paragraph of its own was spoken as bullets, so its length got out (never its characters). Reading with R on master does the same: it is ADR 0024's guard, not the steps. Not fixed here: a stricter guard needs an ADR (it touches Invariant 9).

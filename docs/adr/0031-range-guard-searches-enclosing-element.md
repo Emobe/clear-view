@@ -1,6 +1,6 @@
 # 0031: The range guard searches the enclosing element for password fields
 
-Status: Proposed
+Status: Accepted
 Date: 2026-12-22
 Item: B-013 (docs/BUGS.md)
 Supersedes: in part 0024 (Decision step 3, the range's children; step 4's `children` and `too_many` facts and its rule on them; the children in step 5's pick order) and 0028's `READ_CHILDREN_MAX` = 64

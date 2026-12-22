@@ -65,4 +65,4 @@ What gets easier, what gets harder, what to revisit and when.
 - 0028 Reading documents (Accepted; supersedes in part 0013: the `Kind::Reading` row's "no resume", and batch queueing for reading)
 - 0029 Stepping keys for reading (Accepted; fills in the row 0014 left to 12.1, supersedes nothing)
 - 0030 Following and highlighting the spoken word (Accepted; extends 0004, 0010 and 0013, supersedes nothing)
-- 0031 The range guard searches the enclosing element for password fields (Proposed; supersedes in part 0024: the range's children in steps 3 to 5; and 0028's `READ_CHILDREN_MAX`)
+- 0031 The range guard searches the enclosing element for password fields (Accepted; supersedes in part 0024: the range's children in steps 3 to 5; and 0028's `READ_CHILDREN_MAX`)
