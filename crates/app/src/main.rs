@@ -245,6 +245,17 @@ fn main() -> eframe::Result {
                         reader_waker.command(platform::ReaderCommand::Toggle, std::time::Instant::now());
                         return;
                     }
+                    // Speak the next or previous unit of the document (ADR 0029).
+                    Action::ReadNext | Action::ReadPrevious => {
+                        eprintln!("[keys] {}", if action == Action::ReadNext { "read next" } else { "read previous" });
+                        #[cfg(feature = "tts")]
+                        {
+                            use cv_core::reading::ReadStep;
+                            let step = if action == Action::ReadNext { ReadStep::Next } else { ReadStep::Previous };
+                            reader_waker.command(platform::ReaderCommand::Step(step), std::time::Instant::now());
+                        }
+                        return;
+                    }
                     Action::ToggleSpeech => eprintln!("[keys] speech on/off"),
                     // The reading commands (roadmap 9.8a) change no state: the speech thread
                     // answers from the last focus event.
@@ -296,6 +307,17 @@ fn main() -> eframe::Result {
                     speech.say(cv_core::Utterance::new(
                         cv_core::Kind::Command,
                         cv_core::wording::mouse_echo_mode_spoken(mode),
+                    ));
+                }
+                // Reading step cycle (ADR 0029): the same, for what the step keys move by. The reader
+                // thread reads the setting at each step.
+                #[cfg(feature = "tts")]
+                if action == Action::CycleReadUnit {
+                    let unit = state.read().tts_read_unit;
+                    eprintln!("[keys] step by {}", unit.label());
+                    speech.say(cv_core::Utterance::new(
+                        cv_core::Kind::Command,
+                        cv_core::wording::read_unit_spoken(unit),
                     ));
                 }
                 wake();

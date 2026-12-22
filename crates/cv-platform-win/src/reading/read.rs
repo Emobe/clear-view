@@ -2,10 +2,11 @@
 //! starts, and the text a chunk at a time. The rules are in map.rs; what is said and when is
 //! cv-core's `reading::Session`.
 //!
-//! [`guarded_text`] is the only place that calls `GetText`, and only after the range guard
+//! `Reader::guarded_text_to` is the only place that calls `GetText`, and only after the range guard
 //! (ADR 0024) allowed the range. Nothing here moves the app's caret or selection.
 
-use cv_core::reading::{ChunkEnd, clean, sentence_start};
+use cv_core::ReadUnit;
+use cv_core::reading::{ChunkEnd, SentenceStep, StepFrom, clean, is_blank, sentence_start, sentence_step};
 use windows::{
     Win32::{
         Foundation::POINT,
@@ -15,7 +16,7 @@ use windows::{
                 IUIAutomationTextPattern, IUIAutomationTextPattern2, IUIAutomationTextRange,
                 IUIAutomationTextRange3, IUIAutomationTreeWalker, TextPatternRangeEndpoint,
                 TextPatternRangeEndpoint_End as END, TextPatternRangeEndpoint_Start as START, TextUnit,
-                TextUnit_Character, TextUnit_Line, TextUnit_Paragraph, TreeScope_Descendants,
+                TextUnit_Character, TextUnit_Line, TextUnit_Paragraph, TextUnit_Word, TreeScope_Descendants,
                 UIA_BoundingRectanglePropertyId, UIA_ControlTypePropertyId, UIA_DocumentControlTypeId,
                 UIA_EditControlTypeId, UIA_IsPasswordPropertyId, UIA_ProcessIdPropertyId,
                 UIA_RuntimeIdPropertyId, UIA_TextPattern2Id, UIA_TextPatternId,
@@ -27,8 +28,8 @@ use windows::{
 };
 
 use super::map::{
-    self, CHUNK_LINES, READ_CHILDREN_MAX, READ_CHUNK_MAX, READ_WALK, START_ORDER, Seen, StartAt, Take, utf16_head,
-    utf16_len,
+    self, CHUNK_LINES, READ_CHILDREN_MAX, READ_CHUNK_MAX, READ_WALK, START_ORDER, STEP_PARAGRAPH_MAX, Seen, StartAt,
+    Take, Walked, utf16_head, utf16_len,
 };
 use crate::hover::{
     map::RangeFacts,
@@ -92,6 +93,21 @@ pub(super) struct Chunk {
     /// The next one does not follow on from the end of `text`.
     pub(super) gap: bool,
     pub(super) seen: Seen,
+}
+
+/// One unit a step came to (ADR 0029). No `Debug`: it holds text.
+#[derive(Clone)]
+pub(super) struct Unit {
+    range: Range,
+    /// `None` when the guard refused it.
+    pub(super) text: Option<String>,
+}
+
+impl Unit {
+    /// Its start, as an empty range.
+    pub(super) fn start(&self) -> Outcome<Range> {
+        collapsed(&self.range, START)
+    }
 }
 
 /// Where reading is in the document.
@@ -183,7 +199,7 @@ impl Reader {
     /// The beginning of the sentence holding `point`. The text around it is read from the start of
     /// its paragraph, or from 8 lines back in a long one. The point itself when that text may not
     /// be read, and the start of its line when Characters and the text do not match.
-    fn sentence_at(&self, holder: &Holder, point: &Range) -> Outcome<Range> {
+    pub(super) fn sentence_at(&self, holder: &Holder, point: &Range) -> Outcome<Range> {
         let paragraph = expanded(point, TextUnit_Paragraph)?;
         if order(&paragraph, START, point, START)? > 0 {
             return collapsed(point, START);
@@ -324,15 +340,152 @@ impl Reader {
         Ok(Chunk { how, text, end, next: collapsed(range, END)?, gap, seen })
     }
 
+    /// The step keys (ADR 0029): `moves` units on from the one holding `at`, over blank ones.
+    pub(super) fn step(
+        &self,
+        holder: &Holder,
+        at: &Range,
+        unit: ReadUnit,
+        moves: i32,
+        opening: bool,
+    ) -> Outcome<Walked<Unit>> {
+        let blank = |unit: &Unit| unit.text.as_deref().is_some_and(is_blank);
+        match text_unit(unit) {
+            Some(unit) => {
+                let there = self.unit(holder, expanded(at, unit)?)?;
+                map::walk(there, moves, opening, blank, |u, forward| self.neighbour(holder, &u.range, unit, forward))
+            }
+            None => {
+                let there = self.sentence_there(holder, at)?;
+                map::walk(there, moves, opening, blank, |u, forward| self.next_sentence(holder, &u.range, forward))
+            }
+        }
+    }
+
+    fn unit(&self, holder: &Holder, range: Range) -> Outcome<Unit> {
+        let text = self.guarded_text(holder, &range)?.0;
+        Ok(Unit { range, text })
+    }
+
+    fn neighbour(&self, holder: &Holder, range: &Range, unit: TextUnit, forward: bool) -> Outcome<Option<Unit>> {
+        moved(range, unit, forward)?.map(|range| self.unit(holder, range)).transpose()
+    }
+
+    /// The text of a whole paragraph, for its sentences.
+    fn paragraph_text(&self, holder: &Holder, paragraph: &Range) -> Outcome<Option<String>> {
+        Ok(self.guarded_text_to(holder, paragraph, STEP_PARAGRAPH_MAX)?.0)
+    }
+
+    /// How far `at` is into `paragraph`, in UTF-16 units. `None` when the text up to it may not be
+    /// read.
+    fn offset_in(&self, holder: &Holder, paragraph: &Range, at: &Range) -> Outcome<Option<usize>> {
+        if order(paragraph, START, at, START)? >= 0 {
+            return Ok(Some(0));
+        }
+        let before = collapsed(paragraph, START)?;
+        set_end(&before, at, START)?;
+        Ok(self.paragraph_text(holder, &before)?.map(|text| utf16_len(&text)))
+    }
+
+    /// The sentence holding `at`: its paragraph when that is blank or refused, its line when
+    /// sentences can't be looked for or found.
+    fn sentence_there(&self, holder: &Holder, at: &Range) -> Outcome<Unit> {
+        let paragraph = expanded(at, TextUnit_Paragraph)?;
+        let Some(text) = self.paragraph_text(holder, &paragraph)? else {
+            return Ok(Unit { range: paragraph, text: None });
+        };
+        if map::steps_by_sentence(utf16_len(&text)) {
+            let Some(offset) = self.offset_in(holder, &paragraph, at)? else {
+                return Ok(Unit { range: paragraph, text: None });
+            };
+            match sentence_step(&clean(&text), StepFrom::At(offset), 0) {
+                SentenceStep::Sentence(found) => {
+                    if let Some(unit) = self.locate(holder, &paragraph, &text, found)? {
+                        return Ok(unit);
+                    }
+                }
+                SentenceStep::Beyond(_) => return Ok(Unit { range: paragraph, text: Some(text) }),
+            }
+        }
+        self.unit(holder, expanded(at, TextUnit_Line)?)
+    }
+
+    /// The sentence after or before the one that starts at `range`. A blank paragraph on the way is
+    /// given as a unit of its own, and so is a refused one.
+    fn next_sentence(&self, holder: &Holder, range: &Range, forward: bool) -> Outcome<Option<Unit>> {
+        let paragraph = expanded(range, TextUnit_Paragraph)?;
+        let offset = self.offset_in(holder, &paragraph, range)?;
+        if let (Some(offset), Some(text)) = (offset, self.paragraph_text(holder, &paragraph)?) {
+            let step = if forward { 1 } else { -1 };
+            let found = if map::steps_by_sentence(utf16_len(&text)) {
+                sentence_step(&clean(&text), StepFrom::At(offset), step)
+            } else {
+                return self.neighbour(holder, range, TextUnit_Line, forward);
+            };
+            if let SentenceStep::Sentence(found) = found {
+                return match self.locate(holder, &paragraph, &text, found)? {
+                    Some(unit) => Ok(Some(unit)),
+                    None => self.neighbour(holder, range, TextUnit_Line, forward),
+                };
+            }
+        }
+
+        let Some(beside) = moved(&paragraph, TextUnit_Paragraph, forward)? else { return Ok(None) };
+        let Some(text) = self.paragraph_text(holder, &beside)? else {
+            return Ok(Some(Unit { range: beside, text: None }));
+        };
+        if map::steps_by_sentence(utf16_len(&text)) {
+            let (from, step) = if forward { (StepFrom::Before, 1) } else { (StepFrom::After, -1) };
+            match sentence_step(&clean(&text), from, step) {
+                SentenceStep::Sentence(found) => {
+                    if let Some(unit) = self.locate(holder, &beside, &text, found)? {
+                        return Ok(Some(unit));
+                    }
+                }
+                SentenceStep::Beyond(_) => return Ok(Some(Unit { range: beside, text: Some(text) })),
+            }
+        }
+        // Its line nearest to this paragraph.
+        if forward {
+            self.unit(holder, expanded(&beside, TextUnit_Line)?).map(Some)
+        } else {
+            self.neighbour(holder, &collapsed(&paragraph, START)?, TextUnit_Line, false)
+        }
+    }
+
+    /// The range of the sentence at `found` in `paragraph`, whose text is `text`: moved there by
+    /// Characters, and checked. `None` when the app's text there is not the sentence.
+    fn locate(
+        &self,
+        holder: &Holder,
+        paragraph: &Range,
+        text: &str,
+        found: std::ops::Range<usize>,
+    ) -> Outcome<Option<Unit>> {
+        let range = collapsed(paragraph, START)?;
+        timed(|| unsafe { range.MoveEndpointByUnit(END, TextUnit_Character, found.end as i32) })?;
+        if found.start > 0 {
+            timed(|| unsafe { range.MoveEndpointByUnit(START, TextUnit_Character, found.start as i32) })?;
+        }
+        let unit = self.unit(holder, range)?;
+        let same = unit.text.as_deref().is_none_or(|t| t == map::utf16_part(text, found.start, found.end));
+        Ok(same.then_some(unit))
+    }
+
     /// The range's text, at most one unit more than `READ_CHUNK_MAX`, so that more can be told.
-    /// `None` when the guard refuses it. The only call of `GetText` on this thread.
+    /// `None` when the guard refuses it.
     fn guarded_text(&self, holder: &Holder, range: &Range) -> Outcome<(Option<String>, Seen)> {
+        self.guarded_text_to(holder, range, READ_CHUNK_MAX)
+    }
+
+    /// The same with another limit. The only call of `GetText` on this thread.
+    fn guarded_text_to(&self, holder: &Holder, range: &Range, max: usize) -> Outcome<(Option<String>, Seen)> {
         let facts = self.guard(holder, range)?;
         let seen = Seen { steps: facts.chain.len(), children: facts.children.len() };
         if !map::guard_allowed(&facts) {
             return Ok((None, seen));
         }
-        let text = timed(|| unsafe { range.GetText(READ_CHUNK_MAX as i32 + 1) })?;
+        let text = timed(|| unsafe { range.GetText(max as i32 + 1) })?;
         Ok((Some(text.to_string()), seen))
     }
 
@@ -377,6 +530,30 @@ impl Reader {
         }
         Ok(facts)
     }
+}
+
+/// The UI Automation unit a step moves by; a sentence is none.
+fn text_unit(unit: ReadUnit) -> Option<TextUnit> {
+    match unit {
+        ReadUnit::Word => Some(TextUnit_Word),
+        ReadUnit::Line => Some(TextUnit_Line),
+        ReadUnit::Paragraph => Some(TextUnit_Paragraph),
+        ReadUnit::Sentence => None,
+    }
+}
+
+/// The whole unit after or before the one at the start of `range`. `None` at the document's edge,
+/// and when the app says it moved but did not.
+fn moved(range: &Range, unit: TextUnit, forward: bool) -> Outcome<Option<Range>> {
+    // Whole first: `Move` takes an empty range only to the next boundary.
+    let from = expanded(range, unit)?;
+    let to = timed(|| unsafe { from.Clone() })?;
+    if timed(|| unsafe { to.Move(unit, if forward { 1 } else { -1 }) })? == 0 {
+        return Ok(None);
+    }
+    timed(|| unsafe { to.ExpandToEnclosingUnit(unit) })?;
+    let ahead = order(&to, START, &from, START)?;
+    Ok(if forward { ahead > 0 } else { ahead < 0 }.then_some(to))
 }
 
 /// The app's caret as an empty range: `GetCaretRange`, else the start of the first selection.
