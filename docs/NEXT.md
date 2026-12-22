@@ -1,6 +1,6 @@
 # Next
 
-State: in-progress
+State: awaiting-approval
 Item: 12.4c The view follows a step word by word: `Part::Step` and `push_reading_step` in cv-core, cv-tts, the reader's mapping (ADR 0034).
 Branch: step/12.4c-follow-step
 ADR: 0034 (Accepted)
@@ -19,6 +19,7 @@ Integration branch: none
 
 ## Resume
 
+- 12.4c built (2026-12-22, ADR 0034), gate passed; nothing run by hand. cv-core: `Part::Step`, `SpeechQueue::push_reading_step`, `reading::step_lead`; `utterances_for` gives nothing for `ReadingStep`. cv-tts: `reading_ops` pushes the step. cv-platform-win `reading/`: `Voice::begin_step`, `end_step` and `is_step`, `scrolls_for` (map.rs), `Unit::trace`, `Trace::whole` (read.rs), `What`, `is_spoken` (mod.rs). The `Tracker` and cv-magnifier are unchanged. After approval, next is 12.5 (ADR 0030; its Verify gains the two mark points of ADR 0034).
 - 12.4b approved by your /flow:approve 12.4b on 2026-12-22, with no notes and no test results of your own given. PR #151 not merged yet. Next is 12.4c. B-017 (normal) and B-018 (minor) are open; neither blocks.
 - **12.4b Verify list run by Claude at your request on 2026-12-22** (debug builds, SAPI Hazel at rate 75 to 95, own test file in Notepad, own page and Wikipedia's "Screen magnifier" in Brave with a temporary profile; judged from the log, not heard, and the magnified picture not looked at; settings.json restored). 1 **the first check passes**: words give rectangles under the fullscreen overlay in both apps, and both scroll (Notepad by range, Brave by element). In every run, each word followed was inside the view: Notepad 10x fullscreen 84 of 84 and 202 of 202, docked top 20x 143 of 143, Brave 10x 178 of 178. A lookup takes a median of 6 to 7 ms in Notepad and 10 ms in Brave, at most 26. 3 one scroll a sentence, back on the words at once in Notepad and at the next word in Brave. 4 the wheel: it came back once. 5 the mouse took the view, and a word took it back. 6 the caret events of our own scrolling were held; Down went to the caret, and with both echoes off it did not move the view. 7 second monitor: the overlay moved there, 115 of 115. 8 another window: reading paused, no scroll, the caret there was followed. 9 unticked, and with the magnifier off: words spoken, none looked up, no scroll; the checkbox was saved and still off after a restart. 10 no password text in the log, **but reading ended silently at the field: B-017** (older than 12.4b). 11 and 12 the same `[track]` lines in both builds, nothing spoken. Exit code 0 and the system cursor shown every time.
 - Fixed in that run: a first word of a wrapped line in Brave gives a 1 px rectangle at the end of the line above first; a word where a link or bold text starts gives none (it wasted the sentence's scroll); Notepad gives 1 px of a line cut off by the window's edge. `map::shown_rect` passes over slivers, and `word_rect` asks for the Word unit when a word gives nothing.
@@ -79,7 +80,20 @@ Integration branch: none
 
 ## Verify
 
-Nothing waiting.
+In PowerShell: `$env:CV_READ_LOG=1; $env:CV_TRACK_LOG=1; cargo run` (not the existing exe: the gate built it without speech last). Speech on, magnifier on, zoom 10x, "Follow the word being read" ticked. Steps: Ctrl+Alt+Shift+Right and Left; Ctrl+Alt+Shift+U changes the unit.
+
+1. Notepad, fullscreen, a text with long wrapped lines: step both ways by word, line, sentence and paragraph. The view goes to each unit, follows the voice through it, and stays where it is when the voice ends. If it jumps to the caret at the end, that is B-018: tell me how often.
+2. A page in Brave, the same, over a paragraph, a heading and a link.
+3. Docked: a few steps by line and by sentence in both.
+4. A paragraph taller than the window, by paragraph: the page scrolls at most once for each of its sentences, and the view catches up within a word or two.
+5. Press Right five times quickly: only the last unit is spoken, and the view goes only there.
+6. Step past the top and the end: "Top of text" and "End of text", and the view stays.
+7. A page with a password field, by line and by paragraph: "Part not read" at the field, no scroll, and no text or length of it spoken or in the log.
+8. Step, then Ctrl+Alt+Shift+R: reading starts at the start of that sentence and the view follows it.
+9. Move the mouse during a long paragraph step: the view goes to the mouse, and a later word takes it back once the mouse is still.
+10. Untick "Follow the word being read": steps are spoken and the view stays; no `word` or `scroll` lines.
+11. Speech off: the step keys do nothing, mouse and caret tracking are as before, no `[read]` lines.
+12. `cargo run -p app --no-default-features`: the same as 11, with no speech controls in the panel.
 
 ## Notes
 
