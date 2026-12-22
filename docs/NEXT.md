@@ -1,6 +1,6 @@
 # Next
 
-State: in-progress
+State: awaiting-approval
 Item: B-017 Reading stops without a word at a password field in Brave
 Branch: fix/B-017-reading-past-password
 ADR: 0028 (Accepted), 0031 for the range guard (Accepted, unchanged)
@@ -33,6 +33,7 @@ Next: the full test on integration/reading, with the Verify lists of 12.5, 12.6a
 
 ## Resume
 
+- B-017 built (2026-12-22, ADR 0028), gate passed, with `cargo build -p app --no-default-features`; the app was not run, so the cause (from Chromium's source) and the fix are not proved in a browser. Plan approved in chat on 2026-12-22, with one reading of ADR 0028: "line by line" takes the next line when the line at the position does not advance. cv-platform-win `reading/`: `LineBy`, `next_line` (map.rs), `line_from` (read.rs); cv-core `Session::fail`. If reading still stops there, the log now says which: `the chunk by … did not advance`, or only `ended: a call …`. `read_probe` has its own copy of the chunk loop, not changed. B-014 stays open.
 - 12.6b built (2026-12-22, ADR 0036), gate passed, with `cargo build -p app --no-default-features`; neither the app nor the probe was run, so nothing is known yet about a scrolled page (Verify 12.6b, 1). `reading/page.rs`: `scrolled`, `visible_box`, `page_points`, `on_screen`, `search`, `page_line`; read.rs: `page_start`, `scroll_percent`, `page_box`, `at_page_point`; `Reader::start` takes the foreground window; hover/read.rs gains `screen_rect`. `read_probe`: the `page` lines and `--page`. To take the feature out again: revert the commit "feat(read): start at the visible part of a scrolled web page"; the probe keeps page.rs.
 - 12.6a built (2026-12-22, ADR 0035), gate passed, with `cargo build -p app --no-default-features`; the app was not run, and the first check is still to do (Verify 12.6a, 1). cv-platform-win `reading/`: `not_ready`, `wait_step`, `wait_line` (map.rs), `Found::NotReady`, `is_empty` (read.rs), `Missed`, `Waiting`, `Want`, `wait`, `try_again`, `missed`, `cancel_wait`, `step_in` (mod.rs); `focus::dialog::window_class` is `pub(crate)`. The window is compared once more before giving up, so a switch in the last 100 ms is silent. To take it out again: revert its merge into integration/reading.
 - 12.5 built (2026-12-22, ADR 0030), gate passed, with `cargo build -p app --no-default-features`; the app was not run. The two mark tests on the GPU (`cargo test -p cv-magnifier mark_ -- --ignored`) pass on this machine: every pixel of each style, the filters, the pointer on top, style 0. cv-core: `HighlightStyle`, three settings, `spoken_word_wanted`, `rect_in_output`. cv-magnifier: `View::word`, `note_word`, `mark_draw`, `MarkDraw`, `draw_mark`, 144-byte uniforms. The reader's `follows()` uses `spoken_word_wanted`. TESTER.md is unchanged: it does not describe reading documents yet, so that waits for the tester build (12.7).
@@ -142,6 +143,18 @@ Speech on, `CV_READ_LOG=1`. A new browser process each time: `brave.exe` or `mse
 6. Notepad: reading starts at the caret, with no `page start` line.
 7. Speech off: the magnifier looks and behaves as before.
 8. `cargo run -p app --no-default-features`: the same as 7.
+
+### B-017
+
+Speech on, `CV_READ_LOG=1`, the pointer on the first paragraph, Ctrl+Alt+Shift+R.
+
+1. In Brave and in Edge, a page with some paragraphs, then `<p><label>Pass <input type=password value="x"></label></p>`, then a list and more paragraphs: the text before the field, "Part not read" once, then the list and the rest. The log has `REFUSED` and no `ended: a call`; a chunk by `next line` or `rest` shows the fix at work.
+2. A long paragraph with the field in the middle, wrapping over several lines: the lines after the field's line are read.
+3. The field last on the page: "Part not read", then "End of text".
+4. An empty field, and two fields in a row: reading goes on. No bullets and no length are spoken or logged.
+5. Notepad and a Wikipedia article: read as before.
+6. Speech off: the magnifier looks and behaves as before.
+7. `cargo run -p app --no-default-features`: the same as 6.
 
 ## Notes
 
