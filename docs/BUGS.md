@@ -12,6 +12,14 @@ Area: cv-platform-win, the range guard (`hover/map.rs` `range_allowed`, ADR 0024
 Repro: a page in Brave with `<p>Before the field.</p><p><input type=password value="(23 characters)"></p>`, speech on, `CV_READ_LOG=1`. Start reading (R) before the field: a chunk of 24 units is allowed and a sentence of 23 characters is spoken. Or step by paragraph onto it: 24 characters. It should say "Part not read". Seen every time, also in the reading that master already has (12.2c).
 Notes: What gets through is one bullet for each character, so the password's length, never its characters; SAPI made no lasting sound of it (finished in about 15 ms), OneCore not tried. Cause, seen with temporary logging: for a range over the field's text and the line break after it, Brave gives the Document as the enclosing element and no children, so the guard has nothing to refuse. Without the line break the enclosing element is the password Edit and the range is refused, which is why steps by sentence and by line refuse it. The first character of the range alone does say `IsPassword` true, so a check there (and at each line, or at the end) could close the hole; that adds to ADR 0024's rule. Mouse echo uses the same guard on words and lines and was not checked for this. Edge not tried.
 
+### B-014 The range guard allows a password of one character when the range ends at the start of the text after it
+
+Found: 2026-12-22, during B-013
+Severity: minor
+Area: cv-platform-win `range_guard.rs` (ADR 0031, Decision steps 1 and 2)
+Repro (by reading Chromium's source; not tried): a page in Brave with `<p><input type=password maxlength=1 value="x">more</p>`, speech on, start reading or step by sentence with the pointer on "more". To find its place the reader measures the text from the paragraph's start to there. That range is one character, so it has no `body` and nothing is searched, and as it ends in "more" its enclosing element is the paragraph, not the field: it is allowed.
+Notes: One bullet is fetched, and used only as a distance; it should not be spoken, because the whole paragraph is refused next. ADR 0031 step 2 says one character is always inside or outside a field, which isn't so for a range that ends at the start of the next text. The same could happen in a row of one-character PIN boxes, which B-013's Verify list covers: if a dot is spoken there, ADR 0031 has to be raised again. Likely fix: search on a range without a `body` too, which changes ADR 0031.
+
 ### B-006 The first mouse echo rest after turning the magnifier on gives nothing
 
 Found: 2026-12-21, during 11.5
