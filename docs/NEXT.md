@@ -1,9 +1,9 @@
 # Next
 
-State: awaiting-approval
-Item: B-017 Reading stops without a word at a password field in Brave
-Branch: fix/B-017-reading-past-password
-ADR: 0028 (Accepted), 0031 for the range guard (Accepted, unchanged)
+State: ready
+Item: 12.7 (you) Tester build. Feedback into docs/FEEDBACK.md. First the full test of the stack below.
+Branch: none
+ADR: none needed
 Last approved: 12.4c, step/12.4c-follow-step, 2026-12-22
 Stacking: on
 Integration branch: integration/reading
@@ -13,11 +13,11 @@ Integration branch: integration/reading
 - 12.5 Highlight the spoken word: step/12.5-spoken-word-highlight, PR #153 (against master, stays open until approved).
 - 12.6a Wait for a browser page that is not ready: step/12.6a-browser-not-ready, PR #155 (against master, stays open until approved). Built before its first check.
 - 12.6b Reading starts at the visible part of a scrolled web page: step/12.6b-page-start, PR #156 (against master, stays open until approved). Built before its measurements.
-- B-017 Reading stops without a word at a password field in Brave: fix/B-017-reading-past-password (not merged into integration/reading yet).
+- B-017 Reading stops without a word at a password field in Brave: fix/B-017-reading-past-password, PR #157 (against master, stays open until approved). Cause from Chromium's source, not seen in a run.
 
 Your decision, 2026-12-22: these are tested together at the end, then approved. No item asks for its own test. Nothing is merged to master before that test, so master's NEXT.md still says Stacking: off; this file is the true one, and new branches are cut from integration/reading. Each item's Verify list goes under "Verify" below.
 
-Next: the full test on integration/reading, with the Verify lists of 12.5, 12.6a and 12.6b below. 12.6b is the last coded item of Phase 12, so nothing is left to stack. Then /flow:approve each item, or /flow:step with the item and what is wrong. After that 12.7 (you), the tester build.
+Next: the full test on integration/reading, with the Verify lists of 12.5, 12.6a, 12.6b and B-017 below. 12.6b is the last coded item of Phase 12, and of the open bugs none has to be stacked before the test. Then /flow:approve each item, or /flow:step with the item and what is wrong. After that 12.7 (you), the tester build.
 
 ## Notes
 
