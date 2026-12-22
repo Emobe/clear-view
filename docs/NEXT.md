@@ -1,15 +1,16 @@
 # Next
 
-State: ready
-Item: 12.3a cv-core: `ReadUnit` and its setting, the actions and bindings, sentence stepping, wording.
-Branch: none
-ADR: 0029 (Accepted 2026-12-21)
+State: in-progress
+Item: B-010 An utterance that cuts off another is reported finished at once (SAPI)
+Branch: fix/B-010-sapi-early-finish
+ADR: 0013 (Accepted)
 Last approved: 12.2c, step/12.2c-reader-thread, 2026-12-22
 Stacking: off
 Integration branch: none
 
 ## Resume
 
+- B-010 plan approved 2026-12-22, with Claude to run the Verify list ("You verify it"). Fix: `stop` drains SAPI's queued events, and an end event counts only after its stream's start event. The next roadmap item after it is 12.3a (cv-core: `ReadUnit` and its setting, the actions and bindings, sentence stepping, wording; ADR 0029 Accepted).
 - 12.2c approved by you in chat on 2026-12-22, with no notes, and merged as PR #143 at your request. Master (B-011) was merged into the branch first and the gate passed; the merged build was not run by hand. B-010 (major, open) still affects reading with a SAPI voice: run /flow:step B-010 yourself to take it before 12.3a.
 - B-011 approved by your /flow:approve B-011 on 2026-12-22, with no notes. Merged as PR #144. `create_uia` (caret/mod.rs) holds one static lock over creating the object, its timeouts and one throwaway first call; every thread of the app must get its object there. Examples in crates/cv-platform-win/examples keep their own set-up.
 - 12.2c built (2026-12-21, ADR 0028). cv-platform-win `reading/` (`spawn_reader(hub, state)`, `ReaderHandle`, `ReaderWaker`, `ReaderCommand::{Toggle, Silence}`), `CoreEvent::ReadingStop`, `SpeechQueue::stop_reading`, the R binding, `SPF_IS_NOT_XML`, `spawn_speech` takes `Arc<EventHub>`, `CV_READ_LOG`. The reader takes hub events before commands and handles them after, so a `CutOff` never overtakes the silence that caused it.
