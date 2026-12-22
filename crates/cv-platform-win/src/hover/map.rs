@@ -97,19 +97,19 @@ pub(super) const RANGE_CHILDREN_MAX: usize = 16;
 /// whether there were more than `RANGE_CHILDREN_MAX`, and whether a search under a child found an
 /// element with `IsPassword` true.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub(super) struct RangeFacts {
-    pub(super) chain: Vec<Option<bool>>,
-    pub(super) reached: bool,
-    pub(super) children: Vec<Option<bool>>,
-    pub(super) too_many: bool,
-    pub(super) found_inside: bool,
+pub(crate) struct RangeFacts {
+    pub(crate) chain: Vec<Option<bool>>,
+    pub(crate) reached: bool,
+    pub(crate) children: Vec<Option<bool>>,
+    pub(crate) too_many: bool,
+    pub(crate) found_inside: bool,
 }
 
 /// Text from the range may be read only when every chain element and every child says
 /// `IsPassword` false, the walk reached the Text element, there were not too many children and
 /// nothing with `IsPassword` true was found under them (ADR 0024). "Can't tell" counts as a
 /// password, so the default (nothing known) refuses.
-pub(super) fn range_allowed(facts: &RangeFacts) -> bool {
+pub(crate) fn range_allowed(facts: &RangeFacts) -> bool {
     facts.reached
         && !facts.too_many
         && !facts.found_inside

@@ -249,6 +249,7 @@ impl Tracker {
             | CoreEvent::PointerText { .. }
             | CoreEvent::ReadingText { .. }
             | CoreEvent::ReadingState { .. }
+            | CoreEvent::ReadingStop { .. }
             | CoreEvent::ReadingNote { .. } => {}
         }
     }
@@ -510,6 +511,16 @@ mod tests {
         let mut rig = Rig::new();
         rig.on_far_caret();
         let t = rig.tick(300, p(1000, 500), [text()]);
+        assert_eq!(rig.following(), Following::Caret);
+        assert!(approx(t, (1500.0, 500.0)), "{t:?}");
+    }
+
+    #[test]
+    fn reading_stop_moves_no_view() {
+        let stop = || CoreEvent::ReadingStop { at: Instant::now(), session: 1 };
+        let mut rig = Rig::new();
+        rig.on_far_caret();
+        let t = rig.tick(300, p(1000, 500), [stop()]);
         assert_eq!(rig.following(), Following::Caret);
         assert!(approx(t, (1500.0, 500.0)), "{t:?}");
     }

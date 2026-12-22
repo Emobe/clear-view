@@ -1,5 +1,5 @@
 //! The speech thread (roadmap 8.8b, ADR 0013). One thread owns the engines and talks to nothing
-//! else: no UI Automation, no MSAA, no pointer reads. What cuts off what is the pure
+//! else but the core's `EventHub`, where it reports how far reading a document got (ADR 0028): no UI Automation, no MSAA, no pointer reads. What cuts off what is the pure
 //! [`SpeechQueue`] in cv-core; this thread gives the engines one utterance at a time and reports
 //! back what they finished.
 //!
@@ -143,7 +143,7 @@ impl SpeechHandle {
 /// be made the handle is inert and one line says so.
 pub fn spawn_speech(
     state: SharedState,
-    events: &EventHub,
+    events: Arc<EventHub>,
     on_change: impl Fn() + Send + Sync + 'static,
 ) -> SpeechHandle {
     let (command_event, core_event) = match (Event::new(), Event::new()) {
@@ -163,7 +163,7 @@ pub fn spawn_speech(
     let thread = {
         let command_event = command_event.clone();
         thread::Builder::new().name("speech".into()).spawn(move || {
-            run_thread(state, commands, core, command_event, core_event, publisher);
+            run_thread(state, commands, core, events, command_event, core_event, publisher);
         })
     };
     match thread {
@@ -186,6 +186,7 @@ fn run_thread(
     state: SharedState,
     commands: Receiver<Command>,
     core: Receiver<CoreEvent>,
+    hub: Arc<EventHub>,
     command_event: Arc<Event>,
     core_event: Arc<Event>,
     publisher: Publisher,
@@ -199,6 +200,7 @@ fn run_thread(
             state,
             commands,
             core,
+            hub,
             command_event,
             core_event,
             queue: SpeechQueue::new(),
@@ -213,6 +215,7 @@ fn run_thread(
             rate: None,
             volume: None,
             speaking: None,
+            synthesizing: false,
             log: Log::new(),
         };
         while speaker.pass() {
@@ -271,6 +274,8 @@ struct Speaker {
     state: SharedState,
     commands: Receiver<Command>,
     core: Receiver<CoreEvent>,
+    /// Where `ReadingState` goes (ADR 0028).
+    hub: Arc<EventHub>,
     command_event: Arc<Event>,
     core_event: Arc<Event>,
     queue: SpeechQueue,
@@ -296,6 +301,8 @@ struct Speaker {
     volume: Option<u32>,
     /// The id of the utterance the engines are speaking.
     speaking: Option<u32>,
+    /// OneCore is still making the audio of `speaking`, for the `playing` log line.
+    synthesizing: bool,
     log: Log,
 }
 
@@ -356,6 +363,8 @@ impl Speaker {
                 // Every event reaches the echo, also a late one: a late focus change still ends
                 // the word. Only what the queue accepts is spoken.
                 let items = event_utterances(&mut self.echo, event, echo_mode, &settings);
+                let ops = reading_ops(&mut self.queue, now, event);
+                self.run_ops(now, ops);
                 if !self.queue.accepts_event(event.at()) {
                     continue;
                 }
@@ -374,7 +383,26 @@ impl Speaker {
         self.collect_finished(now);
         self.queue.tick(now);
         self.check_synthesis_timeout(now);
+        self.log_playing();
+        // After everything that can change it, also a silence and speech going off.
+        for state in reading_states(&mut self.queue, now) {
+            self.log.line(format_args!("{}", state.describe()));
+            self.hub.publish(state);
+        }
         true
+    }
+
+    /// With `CV_TTS_LOG=1`: when OneCore's audio of the utterance starts to play, so the gap
+    /// between two sentences can be read off (ADR 0028). SAPI gives no such moment here.
+    fn log_playing(&mut self) {
+        let synthesizing = self.engines.as_ref().is_some_and(|e| e.oldest_synthesis().is_some());
+        if self.synthesizing
+            && !synthesizing
+            && let Some(id) = self.speaking
+        {
+            self.log.line(format_args!("playing id {id}"));
+        }
+        self.synthesizing = synthesizing;
     }
 
     /// Reads the speech fields, makes or drops the engines when speech goes on or off, gives the
@@ -591,6 +619,25 @@ fn event_utterances(
     items
 }
 
+/// What an event about reading a document does to the queue (ADR 0028). A sentence or note from
+/// before the last silence is refused; a stop never is. Other events do nothing here.
+fn reading_ops(queue: &mut SpeechQueue, now: Instant, event: &CoreEvent) -> Vec<SpeechOp> {
+    match event {
+        CoreEvent::ReadingStop { session, .. } => queue.stop_reading(now, *session),
+        CoreEvent::ReadingText { at, session, index, text, last, .. } if queue.accepts_event(*at) => {
+            queue.push_reading(now, *session, *index, text.as_str(), *last)
+        }
+        CoreEvent::ReadingNote { at, note } if queue.accepts_event(*at) => queue.push_reading_note(now, *note),
+        _ => Vec::new(),
+    }
+}
+
+/// How far reading got since the last call, for the reader thread.
+fn reading_states(queue: &mut SpeechQueue, now: Instant) -> Vec<CoreEvent> {
+    let states = queue.take_reading_states();
+    states.into_iter().map(|(session, state)| CoreEvent::ReadingState { at: now, session, state }).collect()
+}
+
 /// What a `PointerText` event says (ADR 0022): nothing while mouse echo is off (an event read
 /// before it was switched off), else `PointerEcho`'s answer, which skips a repeat of what was last
 /// spoken and anything that arrives while foreground speech or reading is active (`blocked`).
@@ -684,6 +731,63 @@ mod tests {
         // Once foreground speech is silenced, the same word speaks on the next rest over it.
         let _ = queue.silence(now);
         assert!(pointer_utterance(&mut echo, &event, MouseEchoMode::Word, v, queue.pointer_blocked()).is_some());
+    }
+
+    fn sentence(at: Instant, index: u32, text: &str) -> CoreEvent {
+        CoreEvent::ReadingText {
+            at,
+            app: cv_core::AppId { pid: 1, exe: "notepad.exe".into() },
+            session: 3,
+            index,
+            text: cv_core::HiddenText(text.into()),
+            last: false,
+        }
+    }
+
+    #[test]
+    fn reading_text_goes_to_the_queue() {
+        let now = Instant::now();
+        let mut queue = SpeechQueue::new();
+        let ops = reading_ops(&mut queue, now, &sentence(now, 0, "One."));
+        assert_eq!(ops, [SpeechOp::Speak { id: 1, text: "One.".into() }]);
+        assert!(reading_ops(&mut queue, now, &sentence(now, 1, "Two.")).is_empty());
+        assert_eq!(queue.waiting(), 1);
+        let stop = CoreEvent::ReadingStop { at: now, session: 3 };
+        assert_eq!(reading_ops(&mut queue, now, &stop), [SpeechOp::Stop]);
+        assert_eq!(queue.waiting(), 0);
+        let note = CoreEvent::ReadingNote { at: now, note: cv_core::ReadNote::End };
+        assert_eq!(reading_ops(&mut queue, now, &note), [SpeechOp::Speak { id: 2, text: "End of text".into() }]);
+        assert!(reading_ops(&mut queue, now, &pointer_word("hello", 1)).is_empty());
+    }
+
+    #[test]
+    fn late_reading_text_is_refused() {
+        let pressed = Instant::now();
+        let silenced = pressed + ms(10);
+        let mut queue = SpeechQueue::new();
+        let _ = queue.silence(silenced);
+        assert!(reading_ops(&mut queue, silenced, &sentence(pressed, 0, "One.")).is_empty());
+        let note = CoreEvent::ReadingNote { at: pressed, note: cv_core::ReadNote::Skipped };
+        assert!(reading_ops(&mut queue, silenced, &note).is_empty());
+        assert!(!reading_ops(&mut queue, silenced, &sentence(silenced, 0, "One.")).is_empty(), "a new press");
+    }
+
+    #[test]
+    fn reading_states_are_published_once() {
+        use cv_core::ReadProgress;
+        let now = Instant::now();
+        let mut queue = SpeechQueue::new();
+        reading_ops(&mut queue, now, &sentence(now, 0, "One."));
+        let _ = queue.silence(now);
+        let states: Vec<_> = reading_states(&mut queue, now)
+            .into_iter()
+            .map(|e| match e {
+                CoreEvent::ReadingState { session, state, .. } => (session, state),
+                other => panic!("{other:?}"),
+            })
+            .collect();
+        assert_eq!(states, [(3, ReadProgress::Started(0)), (3, ReadProgress::CutOff)]);
+        assert!(reading_states(&mut queue, now).is_empty());
     }
 
     #[test]

@@ -96,6 +96,12 @@ pub enum CoreEvent {
     },
     /// What became of a sentence, from the speech thread to the reader thread (ADR 0028).
     ReadingState { at: Instant, session: u32, state: ReadProgress },
+    /// The reader thread ended or paused this session itself: a second press of the read key,
+    /// another window, or a document that can't be read any more. The speech thread stops the
+    /// session's sentences and nothing else, so an announcement that already replaced them goes on
+    /// (roadmap 12.2c). On the same channel as [`ReadingText`](Self::ReadingText), so it never
+    /// overtakes a sentence.
+    ReadingStop { at: Instant, session: u32 },
     /// Something reading has to say that is not text of the document (ADR 0028).
     ReadingNote { at: Instant, note: ReadNote },
 }
@@ -206,6 +212,7 @@ impl CoreEvent {
             | Self::PointerText { at, .. }
             | Self::ReadingText { at, .. }
             | Self::ReadingState { at, .. }
+            | Self::ReadingStop { at, .. }
             | Self::ReadingNote { at, .. } => *at,
         }
     }
@@ -255,6 +262,7 @@ impl CoreEvent {
                 app.exe
             ),
             Self::ReadingState { session, state, .. } => format!("reading session {session} {state:?}"),
+            Self::ReadingStop { session, .. } => format!("reading session {session} stopped"),
             Self::ReadingNote { note, .. } => format!("reading note {note:?}"),
         }
     }
@@ -637,6 +645,10 @@ mod tests {
         let state = CoreEvent::ReadingState { at, session: 4, state: ReadProgress::Started(2) };
         assert_eq!(state.at(), at);
         assert_eq!(state.describe(), "reading session 4 Started(2)");
+
+        let stop = CoreEvent::ReadingStop { at, session: 4 };
+        assert_eq!(stop.at(), at);
+        assert_eq!(stop.describe(), "reading session 4 stopped");
 
         let note = CoreEvent::ReadingNote { at, note: ReadNote::Skipped };
         assert_eq!(note.at(), at);

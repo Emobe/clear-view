@@ -59,6 +59,9 @@ pub struct ClearViewApp {
     /// Speech or mouse echo switched wakes the hover thread, which reads `mouse_echo_on` (ADR 0022).
     #[cfg(feature = "tts")]
     hover: crate::platform::HoverWaker,
+    /// Stop goes here before speech, and turning speech off ends reading (ADR 0028).
+    #[cfg(feature = "tts")]
+    reader: crate::platform::ReaderWaker,
     /// Which keystrokes the hotkey thread forwards (ADR 0020, 0021).
     #[cfg(feature = "tts")]
     key_flags: Arc<KeyFlags>,
@@ -73,6 +76,7 @@ pub struct SpeechParts {
     pub speech: cv_tts::SpeechHandle,
     pub focus: crate::platform::FocusWaker,
     pub hover: crate::platform::HoverWaker,
+    pub reader: crate::platform::ReaderWaker,
     pub key_flags: Arc<KeyFlags>,
 }
 
@@ -92,7 +96,7 @@ impl ClearViewApp {
         // Anything that changes displayed state from another thread must wake it via `repaint`.
         let _ = repaint.set(cc.egui_ctx.clone());
         #[cfg(feature = "tts")]
-        let SpeechParts { speech, focus, hover, key_flags } = parts;
+        let SpeechParts { speech, focus, hover, reader, key_flags } = parts;
         Self {
             state,
             hotkey_failures,
@@ -102,6 +106,8 @@ impl ClearViewApp {
             focus,
             #[cfg(feature = "tts")]
             hover,
+            #[cfg(feature = "tts")]
+            reader,
             #[cfg(feature = "tts")]
             key_flags,
             #[cfg(feature = "tts")]
@@ -384,6 +390,9 @@ impl eframe::App for ClearViewApp {
                                 self.speech.say(cv_core::Utterance::new(cv_core::Kind::Test, TEST_SENTENCE));
                             }
                             if ui.button("Stop").clicked() {
+                                // The reader before speech (ADR 0028).
+                                let now = std::time::Instant::now();
+                                self.reader.command(crate::platform::ReaderCommand::Silence, now);
                                 self.speech.silence();
                             }
                         });
@@ -417,6 +426,11 @@ impl eframe::App for ClearViewApp {
                     #[cfg(feature = "tts")]
                     if s.tts_enabled != before.tts_enabled || s.tts_mouse_echo != before.tts_mouse_echo {
                         self.hover.wake();
+                    }
+                    // Turning speech off ends reading a document (ADR 0028).
+                    #[cfg(feature = "tts")]
+                    if s.tts_enabled != before.tts_enabled {
+                        self.reader.wake();
                     }
                 }
             });

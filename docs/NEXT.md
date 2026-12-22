@@ -1,17 +1,20 @@
 # Next
 
 State: ready
-Item: 12.2c The reader thread in cv-platform-win, cv-tts reporting started, finished and cut off, app wiring, Ctrl+Alt+Shift+R to start, pause and resume.
+Item: 12.3a cv-core: `ReadUnit` and its setting, the actions and bindings, sentence stepping, wording.
 Branch: none
-ADR: 0028 (Accepted 2026-12-21)
-Last approved: B-011, fix/B-011-uia-setup-race, 2026-12-22
+ADR: 0029 (Accepted 2026-12-21)
+Last approved: 12.2c, step/12.2c-reader-thread, 2026-12-22
 Stacking: off
 Integration branch: none
 
 ## Resume
 
-- B-011 approved by your /flow:approve B-011 on 2026-12-22, with no notes. To merge with /flow:merge 144. `create_uia` (caret/mod.rs) holds one static lock over creating the object, its timeouts and one throwaway first call; every thread of the app must get its object there. Examples in crates/cv-platform-win/examples keep their own set-up.
-- 12.2c is already built, on step/12.2c-reader-thread (PR #143, awaiting-approval, not approved); its own NEXT.md has the test results. After #144 is merged: merge master into that branch (docs/NEXT.md and the B-011 entry in docs/BUGS.md will probably conflict), check its reader thread gets its object from `create_uia`, and test it again.
+- 12.2c approved by you in chat on 2026-12-22, with no notes, and merged as PR #143 at your request. Master (B-011) was merged into the branch first and the gate passed; the merged build was not run by hand. B-010 (major, open) still affects reading with a SAPI voice: run /flow:step B-010 yourself to take it before 12.3a.
+- B-011 approved by your /flow:approve B-011 on 2026-12-22, with no notes. Merged as PR #144. `create_uia` (caret/mod.rs) holds one static lock over creating the object, its timeouts and one throwaway first call; every thread of the app must get its object there. Examples in crates/cv-platform-win/examples keep their own set-up.
+- 12.2c built (2026-12-21, ADR 0028). cv-platform-win `reading/` (`spawn_reader(hub, state)`, `ReaderHandle`, `ReaderWaker`, `ReaderCommand::{Toggle, Silence}`), `CoreEvent::ReadingStop`, `SpeechQueue::stop_reading`, the R binding, `SPF_IS_NOT_XML`, `spawn_speech` takes `Arc<EventHub>`, `CV_READ_LOG`. The reader takes hub events before commands and handles them after, so a `CutOff` never overtakes the silence that caused it.
+- Found while building, inside the approved readings: when a start point's paragraph may not be read, reading starts at the point itself; when the cut of a chunk over the cap does not match by Characters, one line is read instead, so nothing is said twice; a single line over 2000 units is cut and its rest is not read.
+- 12.2c plan approved 2026-12-21 with seven readings of ADR 0028: guard walk limit 32; anything on the way up not saying `IsPassword` false is "Password field"; the sentence start is read from the paragraph (else 8 lines back, else the line start when Characters do not match); a resume that does not match goes on from the chunk start; a fourth event `ReadingStop { at, session }` stops the voice without a silence; a UIA error or a position that does not advance stops with a log line only; no retry for the first press in a new browser window (12.6). B-010 is not fixed here: test with a OneCore voice, or fix it first.
 - 12.2b approved by your /flow:approve 12.2b on 2026-12-21, with no notes (PR #142). Before 12.2c, B-010 (major, open) is worth fixing: SAPI's early "finished" would make `ReadingState::Finished` come too soon. It is not marked blocks, so /flow:next names 12.2c; run /flow:step B-010 yourself to take it first.
 - 12.2b built (2026-12-21, ADR 0028), cv-core only; nothing publishes or handles the new events yet, so nothing is audible until 12.2c. events: `ReadingText`, `ReadingState` (`ReadProgress`), `ReadingNote` (`ReadNote`), no text in `Debug` or `describe`. reading.rs: `clean`, `sentences`, `sentence_start`, `Session` (`press`, `silence`, `pause`, `stop`, `open`, `resume`, `chunk`, `gap`, `skipped`, `end`, `progress`, `step`). Queue: `push_reading`, `push_reading_note`, `take_reading_states`. `wording::reading_note`, `Action::ReadToggle`.
 - Readings of ADR 0028 you approved with the plan (2026-12-21): a sentence cut by a chunk's end is held and joined to the next chunk; a sentence is handed out only once it is known whether another follows (one more chunk read), so `last` is right before trailing blank lines; "Part not read" and "End of text" queue in order and never cut reading off, also just before sentence 0; a silence pauses `Session` itself, not only `CutOff`; a pause between two sentences resumes at the next; nothing after the start point says "End of text"; abbreviations match whole words as written, closing quotes after a CJK mark stay with it, 400 is UTF-16 units.
@@ -30,7 +33,7 @@ Integration branch: none
 
 ## Verify
 
-None.
+Nothing waiting.
 
 ## Notes
 

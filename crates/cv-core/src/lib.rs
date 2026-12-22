@@ -313,8 +313,7 @@ pub enum Action {
     /// The next mouse echo mode: Off, Word, Line (ADR 0014 and 0022: Ctrl+Alt+Shift+M, bound in
     /// roadmap 11.4b). The caller announces the new mode.
     CycleMouseEcho,
-    /// Start, pause or resume reading the document (ADR 0014 and 0028: Ctrl+Alt+Shift+R, bound in
-    /// roadmap 12.2c). Changes no `AppState` field: the caller sends it to the reader thread.
+    /// Start, pause or resume reading the document (ADR 0014 and 0028: Ctrl+Alt+Shift+R). Changes no `AppState` field: the caller sends it to the reader thread.
     ReadToggle,
 }
 

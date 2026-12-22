@@ -19,8 +19,8 @@
 
 mod ia2;
 mod ia2_iface;
-mod map;
-mod read;
+pub(crate) mod map;
+pub(crate) mod read;
 mod rest;
 
 use std::{

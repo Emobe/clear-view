@@ -9,6 +9,7 @@
 //! the stop with what you hear; it should end within about 100 ms.
 
 use std::io::BufRead;
+use std::sync::Arc;
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
@@ -57,8 +58,8 @@ fn main() {
         s.tts_volume = args.volume;
         s.tts_rate_neutral = args.rate;
     }
-    let events = EventHub::new();
-    let speech = cv_tts::spawn_speech(state.clone(), &events, || {});
+    let events = Arc::new(EventHub::new());
+    let speech = cv_tts::spawn_speech(state.clone(), events, || {});
     // Let the engines start (the thread makes them on its first pass).
     sleep(Duration::from_millis(500));
 
