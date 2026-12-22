@@ -4,14 +4,6 @@ Recorded with /flow:bug, or by /flow:step when found outside the item being buil
 
 ## Open
 
-### B-013 Reading and stepping speak the bullets of a password field that is a paragraph of its own
-
-Found: 2026-12-22, during 12.3b
-Severity: blocks
-Area: cv-platform-win, the range guard (`hover/map.rs` `range_allowed`, ADR 0024) as used by `reading/read.rs` `guard`
-Repro: a page in Brave with `<p>Before the field.</p><p><input type=password value="(23 characters)"></p>`, speech on, `CV_READ_LOG=1`. Start reading (R) before the field: a chunk of 24 units is allowed and a sentence of 23 characters is spoken. Or step by paragraph onto it: 24 characters. It should say "Part not read". Seen every time, also in the reading that master already has (12.2c).
-Notes: What gets through is one bullet for each character, so the password's length, never its characters; SAPI made no lasting sound of it (finished in about 15 ms), OneCore not tried. Cause, seen with temporary logging: for a range over the field's text and the line break after it, Brave gives the Document as the enclosing element and no children, so the guard has nothing to refuse. Without the line break the enclosing element is the password Edit and the range is refused, which is why steps by sentence and by line refuse it. The first character of the range alone does say `IsPassword` true, so a check there (and at each line, or at the end) could close the hole; that adds to ADR 0024's rule. Mouse echo uses the same guard on words and lines and was not checked for this. Edge not tried.
-
 ### B-014 The range guard allows a password of one character when the range ends at the start of the text after it
 
 Found: 2026-12-22, during B-013
@@ -133,3 +125,13 @@ Repro: SAPI voice, speech on, `CV_TTS_LOG=1`. Move the focus to another control 
 Notes: Likely cause, not proved: SAPI reports the end of the stopped stream late, and stream numbers start again after `SPF_PURGEBEFORESPEAK`, so the late report matches the new utterance's number. `streams.clear()` only helps when the numbers differ.
 Effect, by reading `SpeechQueue`: the queue thinks nothing is speaking. Mouse echo is then not held back by focus speech (seen: the hover utterance was given to the engine about 100 ms later), the next utterance does not stop this one, and a Ctrl press gives no `Stop` (not seen, not tried). For 12.2c it would make `ReadingState::Finished` come too early. Worth fixing before 12.2c.
 Fix: `stop` drops the events SAPI has queued, and an end event counts only after its stream's start event. The likely cause was right: a stream after a stop gets the stopped one's number.
+
+### B-013 Reading and stepping speak the bullets of a password field that is a paragraph of its own
+
+Found: 2026-12-22, during 12.3b
+Fixed: 2026-12-22, on fix/B-013-password-paragraph
+Severity: blocks
+Area: cv-platform-win, the range guard (`hover/map.rs` `range_allowed`, ADR 0024) as used by `reading/read.rs` `guard`
+Repro: a page in Brave with `<p>Before the field.</p><p><input type=password value="(23 characters)"></p>`, speech on, `CV_READ_LOG=1`. Start reading (R) before the field: a chunk of 24 units is allowed and a sentence of 23 characters is spoken. Or step by paragraph onto it: 24 characters. It should say "Part not read". Seen every time, also in the reading that master already has (12.2c).
+Notes: What gets through is one bullet for each character, so the password's length, never its characters; SAPI made no lasting sound of it (finished in about 15 ms), OneCore not tried. Cause, seen with temporary logging: for a range over the field's text and the line break after it, Brave gives the Document as the enclosing element and no children, so the guard has nothing to refuse. Without the line break the enclosing element is the password Edit and the range is refused, which is why steps by sentence and by line refuse it. The first character of the range alone does say `IsPassword` true, so a check there (and at each line, or at the end) could close the hole; that adds to ADR 0024's rule. Mouse echo uses the same guard on words and lines and was not checked for this. Edge not tried.
+Fix: one range guard for mouse echo, reading and steps (`range_guard.rs`, ADR 0031). It checks the range's last character apart from the rest, so the line break no longer hides the field, and refuses a range that a password field under the enclosing element overlaps. What is left of it: B-014.
