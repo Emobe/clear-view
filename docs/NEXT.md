@@ -1,12 +1,20 @@
 # Next
 
-State: awaiting-approval
-Item: 12.5 Highlight the spoken word in the magnified view, with colour and shape settings (ADR 0030).
-Branch: step/12.5-spoken-word-highlight
-ADR: 0030 (Accepted), 0034 for steps (Accepted)
+State: ready
+Item: 12.6a Reading and stepping wait up to 2 s for a browser page that is not ready (ADR 0035).
+Branch: none
+ADR: 0035 (Accepted)
 Last approved: 12.4c, step/12.4c-follow-step, 2026-12-22
-Stacking: off
-Integration branch: none
+Stacking: on
+Integration branch: integration/reading
+
+## Stack (coded, not tested or approved; in order)
+
+- 12.5 Highlight the spoken word: step/12.5-spoken-word-highlight, PR #153 (against master, stays open until approved).
+
+Your decision, 2026-12-22: these are tested together at the end, then approved. No item asks for its own test. Each item's Verify list goes under "Verify" below.
+
+Next: /flow:step 12.6a, then 12.6b (ADR 0036, Accepted). Both start with a check that needs the app or `read_probe` run in Brave and Edge, before any code: 12.6a is not built if no first press says "Nothing to read here", and 12.6b has a stop condition. If a check is not to be run yet, it waits for the full test, and so does its item.
 
 ## Notes
 
@@ -86,6 +94,8 @@ Integration branch: none
 - 11.5 (you) recorded done on 2026-12-21 by your /flow:approve 11.5, with no notes: no feedback written down, and no tag after v0.1.0 found locally or on GitHub. 12.1's ADRs are 0028 to 0030.
 
 ## Verify
+
+### 12.5
 
 Speech on, the magnifier on, a text file in Notepad unless it says otherwise. The controls are in the panel under Speech.
 
