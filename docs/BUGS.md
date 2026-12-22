@@ -46,6 +46,14 @@ Repro: SAPI voice, speech on, `CV_TTS_LOG=1`. Move the focus to another control 
 Notes: Likely cause, not proved: SAPI reports the end of the stopped stream late, and stream numbers start again after `SPF_PURGEBEFORESPEAK`, so the late report matches the new utterance's number. `streams.clear()` only helps when the numbers differ.
 Effect, by reading `SpeechQueue`: the queue thinks nothing is speaking. Mouse echo is then not held back by focus speech (seen: the hover utterance was given to the engine about 100 ms later), the next utterance does not stop this one, and a Ctrl press gives no `Stop` (not seen, not tried). For 12.2c it would make `ReadingState::Finished` come too early. Worth fixing before 12.2c.
 
+### B-012 Mouse echo times out over a text box in a .NET window
+
+Found: 2026-12-22, during B-010
+Severity: minor
+Area: cv-platform-win `hover/read.rs` (not looked into)
+Repro: a WinForms window (pwsh 7, `System.Windows.Forms.TextBox`, multiline) with text, speech on, mouse echo Word, hover delay 100 ms. Move the focus to a button in it, then rest on a word in the box. The log gives `[hover] timed out (word) in pwsh.exe at 370,1008, 533 ms`, and the next rest in the window gives `hung`. Seen 2 of 2.
+Notes: Cause unknown. In the second run a separate UI Automation client had already read the word at that point three times, so a slow first read does not explain it. The reader thread read the same text box in about 4 ms per chunk. Seen only in Claude's test window; no real program has shown it. Not checked on master, but B-010 changes only cv-tts.
+
 ## Fixed
 
 ### B-003 Mouse echo reads text inside a password field in Brave
