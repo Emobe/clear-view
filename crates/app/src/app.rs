@@ -401,8 +401,36 @@ impl eframe::App for ClearViewApp {
                         ui.checkbox(&mut s.tts_read_follow, "Follow the word being read")
                             .on_hover_text(
                                 "While a document is read aloud, the view moves with the voice, and the \
-                                 document scrolls to the word when it is out of view.",
+                                 document scrolls to the word when it is out of view. The document also \
+                                 scrolls while the word is highlighted: to stop that, turn both off.",
                             );
+                        // The mark on that word (ADR 0030).
+                        ui.horizontal(|ui| {
+                            ui.label("Highlight the word being read");
+                            egui::ComboBox::from_id_salt("tts_read_highlight")
+                                .selected_text(s.tts_read_highlight.label())
+                                .show_ui(ui, |ui| {
+                                    for style in cv_core::HighlightStyle::ALL {
+                                        ui.selectable_value(&mut s.tts_read_highlight, style, style.label());
+                                    }
+                                })
+                                .response
+                                .on_hover_text("Marks the word in the magnified view while a document is read aloud.");
+                        });
+                        ui.add_enabled_ui(s.tts_read_highlight != cv_core::HighlightStyle::Off, |ui| {
+                            ui.horizontal(|ui| {
+                                ui.color_edit_button_srgb(&mut s.tts_read_highlight_colour);
+                                ui.label("Highlight colour");
+                            });
+                        });
+                        ui.add_enabled(
+                            s.tts_read_highlight.has_thickness(),
+                            egui::Slider::new(
+                                &mut s.tts_read_highlight_thickness,
+                                cv_core::HIGHLIGHT_THICKNESS_MIN..=cv_core::HIGHLIGHT_THICKNESS_MAX,
+                            )
+                            .text("Highlight thickness (px)"),
+                        );
                     });
 
                     ui.add_space(4.0);
@@ -450,9 +478,13 @@ impl eframe::App for ClearViewApp {
                         self.hover.wake();
                     }
                     // Turning speech off ends reading a document (ADR 0028). Turning following off gives
-                    // the view back to the caret (ADR 0033).
+                    // the view back to the caret (ADR 0033); with the highlight off too, no word is
+                    // looked up.
                     #[cfg(feature = "tts")]
-                    if s.tts_enabled != before.tts_enabled || s.tts_read_follow != before.tts_read_follow {
+                    if s.tts_enabled != before.tts_enabled
+                        || s.tts_read_follow != before.tts_read_follow
+                        || s.tts_read_highlight != before.tts_read_highlight
+                    {
                         self.reader.wake();
                     }
                 }
@@ -495,6 +527,9 @@ fn apply_changes(live: &mut AppState, before: &AppState, after: &AppState) {
         tts_mouse_echo_delay_ms,
         tts_read_unit,
         tts_read_follow,
+        tts_read_highlight,
+        tts_read_highlight_colour,
+        tts_read_highlight_thickness,
     );
     // Not `Copy`, so outside the macro.
     if after.tts_voice != before.tts_voice {
@@ -599,6 +634,20 @@ mod tests {
     fn the_follow_reading_setting_is_copied() {
         let before = AppState::default();
         let after = AppState { tts_read_follow: false, ..before.clone() };
+        let mut live = AppState { enabled: true, ..before.clone() };
+        apply_changes(&mut live, &before, &after);
+        assert_eq!(live, AppState { enabled: true, ..after });
+    }
+
+    #[test]
+    fn the_highlight_settings_are_copied() {
+        let before = AppState::default();
+        let after = AppState {
+            tts_read_highlight: cv_core::HighlightStyle::Block,
+            tts_read_highlight_colour: [1, 2, 3],
+            tts_read_highlight_thickness: 9,
+            ..before.clone()
+        };
         let mut live = AppState { enabled: true, ..before.clone() };
         apply_changes(&mut live, &before, &after);
         assert_eq!(live, AppState { enabled: true, ..after });
