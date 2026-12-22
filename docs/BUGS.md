@@ -12,6 +12,22 @@ Area: cv-platform-win `range_guard.rs` (ADR 0031, Decision steps 1 and 2)
 Repro (by reading Chromium's source; not tried): a page in Brave with `<p><input type=password maxlength=1 value="x">more</p>`, speech on, start reading or step by sentence with the pointer on "more". To find its place the reader measures the text from the paragraph's start to there. That range is one character, so it has no `body` and nothing is searched, and as it ends in "more" its enclosing element is the paragraph, not the field: it is allowed.
 Notes: One bullet is fetched, and used only as a distance; it should not be spoken, because the whole paragraph is refused next. ADR 0031 step 2 says one character is always inside or outside a field, which isn't so for a range that ends at the start of the next text. The same could happen in a row of one-character PIN boxes, which B-013's Verify list covers: if a dot is spoken there, ADR 0031 has to be raised again. Likely fix: search on a range without a `body` too, which changes ADR 0031.
 
+### B-015 Moving the caret can read the text of a password field inside an editable document
+
+Found: 2026-12-22, during B-013
+Severity: normal
+Area: cv-platform-win `focus/caret_text.rs` (ADR 0021), Invariant 9
+Repro (from the code; not tried): a page in Brave with `<div contenteditable>Before <input type=password value="secret"> after</div>`, speech on, speaking on caret moves on. Click in "Before", then move with Down, Home or Ctrl+Right so that the word or line spoken holds the field. It must not speak dots.
+Notes: `element_verdict` checks `IsPassword` of the focused element only, and `unit_text` then calls `GetText` with no range guard. Reading, steps and mouse echo have one (ADR 0031), which says caret speech was not looked at. If a test shows it, the dots give away the length. Likely fix: run `range_guard::guard` before `GetText` here too; that adds to ADR 0021, so it needs an ADR first.
+
+### B-016 Reading may tell a filled password field from an empty one
+
+Found: 2026-12-22, during B-013
+Severity: normal
+Area: cv-platform-win `reading/` and `range_guard.rs` (ADR 0028, 0029, 0031)
+Repro (not tried; it may not happen): B-013's test page in PR #148, speech on. Read with Ctrl+Alt+Shift+R and step by all four units over the "Empty" field and the filled ones, then over the rows of four empty, two filled and four full boxes. A filled field must not sound different from an empty one.
+Notes: Text the guard refuses says "Part not read"; blank text is passed over with nothing said. A filled field is refused. What an empty one gives in Brave is not known: if it is blank text, the two sound different. The owner's rule (2026-12-22): name and role may be spoken, nothing of the value, its length included. Whether a field is filled was added to that in the B-013 plan.
+
 ### B-006 The first mouse echo rest after turning the magnifier on gives nothing
 
 Found: 2026-12-21, during 11.5
