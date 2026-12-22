@@ -5,8 +5,8 @@ Item: 12.5 Highlight the spoken word in the magnified view, with colour and shap
 Branch: none
 ADR: 0030 (Accepted), 0034 for steps (Accepted)
 Last approved: 12.4c, step/12.4c-follow-step, 2026-12-22
-Stacking: off
-Integration branch: none
+Stacking: on
+Integration branch: integration/reading
 
 ## Notes
 
@@ -89,6 +89,7 @@ Nothing waiting.
 
 ## Notes
 
+- Stacking on (your decision, 2026-12-22): from 12.5 on, items are cut from integration/reading and tested together at the end, then approved. The list, order and Verify are in integration/reading's NEXT.md.
 - Stacking was on for the bug fixes of 2026-12-21 (B-001 to B-005, B-006a), tested together on integration/bugs (deleted since); what each run proved is in docs/STATUS.md "Works".
 - 11.4b approved by your /flow:approve 11.4b on 2026-12-21, with no notes. PR #132 not merged yet. What it built: `PointerTarget::Element` gains `password` (ADR 0023); the hover thread (cv-platform-win `hover/`); cv-tts feeds `PointerEcho`; app spawns, wakes and shuts down the hover thread, Ctrl+Alt+Shift+M, the Mouse echo selector and Hover delay slider; B-002 recorded.
 - Claude's run of the Verify list (2026-12-21, at your request, docked top, debug build, `CV_HOVER_LOG=1 CV_TTS_LOG=1`; utterances by character count, not heard): 1 Notepad words spoken, Line gave 85 characters, blank past a line end `none`, the same word right after was read but not spoken. 2 Brave test page: a paragraph word, a link word, the image as "Blue square picture, image" (26). 3 three taskbar buttons as elements. 4 password field "PIN, password edit" (18) before and after typing "secret"; no typed key spoken (`typing in brave.exe: 0 passed, some dropped`). 5 a rest during "Mouse echo, word" was read and not spoken; the nudge spoke it. 6 a fast sweep read nothing. 7 inside the panel and with the pan showing: Notepad words; the settings panel `own`. 9 M cycled Line, Off (nothing read, saved), Word. 10 speech off: no reads; `--no-default-features`: overlay shown, no `[hover]`, `[tts]` or `[focus]` lines. Not run: 8 (admin Notepad needs a UAC prompt), desktop icons, hearing the voice, the panel's look and the slider.
