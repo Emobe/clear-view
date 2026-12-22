@@ -24,6 +24,12 @@
 //!   start instead pulled the view away from a click on the right of a wide box (roadmap 4.8a,
 //!   your choice 2026-10-11). Keyboard focus (Ctrl+L, Tab) with the pointer elsewhere, or while
 //!   on the caret, still moves the view to the box.
+//! - With [`Tracker::set_follow_reading`] on (ADR 0030), a `ReadingWord` moves the view as a caret
+//!   does, except that all of the word must be inside the middle area for the view to hold, and one
+//!   too wide for it shows its start.
+//! - While such words come (ADR 0033), caret and focus events don't move the view: scrolling to the
+//!   word may have caused them. The newest is held, and is handled when reading ends if it came at
+//!   most [`HELD_FRESH`] ago: an arrow key stops reading and moves the caret at once.
 
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
@@ -44,6 +50,12 @@ pub const CARET_MARGIN: f32 = 0.2;
 /// How long a `FocusRect` event that came while the pointer was moving waits for the pointer to
 /// settle. After this the control is no longer what the user just went to.
 pub const PENDING_FOR: Duration = Duration::from_secs(1);
+
+/// Without a word for this long, reading is no longer followed, so a reader that hangs can't stop
+/// caret tracking for good.
+pub const READING_FOR: Duration = Duration::from_secs(10);
+/// How old a caret event held while reading may be to take the view when reading ends.
+pub const HELD_FRESH: Duration = Duration::from_millis(500);
 
 /// True when `CV_TRACK_LOG=1`: the caret thread logs every event it publishes and the magnifier
 /// logs every event it drains and every tracking decision (roadmap 4.8a diagnostic). Read once.
@@ -82,6 +94,35 @@ struct Pending {
     pointer: ScreenPoint,
 }
 
+/// A document is being read and followed (ADR 0033).
+#[derive(Debug)]
+struct Reading {
+    /// The last word's rectangle.
+    word: ScreenRect,
+    /// When it came.
+    last: Instant,
+    /// The newest caret or focus event since reading began, and when it came.
+    held: Option<(CoreEvent, Instant)>,
+}
+
+impl Reading {
+    /// Whether `event` is about the document being read, and not somewhere the user went: the
+    /// rectangle of a whole control with the word in it.
+    fn is_document(&self, event: &CoreEvent) -> bool {
+        let centre = ScreenPoint {
+            x: self.word.left.saturating_add((self.word.width / 2) as i32),
+            y: self.word.top.saturating_add((self.word.height / 2) as i32),
+        };
+        match event {
+            CoreEvent::CaretMoved { rect, source: CaretSource::FocusRect, .. } => rect.contains(centre),
+            CoreEvent::FocusChanged { control: Some(control), .. } => {
+                control.rect.is_some_and(|rect| rect.contains(centre))
+            }
+            _ => false,
+        }
+    }
+}
+
 /// The tracking policy. One per view; call [`update`](Self::update) once per tick.
 #[derive(Debug, Default)]
 pub struct Tracker {
@@ -94,6 +135,10 @@ pub struct Tracker {
     /// Whether a `FocusChanged` moves the view (roadmap 9.9). Set by the caller each tick from
     /// the setting.
     follow_focus: bool,
+    /// Whether a `ReadingWord` moves the view (ADR 0030). Set like `follow_focus`.
+    follow_reading: bool,
+    /// Set from the first `ReadingWord` with a rectangle until one without, or [`READING_FOR`].
+    reading: Option<Reading>,
 }
 
 impl Tracker {
@@ -114,6 +159,9 @@ impl Tracker {
         events: impl IntoIterator<Item = CoreEvent>,
         view: (f32, f32),
     ) -> (f32, f32) {
+        if self.reading.as_ref().is_some_and(|r| now.saturating_duration_since(r.last) > READING_FOR) {
+            self.reading = None;
+        }
         self.observe_pointer(now, pointer);
         if let Mode::Caret { anchor, .. } = self.mode
             && distance(pointer, anchor) > POINTER_RETURN_PX
@@ -137,6 +185,15 @@ impl Tracker {
             self.pending = None;
         }
         self.follow_focus = on;
+    }
+
+    /// Whether the word being read aloud moves the view (ADR 0030). Call it before each
+    /// [`update`](Self::update); turning it off gives the caret back at once.
+    pub fn set_follow_reading(&mut self, on: bool) {
+        if !on {
+            self.reading = None;
+        }
+        self.follow_reading = on;
     }
 
     pub fn following(&self) -> Following {
@@ -194,7 +251,24 @@ impl Tracker {
         }
     }
 
+    /// While reading is followed, keeps a caret or focus event for later instead of handling it.
+    fn hold(&mut self, event: &CoreEvent, now: Instant) -> bool {
+        let Some(reading) = &mut self.reading else { return false };
+        let holds = match event {
+            CoreEvent::CaretMoved { .. } => true,
+            CoreEvent::FocusChanged { control: Some(control), .. } => self.follow_focus && control.rect.is_some(),
+            _ => false,
+        };
+        if holds {
+            reading.held = Some((event.clone(), now));
+        }
+        holds
+    }
+
     fn handle(&mut self, event: &CoreEvent, now: Instant, pointer: ScreenPoint, view: (f32, f32)) {
+        if self.hold(event, now) {
+            return;
+        }
         match event {
             CoreEvent::CaretMoved { rect, source, .. } => {
                 let still = self.pointer_still(now);
@@ -222,7 +296,38 @@ impl Tracker {
             }
             // Hold: the view stays where the caret was until the pointer moves or a caret
             // comes back.
-            CoreEvent::CaretLost { .. } => self.pending = None,
+            CoreEvent::CaretLost { .. } => {
+                self.pending = None;
+                if let Some(reading) = &mut self.reading {
+                    reading.held = None;
+                }
+            }
+            CoreEvent::ReadingWord { rect: Some(rect), .. } if self.follow_reading => {
+                let held = self.reading.take().and_then(|r| r.held);
+                self.reading = Some(Reading { word: *rect, last: now, held });
+                self.pending = None;
+                let still = self.pointer_still(now);
+                self.mode = match self.mode {
+                    Mode::Pointer if still => {
+                        Mode::Caret { anchor: pointer, target: word_target(point(pointer), *rect, view, CARET_MARGIN) }
+                    }
+                    Mode::Pointer => Mode::Pointer,
+                    Mode::Caret { anchor, target } => Mode::Caret {
+                        anchor: if still { pointer } else { anchor },
+                        target: word_target(target, *rect, view, CARET_MARGIN),
+                    },
+                };
+            }
+            // Reading is over. Any session ends it.
+            CoreEvent::ReadingWord { rect: None, .. } => {
+                if let Some(mut reading) = self.reading.take()
+                    && let Some((held, since)) = reading.held.take()
+                    && now.saturating_duration_since(since) <= HELD_FRESH
+                    && !reading.is_document(&held)
+                {
+                    self.handle(&held, now, pointer, view);
+                }
+            }
             // Keyboard focus (roadmap 9.9): the focused control's rectangle, handled like the focus
             // rectangle the caret thread sends for a control with a caret. One too big for the
             // view in both directions is a page or a pane, not something to go to.
@@ -251,6 +356,7 @@ impl Tracker {
             | CoreEvent::ReadingState { .. }
             | CoreEvent::ReadingStop { .. }
             | CoreEvent::ReadingStep { .. }
+            | CoreEvent::ReadingWord { .. }
             | CoreEvent::ReadingNote { .. } => {}
         }
     }
@@ -274,6 +380,25 @@ fn caret_target(
             keep_in_middle(current.0, rect.left as f32 + rect.width as f32 / 2.0, view.0, margin),
             keep_in_middle(current.1, rect.top as f32 + rect.height as f32 / 2.0, view.1, margin),
         ),
+    }
+}
+
+/// Where to centre the view for a word being read, given the current centre.
+fn word_target(current: (f32, f32), rect: ScreenRect, view: (f32, f32), margin: f32) -> (f32, f32) {
+    (
+        keep_span_in_middle(current.0, rect.left, rect.width, view.0, margin),
+        keep_span_in_middle(current.1, rect.top, rect.height, view.1, margin),
+    )
+}
+
+/// One axis: keep the centre while the whole span is inside the middle area, else show it.
+fn keep_span_in_middle(current: f32, start: i32, len: u32, size: f32, margin: f32) -> f32 {
+    let half_middle = (size * (0.5 - margin)).max(0.0);
+    let (start_at, end_at) = (start as f32, start as f32 + len as f32);
+    if start_at >= current - half_middle && end_at <= current + half_middle {
+        current
+    } else {
+        show_span(start, len, size, margin)
     }
 }
 
@@ -1033,5 +1158,235 @@ mod tests {
         let t = rig.tick(300, p(1100, 500), [focus_moved(1500, 480, 80, 24)]);
         assert_eq!(rig.following(), Following::Pointer);
         assert!(approx(t, (1100.0, 500.0)), "{t:?}");
+    }
+
+    // ── Following the word being read (ADR 0030, 0033) ──────────────────────────
+
+    /// A 40x20 word centred on (x, y).
+    fn word(x: i32, y: i32) -> CoreEvent {
+        word_at(x - 20, y - 10, 40)
+    }
+
+    fn word_at(left: i32, top: i32, width: u32) -> CoreEvent {
+        let rect = Some(ScreenRect { left, top, width, height: 20 });
+        CoreEvent::ReadingWord { at: Instant::now(), session: 1, rect }
+    }
+
+    fn no_word() -> CoreEvent {
+        CoreEvent::ReadingWord { at: Instant::now(), session: 1, rect: None }
+    }
+
+    /// The setting is on.
+    fn following_reading() -> Rig {
+        let mut rig = Rig::new();
+        rig.tracker.set_follow_reading(true);
+        rig
+    }
+
+    /// The view is on a word at (1500, 500), the pointer still at (1000, 500).
+    fn on_a_word() -> Rig {
+        let mut rig = following_reading();
+        let t = rig.tick(300, p(1000, 500), [word(1500, 500)]);
+        assert_eq!(rig.following(), Following::Caret);
+        assert!(approx(t, (1500.0, 500.0)), "{t:?}");
+        rig
+    }
+
+    #[test]
+    fn reading_word_takes_the_view_when_the_pointer_is_still() {
+        on_a_word();
+        // Not with the setting off, and nothing is held then either.
+        let mut rig = Rig::new();
+        let t = rig.tick(300, p(1000, 500), [word(1500, 500)]);
+        assert_eq!(rig.following(), Following::Pointer);
+        assert!(approx(t, (1000.0, 500.0)), "{t:?}");
+        assert!(rig.tracker.reading.is_none());
+    }
+
+    #[test]
+    fn reading_word_waits_for_a_moving_pointer() {
+        let mut rig = on_a_word();
+        let t = rig.tick(16, p(1100, 500), [word(1540, 500)]);
+        assert_eq!(rig.following(), Following::Pointer);
+        assert!(approx(t, (1100.0, 500.0)), "{t:?}");
+        // The next word after it has been still takes the view back.
+        rig.tick(300, p(1100, 500), []);
+        assert_eq!(rig.following(), Following::Pointer);
+        let t = rig.tick(16, p(1100, 500), [word(1600, 500)]);
+        assert_eq!(rig.following(), Following::Caret);
+        assert!(approx(t, (1600.0, 500.0)), "{t:?}");
+    }
+
+    #[test]
+    fn reading_word_holds_while_all_of_it_is_in_the_middle() {
+        let mut rig = on_a_word();
+        // The middle area reaches 1576.8. This word ends at 1576.
+        let t = rig.tick(200, p(1000, 500), [word_at(1536, 490, 40)]);
+        assert!(approx(t, (1500.0, 500.0)), "{t:?}");
+        // The centre of this one is inside it, but its end is not.
+        let t = rig.tick(200, p(1000, 500), [word_at(1540, 490, 40)]);
+        assert!(approx(t, (1560.0, 500.0)), "{t:?}");
+    }
+
+    #[test]
+    fn reading_word_wider_than_the_middle_shows_its_start() {
+        let mut rig = on_a_word();
+        let t = rig.tick(200, p(1000, 500), [word_at(1600, 490, 200)]);
+        assert!(approx(t, (1600.0 + 256.0 * 0.3, 500.0)), "{t:?}");
+        // The same word again changes nothing.
+        let again = rig.tick(200, p(1000, 500), [word_at(1600, 490, 200)]);
+        assert!(approx(t, again), "{again:?}");
+    }
+
+    #[test]
+    fn caret_move_while_reading_does_not_take_the_view() {
+        let mut rig = on_a_word();
+        let t = rig.tick(100, p(1000, 500), [caret(300, 900)]);
+        assert!(approx(t, (1500.0, 500.0)), "{t:?}");
+        // Also in the same tick as a word, in either order.
+        let t = rig.tick(100, p(1000, 500), [caret(300, 900), word(1700, 500), caret(300, 800)]);
+        assert!(approx(t, (1700.0, 500.0)), "{t:?}");
+    }
+
+    #[test]
+    fn focus_rect_of_the_document_while_reading_does_not_take_the_view() {
+        let mut rig = on_a_word();
+        let t = rig.tick(100, p(1000, 500), [focus(100, 100, 1800, 900)]);
+        assert!(approx(t, (1500.0, 500.0)), "{t:?}");
+    }
+
+    #[test]
+    fn focus_change_while_reading_is_held_only_with_follow_focus() {
+        let mut rig = on_a_word();
+        rig.tick(100, p(1000, 500), [focus_moved(300, 900, 80, 24)]);
+        assert!(rig.tracker.reading.as_ref().unwrap().held.is_none());
+        let t = rig.tick(100, p(1000, 500), [no_word()]);
+        assert!(approx(t, (1500.0, 500.0)), "{t:?}");
+
+        let mut rig = on_a_word();
+        rig.tracker.set_follow_focus(true);
+        let t = rig.tick(100, p(1000, 500), [focus_moved(300, 900, 80, 24)]);
+        assert!(approx(t, (1500.0, 500.0)), "{t:?}");
+        let t = rig.tick(100, p(1000, 500), [no_word()]);
+        assert!(approx(t, (340.0, 912.0)), "{t:?}");
+    }
+
+    #[test]
+    fn fresh_held_caret_takes_the_view_when_reading_ends() {
+        let mut rig = on_a_word();
+        rig.tick(100, p(1000, 500), [caret(300, 900)]);
+        // The newest one counts.
+        rig.tick(100, p(1000, 500), [caret(300, 920)]);
+        let t = rig.tick(400, p(1000, 500), [no_word()]);
+        assert!(approx(t, (300.0, 920.0)), "{t:?}");
+        // The caret works as always from here on.
+        let t = rig.tick(100, p(1000, 500), [caret(900, 920)]);
+        assert!(approx(t, (900.0, 920.0)), "{t:?}");
+    }
+
+    #[test]
+    fn old_held_caret_is_dropped_when_reading_ends() {
+        let mut rig = on_a_word();
+        rig.tick(100, p(1000, 500), [caret(300, 900)]);
+        let t = rig.tick(501, p(1000, 500), [no_word()]);
+        assert!(approx(t, (1500.0, 500.0)), "{t:?}");
+        assert!(rig.tracker.reading.is_none());
+    }
+
+    #[test]
+    fn held_document_rect_is_dropped_when_reading_ends() {
+        let mut rig = on_a_word();
+        rig.tick(100, p(1000, 500), [focus(100, 100, 1800, 900)]);
+        let t = rig.tick(100, p(1000, 500), [no_word()]);
+        assert!(approx(t, (1500.0, 500.0)), "{t:?}");
+        // As a focus change too.
+        let mut rig = on_a_word();
+        rig.tracker.set_follow_focus(true);
+        rig.tick(100, p(1000, 500), [focus_moved(1400, 400, 200, 200)]);
+        let t = rig.tick(100, p(1000, 500), [no_word()]);
+        assert!(approx(t, (1500.0, 500.0)), "{t:?}");
+        // Another control's rectangle is somewhere the user went.
+        let mut rig = on_a_word();
+        rig.tick(100, p(1000, 500), [focus(300, 890, 80, 20)]);
+        let t = rig.tick(100, p(1000, 500), [no_word()]);
+        assert!(approx(t, (340.0, 900.0)), "{t:?}");
+    }
+
+    #[test]
+    fn held_caret_still_waits_for_the_pointer() {
+        let mut rig = on_a_word();
+        rig.tick(16, p(1100, 500), [caret(300, 900)]);
+        let t = rig.tick(16, p(1100, 500), [no_word()]);
+        assert_eq!(rig.following(), Following::Pointer);
+        assert!(approx(t, (1100.0, 500.0)), "{t:?}");
+    }
+
+    #[test]
+    fn caret_lost_while_reading_drops_the_held_caret() {
+        let mut rig = on_a_word();
+        rig.tick(100, p(1000, 500), [caret(300, 900), lost()]);
+        let t = rig.tick(100, p(1000, 500), [no_word()]);
+        assert!(approx(t, (1500.0, 500.0)), "{t:?}");
+    }
+
+    #[test]
+    fn caret_is_held_while_the_mouse_has_the_view() {
+        let mut rig = on_a_word();
+        rig.tick(16, p(1100, 500), []);
+        assert_eq!(rig.following(), Following::Pointer);
+        // Still for long enough that a caret would take the view.
+        let t = rig.tick(400, p(1100, 500), [caret(300, 900)]);
+        assert_eq!(rig.following(), Following::Pointer);
+        assert!(approx(t, (1100.0, 500.0)), "{t:?}");
+    }
+
+    #[test]
+    fn caret_works_again_after_reading_for_without_a_word() {
+        let mut rig = on_a_word();
+        let ten = READING_FOR.as_millis() as u64;
+        let t = rig.tick(ten, p(1000, 500), [caret(300, 900)]);
+        assert!(approx(t, (1500.0, 500.0)), "{t:?}");
+        // What was held is not released.
+        let t = rig.tick(1, p(1000, 500), []);
+        assert!(approx(t, (1500.0, 500.0)), "{t:?}");
+        let t = rig.tick(1, p(1000, 500), [caret(300, 900)]);
+        assert!(approx(t, (300.0, 900.0)), "{t:?}");
+    }
+
+    #[test]
+    fn turning_follow_reading_off_gives_the_caret_back() {
+        let mut rig = on_a_word();
+        rig.tick(100, p(1000, 500), [caret(300, 900)]);
+        rig.tracker.set_follow_reading(false);
+        let t = rig.tick(16, p(1000, 500), []);
+        assert!(approx(t, (1500.0, 500.0)), "{t:?}");
+        let t = rig.tick(16, p(1000, 500), [caret(300, 900)]);
+        assert!(approx(t, (300.0, 900.0)), "{t:?}");
+    }
+
+    #[test]
+    fn without_reading_words_the_tracker_is_unchanged() {
+        let mut on = following_reading();
+        let mut off = Rig::new();
+        for rig in [&mut on, &mut off] {
+            rig.tracker.set_follow_focus(true);
+        }
+        let steps: Vec<(u64, ScreenPoint, Vec<CoreEvent>)> = vec![
+            (300, p(1000, 500), vec![caret(1500, 500)]),
+            (16, p(1000, 500), vec![caret(1560, 500)]),
+            (16, p(1000, 500), vec![focus(100, 100, 1800, 900)]),
+            (16, p(1000, 500), vec![lost()]),
+            (16, p(1100, 500), vec![focus(1500, 480, 80, 24)]),
+            (100, p(1100, 500), vec![]),
+            (200, p(1100, 500), vec![no_word()]),
+            (300, p(1100, 500), vec![focus_moved(300, 900, 80, 24)]),
+            (16, p(1200, 500), vec![caret(700, 700)]),
+            (300, p(1200, 500), vec![caret(700, 700), lost()]),
+        ];
+        for (i, (ms, pointer, events)) in steps.into_iter().enumerate() {
+            let a = on.tick(ms, pointer, events.clone());
+            let b = off.tick(ms, pointer, events);
+            assert_eq!((a, on.following()), (b, off.following()), "step {i}");
+        }
     }
 }

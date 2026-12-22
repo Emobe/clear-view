@@ -460,6 +460,7 @@ pub fn utterances_for(event: &CoreEvent, settings: &SpeechSettings) -> Vec<Utter
         CoreEvent::ReadingText { .. }
         | CoreEvent::ReadingState { .. }
         | CoreEvent::ReadingStop { .. }
+        | CoreEvent::ReadingWord { .. }
         | CoreEvent::ReadingNote { .. } => Vec::new(),
     }
 }
@@ -1344,6 +1345,16 @@ mod tests {
             CoreEvent::ReadingState { at, session: 1, state: CutOff },
             CoreEvent::ReadingNote { at, note: ReadNote::End },
         ] {
+            assert!(utterances_for(&event, &settings).is_empty(), "{event:?}");
+        }
+    }
+
+    #[test]
+    fn reading_word_says_nothing() {
+        let settings = SpeechSettings { enabled: true, verbosity: Verbosity::Normal, caret_echo: true };
+        let rect = crate::ScreenRect { left: 5, top: 10, width: 40, height: 20 };
+        for rect in [Some(rect), None] {
+            let event = CoreEvent::ReadingWord { at: Instant::now(), session: 1, rect };
             assert!(utterances_for(&event, &settings).is_empty(), "{event:?}");
         }
     }

@@ -114,6 +114,15 @@ pub enum CoreEvent {
         /// As read; `wording::step_text` cleans and cuts it.
         text: HiddenText,
     },
+    /// Where the word being spoken is on the screen, from the reader thread (ADR 0030). Its own
+    /// event and not a `CaretMoved`, which would clear typing echo's word.
+    ReadingWord {
+        at: Instant,
+        session: u32,
+        /// `None`: no word is followed any more. Reading paused, stopped or ended, following was
+        /// switched off, or another window is in front.
+        rect: Option<ScreenRect>,
+    },
     /// Something reading has to say that is not text of the document (ADR 0028).
     ReadingNote { at: Instant, note: ReadNote },
 }
@@ -242,6 +251,7 @@ impl CoreEvent {
             | Self::ReadingState { at, .. }
             | Self::ReadingStop { at, .. }
             | Self::ReadingStep { at, .. }
+            | Self::ReadingWord { at, .. }
             | Self::ReadingNote { at, .. } => *at,
         }
     }
@@ -295,6 +305,10 @@ impl CoreEvent {
             Self::ReadingStep { app, session, unit, .. } => {
                 format!("reading session {session} step by {} in {}", unit.label().to_lowercase(), app.exe)
             }
+            Self::ReadingWord { session, rect, .. } => match rect {
+                Some(rect) => format!("reading session {session} word at {rect}"),
+                None => format!("reading session {session} no word"),
+            },
             Self::ReadingNote { note, .. } => format!("reading note {note:?}"),
         }
     }
@@ -685,6 +699,13 @@ mod tests {
         let note = CoreEvent::ReadingNote { at, note: ReadNote::Skipped };
         assert_eq!(note.at(), at);
         assert_eq!(note.describe(), "reading note Skipped");
+
+        let rect = Some(ScreenRect { left: 5, top: 10, width: 40, height: 20 });
+        let word = CoreEvent::ReadingWord { at, session: 4, rect };
+        assert_eq!(word.at(), at);
+        assert_eq!(word.describe(), "reading session 4 word at (5, 10) 40x20");
+        let none = CoreEvent::ReadingWord { at, session: 4, rect: None };
+        assert_eq!(none.describe(), "reading session 4 no word");
     }
 
     #[test]
