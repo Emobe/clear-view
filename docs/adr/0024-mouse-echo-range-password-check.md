@@ -1,6 +1,6 @@
 # 0024: Mouse echo checks the range for password fields
 
-Status: Accepted
+Status: Accepted; partly superseded by 0031 (Decision step 3, the range's children; the `children` and `too_many` facts and the rule on them in step 4; the children in step 5's pick order: the guard now searches the enclosing element for password fields that overlap the range). Everything else here stands.
 Date: 2026-12-21
 Item: B-003 (docs/BUGS.md)
 Supersedes: in part 0022 (read step 4: "`value_allowed` passes on both it and the element under the point" as the whole check) and 0023's "0022 step 4 is unchanged"
