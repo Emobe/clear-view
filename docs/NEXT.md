@@ -1,9 +1,9 @@
 # Next
 
-State: awaiting-approval
-Item: 12.6a Reading and stepping wait up to 2 s for a browser page that is not ready (ADR 0035).
-Branch: step/12.6a-browser-not-ready
-ADR: 0035 (Accepted)
+State: ready
+Item: 12.6b Reading starts at the visible part of a scrolled web page (ADR 0036).
+Branch: none
+ADR: 0036 (Accepted)
 Last approved: 12.4c, step/12.4c-follow-step, 2026-12-22
 Stacking: on
 Integration branch: integration/reading
@@ -11,7 +11,7 @@ Integration branch: integration/reading
 ## Stack (coded, not tested or approved; in order)
 
 - 12.5 Highlight the spoken word: step/12.5-spoken-word-highlight, PR #153 (against master, stays open until approved).
-- 12.6a Wait for a browser page that is not ready: step/12.6a-browser-not-ready, merged into integration/reading. Built before its first check.
+- 12.6a Wait for a browser page that is not ready: step/12.6a-browser-not-ready, PR #155 (against master, stays open until approved). Built before its first check.
 
 Your decision, 2026-12-22: these are tested together at the end, then approved. No item asks for its own test. Nothing is merged to master before that test, so master's NEXT.md still says Stacking: off; this file is the true one, and new branches are cut from integration/reading. Each item's Verify list goes under "Verify" below.
 
