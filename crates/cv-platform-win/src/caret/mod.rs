@@ -15,7 +15,7 @@ mod tracker;
 
 use std::{
     cell::Cell,
-    sync::{Arc, mpsc},
+    sync::{Arc, Mutex, PoisonError, mpsc},
     thread::{self, JoinHandle},
     time::{Duration, Instant},
 };
@@ -148,9 +148,17 @@ fn run(hub: &EventHub, ready: mpsc::Sender<u32>) {
     }
 }
 
-/// A UI Automation object with both timeouts at `UIA_TIMEOUT_MS`. `tag` names the thread in the
+/// Held while a UI Automation object is made and used for the first time. The first call on a new
+/// object fails with E_FAIL while another thread makes the first call on its own (B-011, measured;
+/// Microsoft's docs don't mention it). Calls that overlap after that are fine.
+static UIA_SET_UP: Mutex<()> = Mutex::new(());
+
+/// A UI Automation object with both timeouts at `UIA_TIMEOUT_MS`, ready to use while other threads
+/// make theirs. Every thread of the app must get its object here. `tag` names the thread in the
 /// log lines; `consequence` says what is off when UI Automation is unavailable.
 pub(crate) fn create_uia(tag: &str, consequence: &str) -> Option<IUIAutomation> {
+    // The lock guards no data, so a thread that panicked while holding it left nothing broken.
+    let _set_up = UIA_SET_UP.lock().unwrap_or_else(PoisonError::into_inner);
     let uia: IUIAutomation =
         match unsafe { CoCreateInstance(&CUIAutomation8, None, CLSCTX_INPROC_SERVER) } {
             Ok(uia) => uia,
@@ -173,6 +181,10 @@ pub(crate) fn create_uia(tag: &str, consequence: &str) -> Option<IUIAutomation> 
             );
         },
         Err(e) => eprintln!("[{tag}] IUIAutomation2 unavailable ({e}); UIA timeouts stay 2 s and 20 s"),
+    }
+    // The first call, made only to have it over while the lock is held. It asks no other process.
+    if let Err(e) = unsafe { uia.CreateCacheRequest() } {
+        eprintln!("[{tag}] first UI Automation call failed: {e}");
     }
     Some(uia)
 }
@@ -293,5 +305,43 @@ fn read_once(
             eprintln!("[caret] published {}", event.describe());
         }
         hub.publish(event);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Barrier;
+
+    use super::*;
+
+    /// B-011: without the lock in `create_uia`, most of these first calls fail.
+    #[test]
+    fn uia_objects_made_at_the_same_time_all_work() {
+        const THREADS: usize = 4;
+        for round in 0..5 {
+            let together = Arc::new(Barrier::new(THREADS));
+            let threads: Vec<_> = (0..THREADS)
+                .map(|_| {
+                    let together = together.clone();
+                    thread::spawn(move || {
+                        let com = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.ok();
+                        together.wait();
+                        // The object is dropped here, before CoUninitialize.
+                        let result = create_uia("test", "test off")
+                            .ok_or_else(|| "no object".to_string())
+                            .and_then(|uia| {
+                                unsafe { uia.CreateCacheRequest() }.map(drop).map_err(|e| e.to_string())
+                            });
+                        if com.is_ok() {
+                            unsafe { CoUninitialize() };
+                        }
+                        result
+                    })
+                })
+                .collect();
+            for thread in threads {
+                assert_eq!(thread.join().unwrap(), Ok(()), "round {round}");
+            }
+        }
     }
 }
