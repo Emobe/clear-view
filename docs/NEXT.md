@@ -1,7 +1,7 @@
 # Next
 
-State: blocked-on-adr
-Item: B-015 Moving the caret can read the text of a password field inside an editable document
+State: in-progress
+Item: B-015 Moving the caret can read the text of a password field inside an editable document, with B-014 The range guard allows a password of one character
 Branch: fix/B-015-caret-range-guard
 ADR: 0037 (Accepted, B-014), 0038 (Accepted, B-015)
 Last approved: 12.4c, step/12.4c-follow-step, 2026-12-22
