@@ -16,7 +16,9 @@
 //! `ValueIsReadOnly`, the Text patterns), its caret range (`TextPattern2.GetCaretRange`, else the
 //! first `TextPattern.GetSelection` range), and the character, word and line at the caret
 //! (`ExpandToEnclosingUnit` on a copy collapsed to its start, one capped `GetText` each). Text is
-//! printed only when that same element says `IsPassword` false; "can't tell" withholds it.
+//! printed only when that same element says `IsPassword` false; "can't tell" withholds it. The app
+//! also cuts the range to the focused element and runs the range guard (ADR 0038); this probe does
+//! not, so it can print the bullets of a password field in or next to the focused one.
 //! A `[key]` line follows each press of a navigation key (arrows, Home, End, Page Up, Page Down,
 //! seen with `GetAsyncKeyState`; no other key is looked at): where the caret was at the press, at
 //! 100 ms (`HOLD`) and at 300 ms, whether it had moved by 100 ms and stayed put after, and the text

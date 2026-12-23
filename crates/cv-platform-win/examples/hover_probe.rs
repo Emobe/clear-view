@@ -17,11 +17,11 @@
 //!   collapsed to its start, one capped `GetText` each). Each unit says `hit yes` only when one of
 //!   its bounding rectangles contains the pointer: over blank space `RangeFromPoint` still gives
 //!   the nearest text.
-//! - `guard`: the range guard of ADR 0031, run on each unit's range as the hover thread runs it
+//! - `guard`: the range guard of ADR 0031 and 0037, run on each unit's range as the hover thread runs it
 //!   on the word or line: for the range's last character (`last`) and the rest of it (`body`) the
 //!   enclosing element's control type, `IsPassword` of each element of the chain up to the Text
 //!   element and whether it reached it; then the password fields under the body's enclosing
-//!   element, whether each overlaps the range, and the search's ms; allowed or refused, and ms.
+//!   element (the last character's when there is no body), whether each overlaps the range, and the search's ms; allowed or refused, and ms.
 //!   A unit's text is printed only when its guard allows it.
 //! - `value`: the Value pattern's value of the element under the pointer, then `value echo yes` or
 //!   `value echo no (...)`: whether the hover thread would speak that value (ADR 0026).
@@ -749,7 +749,7 @@ mod probe {
         }
     }
 
-    /// The range guard of ADR 0031, as the hover thread runs it (src/range_guard.rs `guard`). Any
+    /// The range guard of ADR 0031 and 0037, as the hover thread runs it (src/range_guard.rs `guard`). Any
     /// failed call is an error here, which the caller prints as refused.
     fn guard(
         reader: &Reader,
@@ -784,15 +784,18 @@ mod probe {
         }
 
         let (chain, enclosing) = walk_up(reader, &last, holder)?;
-        seen.facts.last = chain;
         seen.last_in = enclosing.as_ref().map_or("?".into(), cached_type);
-        if !has_body {
-            return Ok(seen);
+        // With no body, the last character's enclosing element is searched (ADR 0037).
+        let mut clean = chain.clean();
+        let mut enclosing = enclosing;
+        seen.facts.last = chain;
+        if has_body {
+            let (chain, around) = walk_up(reader, &body, holder)?;
+            clean = chain.clean();
+            seen.facts.body = Some(chain);
+            seen.body_in = around.as_ref().map_or("?".into(), cached_type);
+            enclosing = around;
         }
-        let (chain, enclosing) = walk_up(reader, &body, holder)?;
-        let clean = chain.clean();
-        seen.facts.body = Some(chain);
-        seen.body_in = enclosing.as_ref().map_or("?".into(), cached_type);
         let Some(enclosing) = enclosing.filter(|_| clean) else {
             return Ok(seen);
         };

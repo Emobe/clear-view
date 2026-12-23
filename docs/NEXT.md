@@ -1,9 +1,9 @@
 # Next
 
-State: ready
-Item: B-015 Moving the caret can read the text of a password field inside an editable document
-Branch: none
-ADR: needed first (adds to ADR 0021): /flow:adr B-015
+State: awaiting-approval
+Item: B-015 Moving the caret can read the text of a password field inside an editable document, with B-014 The range guard allows a password of one character
+Branch: fix/B-015-caret-range-guard
+ADR: 0037 (Accepted, B-014), 0038 (Accepted, B-015)
 Last approved: 12.4c, step/12.4c-follow-step, 2026-12-22
 Stacking: on
 Integration branch: integration/reading
@@ -14,15 +14,17 @@ Integration branch: integration/reading
 - 12.6a Wait for a browser page that is not ready: step/12.6a-browser-not-ready, PR #155 (against master, stays open until approved). Built before its first check.
 - 12.6b Reading starts at the visible part of a scrolled web page: step/12.6b-page-start, PR #156 (against master, stays open until approved). Built before its measurements.
 - B-017 Reading stops without a word at a password field in Brave: fix/B-017-reading-past-password, PR #157 (against master, stays open until approved). Cause from Chromium's source, not seen in a run.
+- B-015 Moving the caret can read the text of a password field, with B-014 the range guard and one-character ranges: fix/B-015-caret-range-guard, PR #158 (against master, stays open until approved). From Chromium's source, not seen in a run.
 
 Your decision, 2026-12-22: these are tested together at the end, then approved. No item asks for its own test. Nothing is merged to master before that test, so master's NEXT.md still says Stacking: off; this file is the true one, and new branches are cut from integration/reading. Each item's Verify list goes under "Verify" below.
 
-Next: keep stacking; you are not testing yet (2026-12-23). Suggested order from the open bugs: /flow:adr B-015 (caret speech has no range guard; B-014 can go in the same ADR), then /flow:step for it, then /flow:step B-009 (the test that frees a string twice). B-018 needs an ADR too. B-006, B-007, B-012 and B-016 need a run first, so they wait for the full test.
+Next: keep stacking until you say otherwise. /flow:step B-009 (the test that frees a string twice; no ADR needed) is next. B-018 needs an ADR first (/flow:adr B-018). B-006, B-007, B-012 and B-016 need a run first, so they wait for the full test.
 
-When you say so: the full test on integration/reading, with the Verify lists of 12.5, 12.6a, 12.6b, B-017 and whatever is stacked after it. Then /flow:approve each item, or /flow:step with the item and what is wrong. After that 12.7 (you), the tester build.
+When you say so: the full test on integration/reading, with the Verify lists of 12.5, 12.6a, 12.6b, B-017, B-015 with B-014, and whatever is stacked after it. Then /flow:approve each item, or /flow:step with the item and what is wrong. After that 12.7 (you), the tester build.
 
 ## Notes
 
+- ADR 0037 and 0038 proposed on 2026-12-23, from the code, Microsoft's docs and Chromium's source; nothing was run. Two files because they are two decisions: 0037 closes B-014 in the shared guard, 0038 keeps caret speech inside the focused field and runs that guard. Found while writing: (1) B-015 is wider than recorded: End in a text box with a password box straight after it can speak the password's first bullet, with no editable document needed; (2) B-015's own repro needs `role="textbox"` on the `<div contenteditable>`, because Chromium calls a plain one a Group, which caret speech skips; (3) the guard alone would make End at the end of a Brave text box silent instead of "blank", so 0038 trims the range first. Yours to decide in 0038: a refused line is silent (recommended) or says "Part not read". If 0037 is accepted, 0031's Status line needs "partly superseded by 0037", which is yours to change or ask for.
 - 12.6b plan approved in chat on 2026-12-22, **built before its measurements** (your decision; ADR 0036 puts `read_probe` first). The probe and the feature are separate commits: if ADR 0036's stop condition fires, only the feature comes out. Five readings: (1) the pure rules are in `reading/page.rs`, not map.rs, so `read_probe` shares them by `#[path]`; (2) at 0% the log says `top` and the session line says `Page`; (3) a failed rectangle call skips the point and is not weak; (4) when the 150 ms run out, a weak place already found is used; (5) the probe measures all 7 points and times the search as the app would run it.
 - 12.6a plan approved in chat on 2026-12-22, **built before its first check** (your decision: all checks wait for the full test; ADR 0035 puts the check before the code). If the check finds that no first press needs the wait, the code comes out again. Five readings of ADR 0035: (1) a call that fails without timing out during the wait ends it with "Nothing to read here"; (2) no foreground window counts as another window; (3) the first try always runs, however old the key press, and the 2 s limits only later ones; (4) one foreground reading serves both the window comparison and the search; (5) a focused Document without a Text pattern still says "Nothing to read here" at once. An empty web document said "End of text" and now says "Nothing to read here" after 2 s, by ADR 0035.
 - 12.5 plan approved in chat on 2026-12-22, with six readings of ADR 0030 and 0034: (1) words are looked up and the document scrolls while follow or the highlight is on, so follow off alone no longer stops scrolling; (2) after a scroll in a browser the mark can sit on the wrong text for about a word, or longer in a paragraph taller than the window, because sending "no word" would release the caret events ADR 0033 holds; (3) the mark goes after `READING_FOR` (10 s) without a new word; (4) the underline is just below the word's rectangle; (5) thickness does nothing for Block; (6) switching the magnifier off drops the mark, and it comes back with the next word.
@@ -35,6 +37,7 @@ When you say so: the full test on integration/reading, with the Verify lists of 
 
 ## Resume
 
+- B-015 and B-014 built (2026-12-23, ADR 0038 and 0037), gate passed, with `cargo build -p app --no-default-features`; the app was not run, so neither the holes nor the fixes are seen in a browser. Plan approved in chat on 2026-12-23, with four readings: (1) timeouts are judged per call, not from the read's start; (2) a guard call that fails without timing out is a refusal, "may hold a password"; (3) `caret_probe` gets only a header note; (4) one branch, two approvals: /flow:approve B-014 B-015. Guard: `range_allowed` asks for the search in every case, `guard` searches under the last character's enclosing element when there is no body; both probes too. Caret: `CaretTools`, `fit`, `fit_to_document`, `guarded_text` in focus/caret_text.rs, outcomes `Outside` and `Refused`. If 0038's stop condition fires (a place that spoke before is silent), look at the `[focus] caret` line first: "outside the field" points to `DocumentRange`, "may hold a password" to the enclosing element or the runtime id.
 - B-017 built (2026-12-22, ADR 0028), gate passed, with `cargo build -p app --no-default-features`; the app was not run, so the cause (from Chromium's source) and the fix are not proved in a browser. Plan approved in chat on 2026-12-22, with one reading of ADR 0028: "line by line" takes the next line when the line at the position does not advance. cv-platform-win `reading/`: `LineBy`, `next_line` (map.rs), `line_from` (read.rs); cv-core `Session::fail`. If reading still stops there, the log now says which: `the chunk by … did not advance`, or only `ended: a call …`. `read_probe` has its own copy of the chunk loop, not changed. B-014 stays open.
 - 12.6b built (2026-12-22, ADR 0036), gate passed, with `cargo build -p app --no-default-features`; neither the app nor the probe was run, so nothing is known yet about a scrolled page (Verify 12.6b, 1). `reading/page.rs`: `scrolled`, `visible_box`, `page_points`, `on_screen`, `search`, `page_line`; read.rs: `page_start`, `scroll_percent`, `page_box`, `at_page_point`; `Reader::start` takes the foreground window; hover/read.rs gains `screen_rect`. `read_probe`: the `page` lines and `--page`. To take the feature out again: revert the commit "feat(read): start at the visible part of a scrolled web page"; the probe keeps page.rs.
 - 12.6a built (2026-12-22, ADR 0035), gate passed, with `cargo build -p app --no-default-features`; the app was not run, and the first check is still to do (Verify 12.6a, 1). cv-platform-win `reading/`: `not_ready`, `wait_step`, `wait_line` (map.rs), `Found::NotReady`, `is_empty` (read.rs), `Missed`, `Waiting`, `Want`, `wait`, `try_again`, `missed`, `cancel_wait`, `step_in` (mod.rs); `focus::dialog::window_class` is `pub(crate)`. The window is compared once more before giving up, so a switch in the last 100 ms is silent. To take it out again: revert its merge into integration/reading.
@@ -157,6 +160,19 @@ Speech on, `CV_READ_LOG=1`, the pointer on the first paragraph, Ctrl+Alt+Shift+R
 5. Notepad and a Wikipedia article: read as before.
 6. Speech off: the magnifier looks and behaves as before.
 7. `cargo run -p app --no-default-features`: the same as 6.
+
+### B-015 and B-014
+
+Speech and "Speak caret moves" on, `CV_FOCUS_LOG=1`, in Brave and in Edge unless it says otherwise.
+
+1. `<input value="abc"><input type=password value="secret">` with nothing between them, then the two swapped: End, Home and the arrows in the text box. Never a bullet; "blank" at the end of the text box.
+2. `<div contenteditable role="textbox">Before <input type=password value="secret"> after</div>`: Down, Home, Ctrl+Right and Right across the field. No bullet, and "Before" by word is still spoken. The same with an empty field: no difference.
+3. `<span contenteditable role="textbox">some text</span><input type=password value="secret">` on one line: only the span's text.
+4. `<p><input type=password maxlength=1 value="x">more</p>`, and a row of four one-character password boxes: Ctrl+Alt+Shift+R with the pointer on "more", all four step units, mouse echo Word and Line. No bullet is spoken; `CV_READ_LOG=1` shows no length for what is refused.
+5. As before: Notepad (characters, words, lines, an empty line, the end of the text), Brave's address bar and a multi-line text box, Explorer's address bar, Settings search. **Stop condition of ADR 0038:** nothing that spoke is silent now, and the median ms on the `[focus] caret` lines is under 20 in Notepad and 30 in Brave.
+6. Wikipedia and Notepad: read, stepped and hovered as before, blank lines and one-letter words included. **Stop condition of ADR 0037:** nothing newly refused, no search times out, one-character ranges take under 30 ms (median; `hover_probe` and `read_probe` print the search's ms).
+7. Speech off: the magnifier looks and behaves as before.
+8. `cargo run -p app --no-default-features`: the same as 7.
 
 ## Notes
 
