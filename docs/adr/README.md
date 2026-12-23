@@ -71,3 +71,5 @@ What gets easier, what gets harder, what to revisit and when.
 - 0034 The view and the mark follow a step (Accepted; supersedes in part 0029: how `ReadingStep` reaches the queue; and 0030: OneCore's words for `Kind::Reading` only)
 - 0035 The first read press in a new browser window (Accepted; supersedes in part 0028: "Anything else is `Nothing`", for a browser page that is not ready)
 - 0036 Where reading starts on a scrolled web page (Accepted; supersedes in part 0028: the list of start points)
+- 0037 The range guard also searches around a single character (Proposed; would supersede in part 0031: step 2's "No search" for one character)
+- 0038 Caret speech stays inside the focused field and runs the range guard (Proposed; extends 0021 and 0031, supersedes nothing)

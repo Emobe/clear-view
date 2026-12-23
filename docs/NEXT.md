@@ -1,9 +1,9 @@
 # Next
 
-State: ready
+State: blocked-on-adr
 Item: B-015 Moving the caret can read the text of a password field inside an editable document
-Branch: none
-ADR: needed first (adds to ADR 0021): /flow:adr B-015
+Branch: fix/B-015-caret-range-guard
+ADR: 0037 (Proposed, B-014), 0038 (Proposed, B-015)
 Last approved: 12.4c, step/12.4c-follow-step, 2026-12-22
 Stacking: on
 Integration branch: integration/reading
@@ -17,12 +17,13 @@ Integration branch: integration/reading
 
 Your decision, 2026-12-22: these are tested together at the end, then approved. No item asks for its own test. Nothing is merged to master before that test, so master's NEXT.md still says Stacking: off; this file is the true one, and new branches are cut from integration/reading. Each item's Verify list goes under "Verify" below.
 
-Next: keep stacking; you are not testing yet (2026-12-23). Suggested order from the open bugs: /flow:adr B-015 (caret speech has no range guard; B-014 can go in the same ADR), then /flow:step for it, then /flow:step B-009 (the test that frees a string twice). B-018 needs an ADR too. B-006, B-007, B-012 and B-016 need a run first, so they wait for the full test.
+Next: review ADR 0037 and 0038 on fix/B-015-caret-range-guard, then /flow:approve 0037 0038 (or set Status: Rejected yourself). Then /flow:step B-015, which builds both: B-014 first (the shared guard), then B-015 (caret speech), as separate commits on this branch. You are not testing yet (2026-12-23), so keep stacking. After it: /flow:step B-009 (the test that frees a string twice). B-018 needs an ADR too. B-006, B-007, B-012 and B-016 need a run first, so they wait for the full test.
 
 When you say so: the full test on integration/reading, with the Verify lists of 12.5, 12.6a, 12.6b, B-017 and whatever is stacked after it. Then /flow:approve each item, or /flow:step with the item and what is wrong. After that 12.7 (you), the tester build.
 
 ## Notes
 
+- ADR 0037 and 0038 proposed on 2026-12-23, from the code, Microsoft's docs and Chromium's source; nothing was run. Two files because they are two decisions: 0037 closes B-014 in the shared guard, 0038 keeps caret speech inside the focused field and runs that guard. Found while writing: (1) B-015 is wider than recorded: End in a text box with a password box straight after it can speak the password's first bullet, with no editable document needed; (2) B-015's own repro needs `role="textbox"` on the `<div contenteditable>`, because Chromium calls a plain one a Group, which caret speech skips; (3) the guard alone would make End at the end of a Brave text box silent instead of "blank", so 0038 trims the range first. Yours to decide in 0038: a refused line is silent (recommended) or says "Part not read". If 0037 is accepted, 0031's Status line needs "partly superseded by 0037", which is yours to change or ask for.
 - 12.6b plan approved in chat on 2026-12-22, **built before its measurements** (your decision; ADR 0036 puts `read_probe` first). The probe and the feature are separate commits: if ADR 0036's stop condition fires, only the feature comes out. Five readings: (1) the pure rules are in `reading/page.rs`, not map.rs, so `read_probe` shares them by `#[path]`; (2) at 0% the log says `top` and the session line says `Page`; (3) a failed rectangle call skips the point and is not weak; (4) when the 150 ms run out, a weak place already found is used; (5) the probe measures all 7 points and times the search as the app would run it.
 - 12.6a plan approved in chat on 2026-12-22, **built before its first check** (your decision: all checks wait for the full test; ADR 0035 puts the check before the code). If the check finds that no first press needs the wait, the code comes out again. Five readings of ADR 0035: (1) a call that fails without timing out during the wait ends it with "Nothing to read here"; (2) no foreground window counts as another window; (3) the first try always runs, however old the key press, and the 2 s limits only later ones; (4) one foreground reading serves both the window comparison and the search; (5) a focused Document without a Text pattern still says "Nothing to read here" at once. An empty web document said "End of text" and now says "Nothing to read here" after 2 s, by ADR 0035.
 - 12.5 plan approved in chat on 2026-12-22, with six readings of ADR 0030 and 0034: (1) words are looked up and the document scrolls while follow or the highlight is on, so follow off alone no longer stops scrolling; (2) after a scroll in a browser the mark can sit on the wrong text for about a word, or longer in a paragraph taller than the window, because sending "no word" would release the caret events ADR 0033 holds; (3) the mark goes after `READING_FOR` (10 s) without a new word; (4) the underline is just below the word's rectangle; (5) thickness does nothing for Block; (6) switching the magnifier off drops the mark, and it comes back with the next word.
