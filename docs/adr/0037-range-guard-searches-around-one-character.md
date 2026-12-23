@@ -1,6 +1,6 @@
 # 0037: The range guard also searches around a single character
 
-Status: Proposed
+Status: Accepted
 Date: 2026-12-23
 Item: B-014 (docs/BUGS.md), built together with B-015
 Supersedes: in part 0031 (Decision step 2, "No search: one character lies either inside a field ... or outside every field"; and `range_allowed` asking for a search only when there is a `body`)

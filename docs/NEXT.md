@@ -3,7 +3,7 @@
 State: blocked-on-adr
 Item: B-015 Moving the caret can read the text of a password field inside an editable document
 Branch: fix/B-015-caret-range-guard
-ADR: 0037 (Proposed, B-014), 0038 (Proposed, B-015)
+ADR: 0037 (Accepted, B-014), 0038 (Accepted, B-015)
 Last approved: 12.4c, step/12.4c-follow-step, 2026-12-22
 Stacking: on
 Integration branch: integration/reading
@@ -17,7 +17,7 @@ Integration branch: integration/reading
 
 Your decision, 2026-12-22: these are tested together at the end, then approved. No item asks for its own test. Nothing is merged to master before that test, so master's NEXT.md still says Stacking: off; this file is the true one, and new branches are cut from integration/reading. Each item's Verify list goes under "Verify" below.
 
-Next: review ADR 0037 and 0038 on fix/B-015-caret-range-guard, then /flow:approve 0037 0038 (or set Status: Rejected yourself). Then /flow:step B-015, which builds both: B-014 first (the shared guard), then B-015 (caret speech), as separate commits on this branch. You are not testing yet (2026-12-23), so keep stacking. After it: /flow:step B-009 (the test that frees a string twice). B-018 needs an ADR too. B-006, B-007, B-012 and B-016 need a run first, so they wait for the full test.
+Next: ADR 0037 and 0038 accepted by your /flow:approve on 2026-12-23, with no notes. Now /flow:step B-015, which builds both: B-014 first (the shared guard), then B-015 (caret speech), as separate commits on this branch. You are not testing yet (2026-12-23), so keep stacking. After it: /flow:step B-009 (the test that frees a string twice). B-018 needs an ADR too. B-006, B-007, B-012 and B-016 need a run first, so they wait for the full test.
 
 When you say so: the full test on integration/reading, with the Verify lists of 12.5, 12.6a, 12.6b, B-017 and whatever is stacked after it. Then /flow:approve each item, or /flow:step with the item and what is wrong. After that 12.7 (you), the tester build.
 

@@ -1,6 +1,6 @@
 # 0038: Caret speech stays inside the focused field and runs the range guard
 
-Status: Proposed
+Status: Accepted
 Date: 2026-12-23
 Item: B-015 (docs/BUGS.md)
 Supersedes: none (adds two steps to 0021's read; gives 0031's guard a third caller)
