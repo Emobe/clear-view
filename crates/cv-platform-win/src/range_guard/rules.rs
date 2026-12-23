@@ -1,4 +1,4 @@
-//! The range guard's rules (ADR 0031): no Windows calls, so all of it is unit-tested. Shared with
+//! The range guard's rules (ADR 0031, 0037): no Windows calls, so all of it is unit-tested. Shared with
 //! the `hover_probe` and `read_probe` examples by `#[path]`, so the probes decide as the app does.
 
 /// The most password fields under the enclosing element that are compared; more is refused.
@@ -19,7 +19,7 @@ impl Chain {
     }
 }
 
-/// What the range guard found about a range (ADR 0031).
+/// What the range guard found about a range (ADR 0031, 0037).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct RangeFacts {
     /// The range's last character, or the whole range when there is no `body`.
@@ -31,7 +31,8 @@ pub(crate) struct RangeFacts {
     pub(crate) fields: Vec<bool>,
     /// There were more than [`RANGE_FIELDS_MAX`] fields.
     pub(crate) too_many: bool,
-    /// The search for fields was made and gave an answer.
+    /// The search for fields was made and gave an answer: under the body's enclosing element, or
+    /// under the last character's when there is no `body` (ADR 0037).
     pub(crate) searched: bool,
 }
 
@@ -43,13 +44,15 @@ impl RangeFacts {
 }
 
 /// May the range's text be read? Only when no element around either part of it may be a password
-/// field, and the search under the body's enclosing element found none that overlaps the range.
+/// field, and the search under the enclosing element was made and found none that overlaps the
+/// range. The same for a range of one character, whose two ends can lie on either side of a field.
 /// "Can't tell" counts as a password, so the default (nothing known) refuses.
 pub(crate) fn range_allowed(facts: &RangeFacts) -> bool {
-    let body = facts.body.as_ref().is_none_or(|body| {
-        body.clean() && facts.searched && !facts.too_many && !facts.fields.contains(&true)
-    });
-    facts.last.clean() && body
+    facts.last.clean()
+        && facts.body.as_ref().is_none_or(Chain::clean)
+        && facts.searched
+        && !facts.too_many
+        && !facts.fields.contains(&true)
 }
 
 /// Whether a field overlaps the range, from three `CompareEndpoints` answers (negative: earlier in
@@ -93,15 +96,43 @@ mod tests {
         assert!(!range_allowed(&RangeFacts::default()));
     }
 
+    /// A range of one character, searched, with these overlap answers.
+    fn one_character(last: &[Option<bool>], fields: &[bool]) -> RangeFacts {
+        RangeFacts { body: None, ..facts(last, &[], fields) }
+    }
+
     #[test]
     fn clean_last_alone_allows() {
-        assert!(range_allowed(&RangeFacts { last: chain(&[NO, NO]), ..RangeFacts::default() }));
+        assert!(range_allowed(&one_character(&[NO, NO], &[])));
+    }
+
+    #[test]
+    fn one_character_not_searched_refuses() {
+        assert!(!range_allowed(&RangeFacts { searched: false, ..one_character(&[NO], &[]) }));
+    }
+
+    #[test]
+    fn one_character_with_overlap_refuses() {
+        // B-014: from the start of a one-character password field to the start of the text after
+        // it. The elements around both are clean; only the search sees the field.
+        assert!(!range_allowed(&one_character(&[], &[true])));
+        assert!(!range_allowed(&one_character(&[NO], &[false, true])));
+    }
+
+    #[test]
+    fn one_character_beside_a_field_allows() {
+        assert!(range_allowed(&one_character(&[NO], &[false])));
+    }
+
+    #[test]
+    fn one_character_too_many_fields_refuses() {
+        assert!(!range_allowed(&RangeFacts { too_many: true, ..one_character(&[NO], &[]) }));
     }
 
     #[test]
     fn password_or_unknown_in_either_chain_refuses() {
         for bad in [Some(true), None] {
-            assert!(!range_allowed(&RangeFacts { last: chain(&[NO, bad]), ..RangeFacts::default() }), "{bad:?}");
+            assert!(!range_allowed(&one_character(&[NO, bad], &[])), "{bad:?}");
             assert!(!range_allowed(&facts(&[bad], &[NO], &[])), "last: {bad:?}");
             assert!(!range_allowed(&facts(&[NO], &[NO, bad], &[])), "body: {bad:?}");
         }

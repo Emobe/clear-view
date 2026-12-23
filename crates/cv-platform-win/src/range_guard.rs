@@ -1,11 +1,13 @@
-//! The range guard (ADR 0031): may the text of a range be read, or could some of it be a password
+//! The range guard (ADR 0031, 0037): may the text of a range be read, or could some of it be a password
 //! field's? One guard for the hover and the reader thread, run before every `GetText`, on the
 //! thread that calls it. The rules are in rules.rs.
 //!
 //! The range is split into its last character and the rest. A line break at the end otherwise makes
 //! the whole page the enclosing element, and the field before it goes unseen (B-013). Then:
 //! the elements around both parts must say `IsPassword` false, and no password field under the
-//! rest's enclosing element may overlap the range.
+//! rest's enclosing element may overlap the range. A range of one character has no rest: its last
+//! character's enclosing element is searched instead, because its two ends can lie on either side of
+//! a one-character field (B-014).
 
 use windows::{
     Win32::UI::Accessibility::{
@@ -68,15 +70,18 @@ pub(crate) fn guard(tools: &Tools, holder: &TextElement, range: &IUIAutomationTe
     let Some((last, body)) = soft(split(range))? else { return Ok(guard) };
 
     let walked = walk_up(tools, holder, &last)?;
+    let mut clean = walked.chain.clean();
+    let mut enclosing = walked.enclosing;
     guard.facts.last = walked.chain;
     guard.last = walked.elements;
-    let Some(body) = body else { return Ok(guard) };
-
-    let walked = walk_up(tools, holder, &body)?;
-    let clean = walked.chain.clean();
-    guard.facts.body = Some(walked.chain);
-    guard.body = walked.elements;
-    if clean && let Some(enclosing) = walked.enclosing {
+    if let Some(body) = body {
+        let walked = walk_up(tools, holder, &body)?;
+        clean = walked.chain.clean();
+        enclosing = walked.enclosing;
+        guard.facts.body = Some(walked.chain);
+        guard.body = walked.elements;
+    }
+    if clean && let Some(enclosing) = enclosing {
         // A failure leaves `searched` false, which refuses.
         soft(search(tools, holder, range, &enclosing, &mut guard))?;
     }
