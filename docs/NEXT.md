@@ -1,9 +1,9 @@
 # Next
 
-State: awaiting-approval
-Item: B-015 Moving the caret can read the text of a password field inside an editable document, with B-014 The range guard allows a password of one character
-Branch: fix/B-015-caret-range-guard
-ADR: 0037 (Accepted, B-014), 0038 (Accepted, B-015)
+State: ready
+Item: B-009 The unit test bstr_value_gives_bstr_only frees the same string twice
+Branch: none
+ADR: none needed
 Last approved: 12.4c, step/12.4c-follow-step, 2026-12-22
 Stacking: on
 Integration branch: integration/reading
