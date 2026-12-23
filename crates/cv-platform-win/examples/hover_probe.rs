@@ -784,15 +784,18 @@ mod probe {
         }
 
         let (chain, enclosing) = walk_up(reader, &last, holder)?;
-        seen.facts.last = chain;
         seen.last_in = enclosing.as_ref().map_or("?".into(), cached_type);
-        if !has_body {
-            return Ok(seen);
+        // With no body, the last character's enclosing element is searched (ADR 0037).
+        let mut clean = chain.clean();
+        let mut enclosing = enclosing;
+        seen.facts.last = chain;
+        if has_body {
+            let (chain, around) = walk_up(reader, &body, holder)?;
+            clean = chain.clean();
+            seen.facts.body = Some(chain);
+            seen.body_in = around.as_ref().map_or("?".into(), cached_type);
+            enclosing = around;
         }
-        let (chain, enclosing) = walk_up(reader, &body, holder)?;
-        let clean = chain.clean();
-        seen.facts.body = Some(chain);
-        seen.body_in = enclosing.as_ref().map_or("?".into(), cached_type);
         let Some(enclosing) = enclosing.filter(|_| clean) else {
             return Ok(seen);
         };
