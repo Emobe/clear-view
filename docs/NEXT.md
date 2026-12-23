@@ -1,9 +1,9 @@
 # Next
 
 State: ready
-Item: 12.7 (you) Tester build. Feedback into docs/FEEDBACK.md. First the full test of the stack below.
+Item: B-015 Moving the caret can read the text of a password field inside an editable document
 Branch: none
-ADR: none needed
+ADR: needed first (adds to ADR 0021): /flow:adr B-015
 Last approved: 12.4c, step/12.4c-follow-step, 2026-12-22
 Stacking: on
 Integration branch: integration/reading
@@ -17,7 +17,9 @@ Integration branch: integration/reading
 
 Your decision, 2026-12-22: these are tested together at the end, then approved. No item asks for its own test. Nothing is merged to master before that test, so master's NEXT.md still says Stacking: off; this file is the true one, and new branches are cut from integration/reading. Each item's Verify list goes under "Verify" below.
 
-Next: the full test on integration/reading, with the Verify lists of 12.5, 12.6a, 12.6b and B-017 below. 12.6b is the last coded item of Phase 12, and of the open bugs none has to be stacked before the test. Then /flow:approve each item, or /flow:step with the item and what is wrong. After that 12.7 (you), the tester build.
+Next: keep stacking; you are not testing yet (2026-12-23). Suggested order from the open bugs: /flow:adr B-015 (caret speech has no range guard; B-014 can go in the same ADR), then /flow:step for it, then /flow:step B-009 (the test that frees a string twice). B-018 needs an ADR too. B-006, B-007, B-012 and B-016 need a run first, so they wait for the full test.
+
+When you say so: the full test on integration/reading, with the Verify lists of 12.5, 12.6a, 12.6b, B-017 and whatever is stacked after it. Then /flow:approve each item, or /flow:step with the item and what is wrong. After that 12.7 (you), the tester build.
 
 ## Notes
 
