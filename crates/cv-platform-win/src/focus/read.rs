@@ -36,7 +36,7 @@ use windows::{
     core::{Interface, Result},
 };
 
-use super::map;
+use super::{caret_text::CaretTools, map};
 
 /// What a foreground or focus WinEvent named, kept from the callback for the MSAA read.
 #[derive(Clone, Copy)]
@@ -65,9 +65,9 @@ pub(super) struct Requests {
     pub dialog_ancestor: Option<(IUIAutomationTreeWalker, IUIAutomationCacheRequest)>,
     /// Matches every child.
     pub any: IUIAutomationCondition,
-    /// The caret text read's request (ADR 0021, caret_text.rs). `None` when it could not be made,
-    /// which only turns caret speech off.
-    pub caret: Option<IUIAutomationCacheRequest>,
+    /// What the caret text read asks with (ADR 0021, 0038, caret_text.rs). `None` when some of it
+    /// could not be made, which only turns caret speech off.
+    pub caret: Option<CaretTools>,
 }
 
 impl Requests {
@@ -139,7 +139,7 @@ impl Requests {
             .map_err(|e| eprintln!("[focus] dialog ancestor lookup off: {e}"))
             .ok();
         let any = unsafe { uia.CreateTrueCondition() }?;
-        let caret = super::caret_text::request(uia)
+        let caret = CaretTools::new(uia)
             .map_err(|e| eprintln!("[focus] caret text off: {e}"))
             .ok();
         Ok(Self { state, value, dialog_node, window_node, dialog_check, dialog_ancestor, any, caret })
