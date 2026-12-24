@@ -1,6 +1,6 @@
 # Next
 
-State: in-progress
+State: awaiting-approval
 Item: 13.1a Speech on by default: `tts_enabled` true in the default, a saved choice kept, one spoken line on a first launch (ADR 0039). Then 13.1b (ADR 0041).
 Branch: step/13.1a-speech-on-by-default
 ADR: 0039 (Accepted); 0040 (Accepted) keeps the `tts` feature; 0041 (Accepted) is for 13.1b
@@ -26,6 +26,7 @@ Integration branch: none
 
 ## Resume
 
+- 13.1a built (2026-12-24, ADR 0039), gate passed, with `cargo build -p app --no-default-features`; the app was not run, so the line has not been heard. cv-core: `tts_enabled: true` in the default, `wording::first_launch_spoken`, tests `default_has_speech_on`, `an_empty_file_loads_speech_on`, `the_speech_key_label_matches_the_first_launch_line`. app: `settings::Loaded { state, fresh }`, test `saved_speech_off_stays_off` (Invariant 6), one `say` in main.rs after `spawn_speech`. cv-tts unchanged. CLAUDE.md (Invariant 6, "Speech is v1.1", the app note), the PRODUCT.md sentence, TESTER.md "Speech" and ROADMAP 13.1a changed; CLAUDE.md takes effect in a new session. Not looked at: `scripts/verify` on integration/reading, which may assume speech starts off. After approval, next is 13.1b (ADR 0041).
 - 13.1a plan approved in chat on 2026-12-24, with three readings of ADR 0039: (1) a settings file that exists but cannot be read also counts as `fresh`; (2) the first-launch line is spoken at every launch for as long as no file can be written (no config dir, or an invalid file that could not be moved), because there is no "already said" marker; (3) ROADMAP 13.1a's "(pending ADR 0039)" and the cv-core comment "speech itself is off by default" are corrected too. cv-tts is not changed: `Speaker::pass` already syncs settings before it handles commands, on its first pass too.
 - 12.7 (you) recorded done on 2026-12-24 by your /flow:approve 12.7, with no notes: no feedback written down, docs/FEEDBACK.md still does not exist, and no tag after v0.1.0 found locally or on GitHub. TESTER.md still has nothing on reading documents or its keys. Next is 13.1, which needs an ADR first; its defaults were to wait for 8.3 (on hold) and 12.7's feedback, and neither has given anything, so the ADR has no tester input unless you add it. Nine bugs are open, none blocks.
 - Bugs logged on 2026-12-24 at your request, from the full test of integration/reading: B-019 (normal) the end of a web text box is silent where it said "blank", from B-015, ADR 0038's stop condition; B-020 (normal) a read key pressed the moment a new browser window shows is cut off, 12.6a, raises ADR 0035 again; B-021 (minor) a blank page answers at once, not after 2 s; and B-007 has a way to reproduce it now and is normal: a focus timeout in Notepad after the read key stops caret speech there. None blocks. Where STATUS.md and the notes below say "no bug id yet", these are the ids. All six PRs of the stack (#153, #155 to #159) are merged.
@@ -107,7 +108,16 @@ Integration branch: none
 
 ## Verify
 
-Nothing is awaiting approval on this branch.
+13.1a (branch step/13.1a-speech-on-by-default, ADR 0039). Back up `%APPDATA%\clear-view\settings.json` first and put it back afterwards.
+
+1. Delete settings.json and run `cargo run`. You hear "Clearview speech is on. Control, Alt, Shift, S switches speech off." once; the console has `[settings] first launch: speech is on`; the panel shows speech On; a focus change is spoken.
+2. Quit and start again. The line is not spoken and speech is still on.
+3. Press Ctrl+Alt+Shift+S, quit and start again. Speech is off and nothing is spoken. Press S again: speech comes on with no first-launch line.
+4. Put your old file back with `"tts_enabled": false`. It starts silent, and settings.json still says false after quitting.
+5. Write `{ not json` into settings.json and start. The line is spoken, `settings.json.bad` exists, and a new file is written.
+6. Speech off: with `"tts_enabled": false`, Z, Up and Down behave as before, and there are no `[focus]`, `[hover]` or `[read]` reads.
+7. `cargo run -p app --no-default-features` with no settings file: no speech, no speech controls, the magnifier works, and the file written holds `"tts_enabled": true`.
+8. Every exit above ends with the system cursor shown.
 
 ## Notes
 
