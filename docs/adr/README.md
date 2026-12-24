@@ -76,5 +76,5 @@ What gets easier, what gets harder, what to revisit and when.
 - 0039 Speech is on by default (Accepted; changes Invariant 6, supersedes nothing)
 - 0040 The `tts` cargo feature stays (Accepted; supersedes nothing)
 - 0041 A voice that cannot be used (Accepted; supersedes in part 0012: a voice the engine will not take, and the no-voices note)
-- 0042 The launch line is not cut off by focus speech (Proposed; supersedes in part 0039: the line's kind, and 0013: the `Focus` row of the kind table)
-- 0043 A spoken line at every start (Proposed; supersedes in part 0039: only a first launch says a line)
+- 0042 The launch line is not cut off by focus speech (Accepted; supersedes in part 0039: the line's kind, and 0013: the `Focus` row of the kind table)
+- 0043 A spoken line at every start (Accepted; supersedes in part 0039: only a first launch says a line)

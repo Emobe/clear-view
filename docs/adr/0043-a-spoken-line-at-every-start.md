@@ -1,6 +1,6 @@
 # 0043: A spoken line at every start
 
-Status: Proposed
+Status: Accepted
 Date: 2026-12-24
 Item: 13.1c
 Supersedes: in part 0039 ("never on a later switch-on" stays; "It is sent once per process" stays; that only a first launch says anything is changed)

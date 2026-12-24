@@ -1,6 +1,6 @@
 # 0042: The launch line is not cut off by focus speech
 
-Status: Proposed
+Status: Accepted
 Date: 2026-12-24
 Item: 13.1a
 Supersedes: in part 0039 (the first-launch line is `Kind::Command`) and 0013 (the kind table: `Focus` "cuts off everything")
