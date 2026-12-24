@@ -20,22 +20,6 @@ Area: cv-platform-win `caret/tracker.rs`, cv-core `tracking.rs` (ADR 0033)
 Repro (seen once in 7 pauses): Notepad, reading past the bottom of the window, scroll away with the wheel, wait until it has scrolled back, pause with Ctrl+Alt+Shift+R. The view left the words for the caret.
 Notes: The caret was published again at the same place, because msaa answered where uia had answered before, and a new source counts as a change. It came just after reading ended, so nothing held it. Seen again on 2026-12-22 with a step (12.4c): Ctrl within 0.1 s of a step that scrolled Notepad; the caret was then out of view, Notepad gave it through gui as 1x1 at (106, -31225), and the view went there, off the screen, until the next word or mouse movement. Likely fix: when only the source changes and the rectangle does not, the view stays; that adds to ADR 0033, so it needs an ADR first.
 
-### B-014 The range guard allows a password of one character when the range ends at the start of the text after it
-
-Found: 2026-12-22, during B-013
-Severity: minor
-Area: cv-platform-win `range_guard.rs` (ADR 0031, Decision steps 1 and 2)
-Repro (by reading Chromium's source; not tried): a page in Brave with `<p><input type=password maxlength=1 value="x">more</p>`, speech on, start reading or step by sentence with the pointer on "more". To find its place the reader measures the text from the paragraph's start to there. That range is one character, so it has no `body` and nothing is searched, and as it ends in "more" its enclosing element is the paragraph, not the field: it is allowed.
-Notes: One bullet is fetched, and used only as a distance; it should not be spoken, because the whole paragraph is refused next. ADR 0031 step 2 says one character is always inside or outside a field, which isn't so for a range that ends at the start of the next text. The same could happen in a row of one-character PIN boxes, which B-013's Verify list covers: if a dot is spoken there, ADR 0031 has to be raised again. Likely fix: search on a range without a `body` too, which changes ADR 0031.
-
-### B-015 Moving the caret can read the text of a password field inside an editable document
-
-Found: 2026-12-22, during B-013
-Severity: normal
-Area: cv-platform-win `focus/caret_text.rs` (ADR 0021), Invariant 9
-Repro (from the code; not tried): a page in Brave with `<div contenteditable>Before <input type=password value="secret"> after</div>`, speech on, speaking on caret moves on. Click in "Before", then move with Down, Home or Ctrl+Right so that the word or line spoken holds the field. It must not speak dots.
-Notes: `element_verdict` checks `IsPassword` of the focused element only, and `unit_text` then calls `GetText` with no range guard. Reading, steps and mouse echo have one (ADR 0031), which says caret speech was not looked at. If a test shows it, the dots give away the length. Likely fix: run `range_guard::guard` before `GetText` here too; that adds to ADR 0021, so it needs an ADR first.
-
 ### B-016 Reading may tell a filled password field from an empty one
 
 Found: 2026-12-22, during B-013
@@ -167,3 +151,25 @@ Area: cv-platform-win, the range guard (`hover/map.rs` `range_allowed`, ADR 0024
 Repro: a page in Brave with `<p>Before the field.</p><p><input type=password value="(23 characters)"></p>`, speech on, `CV_READ_LOG=1`. Start reading (R) before the field: a chunk of 24 units is allowed and a sentence of 23 characters is spoken. Or step by paragraph onto it: 24 characters. It should say "Part not read". Seen every time, also in the reading that master already has (12.2c).
 Notes: What gets through is one bullet for each character, so the password's length, never its characters; SAPI made no lasting sound of it (finished in about 15 ms), OneCore not tried. Cause, seen with temporary logging: for a range over the field's text and the line break after it, Brave gives the Document as the enclosing element and no children, so the guard has nothing to refuse. Without the line break the enclosing element is the password Edit and the range is refused, which is why steps by sentence and by line refuse it. The first character of the range alone does say `IsPassword` true, so a check there (and at each line, or at the end) could close the hole; that adds to ADR 0024's rule. Mouse echo uses the same guard on words and lines and was not checked for this. Edge not tried.
 Fix: one range guard for mouse echo, reading and steps (`range_guard.rs`, ADR 0031). It checks the range's last character apart from the rest, so the line break no longer hides the field, and refuses a range that a password field under the enclosing element overlaps. What is left of it: B-014.
+
+### B-015 Moving the caret can read the text of a password field inside an editable document
+
+Found: 2026-12-22, during B-013
+Fixed: 2026-12-24, on fix/B-015-caret-range-guard
+Severity: normal
+Area: cv-platform-win `focus/caret_text.rs` (ADR 0021), Invariant 9
+Repro (from the code; not tried): a page in Brave with `<div contenteditable>Before <input type=password value="secret"> after</div>`, speech on, speaking on caret moves on. Click in "Before", then move with Down, Home or Ctrl+Right so that the word or line spoken holds the field. It must not speak dots.
+Notes: `element_verdict` checks `IsPassword` of the focused element only, and `unit_text` then calls `GetText` with no range guard. Reading, steps and mouse echo have one (ADR 0031), which says caret speech was not looked at. If a test shows it, the dots give away the length. Likely fix: run `range_guard::guard` before `GetText` here too; that adds to ADR 0021, so it needs an ADR first.
+
+Fix (ADR 0038): the text at the caret is cut to the element's `DocumentRange` and passes the range guard, with at most 32 steps, before any `GetText`; a refusal is silent. Left open, no bug id yet: at the end of a web `<input>` or `<textarea>` the caret now says nothing (`not spoken: outside the field`) where master says "blank", which ADR 0038 names as its stop condition.
+
+### B-014 The range guard allows a password of one character when the range ends at the start of the text after it
+
+Found: 2026-12-22, during B-013
+Fixed: 2026-12-24, on fix/B-015-caret-range-guard
+Severity: minor
+Area: cv-platform-win `range_guard.rs` (ADR 0031, Decision steps 1 and 2)
+Repro (by reading Chromium's source; not tried): a page in Brave with `<p><input type=password maxlength=1 value="x">more</p>`, speech on, start reading or step by sentence with the pointer on "more". To find its place the reader measures the text from the paragraph's start to there. That range is one character, so it has no `body` and nothing is searched, and as it ends in "more" its enclosing element is the paragraph, not the field: it is allowed.
+Notes: One bullet is fetched, and used only as a distance; it should not be spoken, because the whole paragraph is refused next. ADR 0031 step 2 says one character is always inside or outside a field, which isn't so for a range that ends at the start of the next text. The same could happen in a row of one-character PIN boxes, which B-013's Verify list covers: if a dot is spoken there, ADR 0031 has to be raised again. Likely fix: search on a range without a `body` too, which changes ADR 0031.
+
+Fix (ADR 0037, on the same branch as B-015): when the range has no rest, the password fields under the last character's enclosing element are searched too.
