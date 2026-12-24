@@ -542,6 +542,13 @@ pub fn typing_echo_mode_spoken(mode: crate::TypingEchoMode) -> String {
     format!("Typing echo, {}", mode.label().to_lowercase())
 }
 
+/// Said once on a first launch, when speech is on and no settings were loaded (ADR 0039, roadmap
+/// 13.1a). The key named here is `Action::ToggleSpeech`'s binding; a test in `hotkeys` fails if
+/// that binding changes.
+pub fn first_launch_spoken() -> &'static str {
+    "Clearview speech is on. Control, Alt, Shift, S switches speech off."
+}
+
 /// Said when Ctrl+Alt+Shift+M picks a mouse echo mode (ADR 0022), for example "Mouse echo, line".
 pub fn mouse_echo_mode_spoken(mode: crate::speech::MouseEchoMode) -> String {
     format!("Mouse echo, {}", mode.label().to_lowercase())
@@ -746,6 +753,11 @@ pub fn step_text(unit: crate::reading::ReadUnit, text: &str) -> String {
 mod tests {
     use super::*;
     use crate::focus::{FocusSource, States};
+
+    #[test]
+    fn first_launch_spoken_gives_the_line() {
+        assert_eq!(first_launch_spoken(), "Clearview speech is on. Control, Alt, Shift, S switches speech off.");
+    }
 
     #[test]
     fn reading_note_wording() {

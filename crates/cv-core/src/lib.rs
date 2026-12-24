@@ -209,7 +209,8 @@ pub struct AppState {
     pub pointer_fill: [u8; 3],
     /// Outline colour, sRGB bytes.
     pub pointer_outline_colour: [u8; 3],
-    /// Master TTS on/off switch.
+    /// Speech on or off. On by default since roadmap 13.1a (ADR 0039); a settings file that says
+    /// `false` keeps speech off.
     pub tts_enabled: bool,
     /// Speech volume 0–100 (ADR 0012).
     pub tts_volume: u32,
@@ -230,7 +231,7 @@ pub struct AppState {
     /// Which typing echo is on when speech is on (ADR 0020). Old files load `Characters`.
     pub tts_typing_echo: TypingEchoMode,
     /// Moving the caret with a navigation key speaks the character, word or line at it, when speech
-    /// is on (ADR 0021). On by default, a placeholder until 8.3; speech itself is off by default.
+    /// is on (ADR 0021). On by default, a placeholder until 8.3.
     /// Old files load it on.
     pub tts_caret_echo: bool,
     /// Which mouse echo is on when speech is on (ADR 0022). Old files load `Word`, a placeholder
@@ -273,7 +274,7 @@ impl Default for AppState {
             pointer_outline: 2.0,
             pointer_fill: [26, 102, 255],
             pointer_outline_colour: [255, 255, 255],
-            tts_enabled: false,
+            tts_enabled: true,
             tts_volume: 80,
             tts_rate_neutral: NEUTRAL_RATE_NORMAL,
             tts_voice: None,
@@ -592,10 +593,25 @@ mod tests {
         assert!(!s.tts_caret_echo);
     }
 
+    /// ADR 0039: speech is on by default.
+    #[test]
+    fn default_has_speech_on() {
+        assert!(AppState::default().tts_enabled);
+    }
+
+    /// ADR 0039: a file without the key loads the default, and a saved `false` is kept.
+    #[test]
+    fn an_empty_file_loads_speech_on() {
+        let s: AppState = serde_json::from_str("{}").unwrap();
+        assert!(s.tts_enabled);
+        let s: AppState = serde_json::from_str(r#"{"tts_enabled": false}"#).unwrap();
+        assert!(!s.tts_enabled);
+    }
+
     #[test]
     fn caret_echo_on_and_nav_keys_wanted() {
-        let mut s = AppState::default();
-        assert!(!s.caret_echo_on() && !s.nav_keys_wanted(), "speech is off by default");
+        let mut s = AppState { tts_enabled: false, ..AppState::default() };
+        assert!(!s.caret_echo_on() && !s.nav_keys_wanted(), "speech off");
         s.tts_enabled = true;
         assert!(s.caret_echo_on() && s.nav_keys_wanted());
         // Caret speech alone: navigation keys wanted, characters not.
@@ -614,8 +630,8 @@ mod tests {
 
     #[test]
     fn typing_echo_is_on_only_with_speech_on_and_a_mode() {
-        let mut s = AppState::default();
-        assert!(!s.typing_echo_on(), "speech is off by default");
+        let mut s = AppState { tts_enabled: false, ..AppState::default() };
+        assert!(!s.typing_echo_on(), "speech off");
         s.tts_enabled = true;
         assert!(s.typing_echo_on());
         s.tts_typing_echo = TypingEchoMode::Off;
@@ -923,8 +939,8 @@ mod tests {
 
     #[test]
     fn mouse_echo_on_needs_speech_and_a_mode() {
-        let mut s = AppState::default();
-        assert!(!s.mouse_echo_on(), "speech is off by default");
+        let mut s = AppState { tts_enabled: false, ..AppState::default() };
+        assert!(!s.mouse_echo_on(), "speech off");
         s.tts_enabled = true;
         assert!(s.mouse_echo_on());
         s.tts_mouse_echo = MouseEchoMode::Line;
