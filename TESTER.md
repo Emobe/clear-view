@@ -27,7 +27,7 @@ Zoom goes from 1x to 20x. Below 4x each press changes it by 0.5, from 4x up by 1
 
 clear-view speaks: the window and control you move to, what you type, the word under the mouse.
 
-Speech is **on** the first time you start clear-view. It says: "Clearview speech is on. Control, Alt, Shift, S switches speech off." You hear that once, on the first start only.
+Speech is **on** the first time you start clear-view. It says: "Clearview speech is on. Control, Alt, Shift, S switches speech off." You hear that once, on the first start only. At every later start with speech on it says "Clearview on.", so you know it is running.
 
 - **Ctrl + Alt + Shift + S** switches speech off, and on again. The choice is remembered.
 - Pressing **Ctrl** on its own stops what is being spoken.
