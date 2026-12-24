@@ -251,7 +251,7 @@ The 9.6c1 run fired the first stop condition (STATUS Findings 35 to 38), so ADR 
 12.5 Highlight the spoken word in the magnified view, with colour and shape settings (pending ADR 0030).
 12.6 Word, Edge, Chrome and the tester's email app. Failures become sub-items.
 12.6a Reading and stepping wait up to 2 s for a browser page that is not ready. First check: 10 new browser processes each in Brave and Edge with clear-view running and speech on; if no press says "Nothing to read here", don't build it (pending ADR 0035).
-12.6b Reading starts at the visible part of a scrolled web page when there is no caret and the pointer is outside it: `StartAt::Page`. First `read_probe` measures it; stop condition in ADR 0036 (pending ADR 0036).
+12.6b Reading starts at the visible part of a scrolled web page when there is no caret and the pointer is outside it: `StartAt::Page`. First `read_probe` measures it; stop condition in ADR 0036 (ADR 0036, Accepted).
 12.7 (you) Tester build. Feedback into docs/FEEDBACK.md.
 
 ## Phase 13: Speech release (v1.1)

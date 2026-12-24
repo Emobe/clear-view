@@ -29,13 +29,16 @@ pub(super) const STEP_PARAGRAPH_MAX: usize = 20_000;
 pub(super) enum StartAt {
     Caret,
     Pointer,
+    /// The visible part of a scrolled page, or the top of one that is not scrolled (ADR 0036).
+    Page,
     Visible,
     Document,
 }
 
-/// The first of these that gives a point is used.
-pub(super) const START_ORDER: [StartAt; 4] =
-    [StartAt::Caret, StartAt::Pointer, StartAt::Visible, StartAt::Document];
+/// The first of these that gives a point is used. `Page` is before `Visible`, which takes over 100 ms on
+/// a long web page and gives nothing there.
+pub(super) const START_ORDER: [StartAt; 5] =
+    [StartAt::Caret, StartAt::Pointer, StartAt::Page, StartAt::Visible, StartAt::Document];
 
 /// May the document be read at all? Only when the focused element and every element up to and
 /// with the document say `IsPassword` false. "Can't tell" counts as a password field.
@@ -577,8 +580,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn start_order_is_caret_pointer_visible_document() {
-        assert_eq!(START_ORDER, [StartAt::Caret, StartAt::Pointer, StartAt::Visible, StartAt::Document]);
+    fn page_comes_after_the_pointer_and_before_visible() {
+        use StartAt::{Caret, Document, Page, Pointer, Visible};
+        assert_eq!(START_ORDER, [Caret, Pointer, Page, Visible, Document]);
     }
 
     #[test]

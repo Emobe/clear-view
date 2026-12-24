@@ -9,9 +9,14 @@
 //! - `elem`: the focused element, then its control-view parents up to `READ_WALK`, until one is an
 //!   Edit or a Document with a Text pattern: steps, type, read-only, and every element's
 //!   `IsPassword`. If any of them does not say `IsPassword` false the block ends there.
-//! - `start`: ADR 0028's four start points, each with ms, and the one its order picks: the caret
+//! - `start`: the five start points, each with ms, and the one the app's order picks: the caret
 //!   (`GetCaretRange`, else the start of `GetSelection()[0]`), the pointer (`RangeFromPoint`, only
-//!   when it is inside the element's rectangle), the first visible range, the document's start.
+//!   when it is inside the element's rectangle), the visible part of a scrolled page, the first
+//!   visible range, the document's start.
+//! - `page`: how the third of them was found (ADR 0036): the scroll percentage, the visible part of
+//!   the page, and for each of the 7 points the place, its line's rectangles and ms. The app stops at
+//!   the first hit; the probe asks them all, and `page start` is the line the app would log. Rules
+//!   from src/reading/page.rs.
 //! - `para`, `line`: the paragraph and the line at the start: whether it is the whole document, the
 //!   range guard, the length and the text (clipped). `para` also gives how far into the paragraph
 //!   the start is, which the reader needs to find the sentence's beginning.
@@ -34,6 +39,10 @@
 //! stop after 20 seconds each (`--secs`), or when the foreground window changes. The output holds
 //! the text of the documents you visit: use test text, and keep the log out of git.
 //!
+//! With `--page` a block is only `fg`, `elem`, `start` and `page`, then the same again 3 seconds
+//! later. No text is read. A blue outline shows the line of the first hit for 3 seconds: is it on
+//! visible text? Leave the pointer outside the page.
+//!
 //! Run: `cargo run -p cv-platform-win --example read_probe` (add `> probe.txt` to keep the
 //! output). Ctrl+C stops it and Windows frees the chord with the process; it changes nothing
 //! system-wide, so there is nothing to restore.
@@ -45,23 +54,37 @@ fn main() {
 
 #[cfg(windows)]
 mod probe {
-    use super::rules::{Chain, RANGE_FIELDS_MAX, RangeFacts, overlaps, range_allowed};
-    use std::time::{Duration, Instant};
+    use super::{
+        outline,
+        page::{
+            OnScreen, PAGE_DOWN, PAGE_START_MAX, PageEnd, Scrolled, on_screen, page_line,
+            page_points, scrolled, search, visible_box,
+        },
+        rules::{Chain, RANGE_FIELDS_MAX, RangeFacts, overlaps, range_allowed},
+    };
+    use std::{
+        thread,
+        time::{Duration, Instant},
+    };
 
+    use cv_core::{ScreenPoint, ScreenRect};
     use windows::{
         Win32::{
-            Foundation::{CloseHandle, HWND, POINT},
+            Foundation::{CloseHandle, HWND, POINT, RECT},
+            Graphics::Gdi::{
+                GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow,
+            },
             System::{
                 Com::{
                     CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx,
                     SAFEARRAY,
                 },
-                Ole::{SafeArrayGetElement, SafeArrayGetLBound, SafeArrayGetUBound},
+                Ole::{SafeArrayDestroy, SafeArrayGetElement, SafeArrayGetLBound, SafeArrayGetUBound},
                 Threading::{
                     OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
                     QueryFullProcessImageNameW,
                 },
-                Variant::{VARENUM, VARIANT, VT_ARRAY, VT_BOOL, VT_I4, VariantClear},
+                Variant::{VARENUM, VARIANT, VT_ARRAY, VT_BOOL, VT_I4, VT_R8, VariantClear},
             },
             UI::{
                 Accessibility::{
@@ -74,7 +97,8 @@ mod probe {
                     TreeScope_Descendants, UIA_BoundingRectanglePropertyId,
                     UIA_ClassNamePropertyId, UIA_ControlTypePropertyId, UIA_DocumentControlTypeId,
                     UIA_E_TIMEOUT, UIA_EditControlTypeId, UIA_IsPasswordPropertyId,
-                    UIA_RuntimeIdPropertyId, UIA_TextPattern2Id, UIA_TextPatternId,
+                    UIA_RuntimeIdPropertyId, UIA_ScrollVerticalScrollPercentPropertyId,
+                    UIA_TextPattern2Id, UIA_TextPatternId,
                     UIA_ValueIsReadOnlyPropertyId,
                 },
                 Input::KeyboardAndMouse::{
@@ -82,7 +106,7 @@ mod probe {
                 },
                 WindowsAndMessaging::{
                     GetClassNameW, GetForegroundWindow, GetMessageW, GetPhysicalCursorPos,
-                    GetWindowThreadProcessId, IsHungAppWindow, MSG, PM_REMOVE, PeekMessageW,
+                    GetWindowRect, GetWindowThreadProcessId, IsHungAppWindow, MSG, PM_REMOVE, PeekMessageW,
                     WM_HOTKEY,
                 },
             },
@@ -109,9 +133,11 @@ mod probe {
     const CHUNKS_SHOWN: usize = 5;
     /// How long `move` (each unit) and `walk` may take, unless `--secs` says otherwise.
     const LIMIT_DEFAULT: Duration = Duration::from_secs(20);
+    /// `--page`: from the first look to the second, and how long an outline stays.
+    const PAGE_AGAIN: Duration = Duration::from_secs(3);
 
     pub fn run() {
-        let limit = limit();
+        let Options { limit, page } = options();
         // Physical pixels everywhere, as in the app.
         cv_platform_win::set_dpi_awareness();
 
@@ -126,6 +152,10 @@ mod probe {
                 return;
             }
         };
+        if page {
+            // On its own thread: a UIA thread must not own windows.
+            outline::spawn();
+        }
         // No window: `WM_HOTKEY` comes to this thread's queue.
         let modifiers = MOD_CONTROL | MOD_ALT | MOD_SHIFT | MOD_NOREPEAT;
         if let Err(e) = unsafe { RegisterHotKey(None, 1, modifiers, u32::from(VK_R.0)) } {
@@ -151,7 +181,15 @@ mod probe {
             println!("[{:>7.2}s]", start.elapsed().as_secs_f64());
             // On stderr too, so a redirected run shows when the next press can be made.
             eprintln!("[probe] reading, keep this window in front ...");
-            match block(&reader, limit) {
+            let result = if page {
+                page_block(&reader)
+            } else {
+                block(&reader, limit)
+            };
+            if page {
+                outline::show([None; outline::SLOTS]);
+            }
+            match result {
                 Ok(()) => println!("  done"),
                 Err(Fail::TimedOut(what)) => {
                     println!("  TIMED OUT in {what}: the reader would stop (Hung)")
@@ -166,8 +204,14 @@ mod probe {
         }
     }
 
-    fn limit() -> Duration {
+    struct Options {
+        limit: Duration,
+        page: bool,
+    }
+
+    fn options() -> Options {
         let mut limit = LIMIT_DEFAULT;
+        let mut page = false;
         let mut args = std::env::args().skip(1);
         while let Some(arg) = args.next() {
             match arg.as_str() {
@@ -175,10 +219,11 @@ mod probe {
                     Some(secs) => limit = Duration::from_secs(secs),
                     None => eprintln!("[probe] --secs needs a number; keeping 20"),
                 },
+                "--page" => page = true,
                 other => eprintln!("[probe] unknown argument {other:?} ignored"),
             }
         }
-        limit
+        Options { limit, page }
     }
 
     fn create_uia() -> Result<IUIAutomation> {
@@ -295,7 +340,8 @@ mod probe {
         document: IUIAutomationTextRange,
     }
 
-    fn block(reader: &Reader, limit: Duration) -> Outcome<()> {
+    /// The `fg` line. `None` when the window is hung.
+    fn front() -> Option<HWND> {
         let fg = unsafe { GetForegroundWindow() };
         let hung = !fg.is_invalid() && unsafe { IsHungAppWindow(fg) }.as_bool();
         println!(
@@ -304,13 +350,41 @@ mod probe {
             class_name(fg),
             if hung { "  HUNG, not asked" } else { "" }
         );
-        if hung {
-            return Ok(());
+        (!hung).then_some(fg)
+    }
+
+    /// `--page`: the start points now and `PAGE_AGAIN` later, with nothing else in between.
+    fn page_block(reader: &Reader) -> Outcome<()> {
+        let Some(fg) = front() else { return Ok(()) };
+        for again in [false, true] {
+            if again {
+                thread::sleep(PAGE_AGAIN);
+                outline::show([None; outline::SLOTS]);
+                if unsafe { GetForegroundWindow() } != fg {
+                    println!("  stopped: another window is in front");
+                    return Ok(());
+                }
+                println!("  -- {} s later", PAGE_AGAIN.as_secs());
+            }
+            // From the focused element again, as another press would.
+            let Some(holder) = find_holder(reader)? else {
+                return Ok(());
+            };
+            let (_, hit) = start_point(&holder, fg)?;
+            let mut rects = [None; outline::SLOTS];
+            rects[2] = hit;
+            outline::show(rects);
         }
+        thread::sleep(PAGE_AGAIN);
+        Ok(())
+    }
+
+    fn block(reader: &Reader, limit: Duration) -> Outcome<()> {
+        let Some(fg) = front() else { return Ok(()) };
         let Some(holder) = find_holder(reader)? else {
             return Ok(());
         };
-        let Some(start) = start_point(&holder)? else {
+        let (Some(start), _) = start_point(&holder, fg)? else {
             println!("  no start point: nothing to read");
             return Ok(());
         };
@@ -394,17 +468,23 @@ mod probe {
 
     // ── The start point ──────────────────────────────────────────────────────────
 
-    const STARTS: [&str; 4] = ["caret", "pointer", "visible", "document"];
+    const STARTS: [&str; 5] = ["caret", "pointer", "page", "visible", "document"];
 
-    /// The `start` lines: ADR 0028's four points, each an empty range, and the one that is used.
-    fn start_point(holder: &Holder) -> Outcome<Option<IUIAutomationTextRange>> {
-        let mut found: [Option<IUIAutomationTextRange>; 4] = Default::default();
+    /// The `start` and `page` lines: the five points, each an empty range, the one that is used, and
+    /// the line's rectangle when a point in the page was a hit.
+    fn start_point(
+        holder: &Holder,
+        fg: HWND,
+    ) -> Outcome<(Option<IUIAutomationTextRange>, Option<ScreenRect>)> {
+        let mut found: [Option<IUIAutomationTextRange>; 5] = Default::default();
+        let mut hit = None;
         for (i, name) in STARTS.iter().enumerate() {
             let t = Instant::now();
             let point = match i {
                 0 => caret(holder),
                 1 => at_pointer(holder),
-                2 => first_visible(holder),
+                2 => page_start(holder, fg, &mut hit),
+                3 => first_visible(holder),
                 _ => Ok(Ok((holder.document.clone(), String::new()))),
             };
             // Any failure but a timeout means "this one has no start point".
@@ -425,7 +505,7 @@ mod probe {
         }
         let picked = pick_start(&found.each_ref().map(|f| f.is_some()));
         println!("  start -> {}", picked.map_or("none", |i| STARTS[i]));
-        Ok(picked.and_then(|i| found[i].take()))
+        Ok((picked.and_then(|i| found[i].take()), hit))
     }
 
     /// A start point with how it was found, or why there is none.
@@ -489,6 +569,194 @@ mod probe {
                 None => Err("RangeFromPoint gave none".into()),
             },
         )
+    }
+
+    /// One point of the page: what was found there, and when, from the start of the search.
+    struct Looked {
+        began: Duration,
+        took: Duration,
+        /// `None` when there is no place in the document.
+        found: Option<(IUIAutomationTextRange, OnScreen)>,
+        rects: Vec<ScreenRect>,
+        note: String,
+    }
+
+    /// ADR 0036's start point. Asks every point, prints them, then ends as the app's search would.
+    fn page_start(holder: &Holder, fg: HWND, hit: &mut Option<ScreenRect>) -> Point {
+        if unsafe { holder.element.CachedControlType() }.ok() != Some(UIA_DocumentControlTypeId) {
+            return Ok(Err("not a Document".into()));
+        }
+        let t = Instant::now();
+        let percent = match soft(scroll_percent(holder))? {
+            Ok((percent, vt)) => {
+                println!(
+                    "  page  scroll {}   {}",
+                    percent.map_or(format!("not known (VARIANT type {vt})"), |p| format!("{p}%")),
+                    ms(t.elapsed())
+                );
+                percent
+            }
+            Err(msg) => {
+                println!("  page  scroll not known: {msg}");
+                None
+            }
+        };
+        match scrolled(percent) {
+            Scrolled::Yes => {}
+            Scrolled::Top => {
+                println!("  page  {}", page_line(percent, PageEnd::Top, t.elapsed()));
+                return Ok(Ok((holder.document.clone(), "  (not scrolled)".into())));
+            }
+            Scrolled::Unknown => return Ok(Err("the page does not say that it is scrolled".into())),
+        }
+        let Some(shown) = page_box(holder, fg) else {
+            return Ok(Err("too little of the page is on the screen".into()));
+        };
+
+        let points = page_points(shown);
+        let mut looks = Vec::new();
+        for point in points {
+            let began = t.elapsed();
+            let (found, rects, note) = match soft(at_page_point(holder, point, shown))? {
+                Ok(Ok((at, on, rects))) => {
+                    let note = place(&at, &holder.document)?;
+                    (Some((at, on)), rects, note.to_string())
+                }
+                Ok(Err(why)) | Err(why) => (None, Vec::new(), why),
+            };
+            let took = t.elapsed() - began;
+            looks.push(Looked { began, took, found, rects, note });
+        }
+        println!("  page  box {shown}");
+        for (i, look) in looks.iter().enumerate() {
+            println!(
+                "  page  point {} ({}%) at {}: {}, {}, {} rects{}   {}",
+                i + 1,
+                PAGE_DOWN[i],
+                points[i],
+                match &look.found {
+                    Some((_, OnScreen::Hit)) => "hit",
+                    Some((_, OnScreen::Miss)) => "miss",
+                    Some((_, OnScreen::NoRects)) => "no rectangles",
+                    None => "no place",
+                },
+                look.note,
+                look.rects.len(),
+                look.rects.first().map_or(String::new(), |r| format!(", the first {r}")),
+                ms(look.took),
+            );
+        }
+
+        // The app's search over the same answers.
+        let mut next = 0;
+        let mut last = Duration::ZERO;
+        let mut left = looks.iter().map(|look| look.found.clone());
+        let ended: Outcome<_> = search(
+            &points,
+            || {
+                let in_time = looks[next].began < PAGE_START_MAX;
+                if in_time {
+                    last = looks[next].began + looks[next].took;
+                    next += 1;
+                }
+                in_time
+            },
+            |_| Ok(left.next().flatten()),
+        );
+        let (end, place) = ended?;
+        println!("  page  {}", page_line(percent, end, last));
+        if let PageEnd::Hit(i) = end {
+            *hit = looks[i].rects.first().copied();
+        }
+        Ok(place.map(|at| (at, String::new())).ok_or("no point gave a place".into()))
+    }
+
+    /// The document's vertical scroll position and the type of the answer. The default is not taken:
+    /// it is 0, the same as at the top.
+    fn scroll_percent(holder: &Holder) -> Outcome<(Option<f64>, u16)> {
+        let value = call("GetCurrentPropertyValueEx", || unsafe {
+            holder
+                .element
+                .GetCurrentPropertyValueEx(UIA_ScrollVerticalScrollPercentPropertyId, true)
+        })?;
+        let number = (value.vt() == VT_R8)
+            .then(|| unsafe { value.Anonymous.Anonymous.Anonymous.dblVal });
+        Ok((number, value.vt().0))
+    }
+
+    /// The part of the document on the screen.
+    fn page_box(holder: &Holder, fg: HWND) -> Option<ScreenRect> {
+        let document = unsafe { holder.element.CachedBoundingRectangle() }.ok()?;
+        let mut window = RECT::default();
+        unsafe { GetWindowRect(fg, &mut window) }.ok()?;
+        let mut monitor = MONITORINFO {
+            cbSize: size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        unsafe { GetMonitorInfoW(MonitorFromWindow(fg, MONITOR_DEFAULTTONEAREST), &mut monitor) }
+            .ok()
+            .ok()?;
+        let [document, window, monitor] = [document, window, monitor.rcMonitor].map(|r| ScreenRect {
+            left: r.left,
+            top: r.top,
+            width: (r.right - r.left).max(0) as u32,
+            height: (r.bottom - r.top).max(0) as u32,
+        });
+        visible_box(document, window, monitor)
+    }
+
+    /// The place nearest a point with its line's rectangles, or why there is none.
+    type PagePoint = std::result::Result<(IUIAutomationTextRange, OnScreen, Vec<ScreenRect>), String>;
+
+    fn at_page_point(holder: &Holder, point: ScreenPoint, shown: ScreenRect) -> Outcome<PagePoint> {
+        let pt = POINT { x: point.x, y: point.y };
+        let range = call_opt("RangeFromPoint", || unsafe { holder.pattern.RangeFromPoint(pt) })?;
+        let Some(range) = range else {
+            return Ok(Err("RangeFromPoint gave none".into()));
+        };
+        let at = collapsed(&range, START)?;
+        if order(&at, START, &holder.document, START)? < 0
+            || order(&at, START, &holder.document, END)? > 0
+        {
+            return Ok(Err("outside the document".into()));
+        }
+        let line = expanded(&at, TextUnit_Line)?;
+        let rects = call("GetBoundingRectangles", || bounding_rects(&line))?;
+        Ok(Ok((at, on_screen(&rects, shown), rects)))
+    }
+
+    /// Doubles, four per line of text: left, top, width, height. Empty ones are left out, as in the app.
+    fn bounding_rects(range: &IUIAutomationTextRange) -> Result<Vec<ScreenRect>> {
+        let array = unsafe { range.GetBoundingRectangles() }?;
+        if array.is_null() {
+            return Ok(Vec::new());
+        }
+        let values = doubles(array);
+        let _ = unsafe { SafeArrayDestroy(array) };
+        Ok(values?
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .filter(|r| r[2] > 0.0 && r[3] > 0.0)
+            .map(|r| ScreenRect {
+                left: r[0].round() as i32,
+                top: r[1].round() as i32,
+                width: r[2].round() as u32,
+                height: r[3].round() as u32,
+            })
+            .collect())
+    }
+
+    fn doubles(array: *const SAFEARRAY) -> Result<Vec<f64>> {
+        let lower = unsafe { SafeArrayGetLBound(array, 1) }?;
+        let upper = unsafe { SafeArrayGetUBound(array, 1) }?;
+        let mut values = Vec::new();
+        for i in lower..=upper {
+            let mut value = 0f64;
+            unsafe { SafeArrayGetElement(array, &i, (&mut value as *mut f64).cast()) }?;
+            values.push(value);
+        }
+        Ok(values)
     }
 
     fn first_visible(holder: &Holder) -> Point {
@@ -1290,8 +1558,8 @@ mod probe {
         }
     }
 
-    /// ADR 0028's order: the first of caret, pointer, visible and document there is.
-    fn pick_start(found: &[bool; 4]) -> Option<usize> {
+    /// The app's order (ADR 0028, 0036): the first of `STARTS` there is.
+    fn pick_start(found: &[bool; 5]) -> Option<usize> {
         found.iter().position(|f| *f)
     }
 
@@ -1477,12 +1745,14 @@ mod probe {
         }
 
         #[test]
-        fn start_order_follows_adr_0028() {
-            assert_eq!(pick_start(&[true; 4]), Some(0));
-            assert_eq!(pick_start(&[false, true, true, true]), Some(1));
-            assert_eq!(pick_start(&[false, false, true, true]), Some(2));
-            assert_eq!(pick_start(&[false, false, false, true]), Some(3));
-            assert_eq!(pick_start(&[false; 4]), None);
+        fn start_order_follows_adr_0028_and_0036() {
+            assert_eq!(STARTS, ["caret", "pointer", "page", "visible", "document"]);
+            assert_eq!(pick_start(&[true; 5]), Some(0));
+            assert_eq!(pick_start(&[false, true, true, true, true]), Some(1));
+            assert_eq!(pick_start(&[false, false, true, true, true]), Some(2));
+            assert_eq!(pick_start(&[false, false, false, true, true]), Some(3));
+            assert_eq!(pick_start(&[false, false, false, false, true]), Some(4));
+            assert_eq!(pick_start(&[false; 5]), None);
         }
 
         #[test]
@@ -1567,3 +1837,11 @@ mod probe {
 #[path = "../src/range_guard/rules.rs"]
 #[allow(dead_code)] // Each probe uses only some of it.
 mod rules;
+
+#[cfg(windows)]
+#[path = "../src/reading/page.rs"]
+mod page;
+
+#[cfg(windows)]
+#[path = "common/outline.rs"]
+mod outline;
