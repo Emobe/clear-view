@@ -72,14 +72,6 @@ Note (2026-12-21, during B-004, by reading; not fixed or closed here): this may 
 
 Note (2026-12-24, during B-009, by reading; not fixed or closed here): the `Drop` and its three-feature condition were read again in the windows 0.62.2 source, so this is very likely not a leak. The doc comment on `take_int_array` in crates/cv-platform-win/src/focus/inner.rs still says the `VARIANT` has no `Drop`, which is wrong; its `VariantClear` leaves `VT_EMPTY`, so the second clear on drop does nothing.
 
-### B-009 The unit test bstr_value_gives_bstr_only frees the same string twice
-
-Found: 2026-12-21, during 11.5
-Severity: normal
-Repro: not given (found by reading; the test passes today but could crash at random).
-Notes: In crates/cv-platform-win/src/hover/map.rs the test looks like it frees the string by hand, then windows 0.62.2 frees it again when the `VARIANT` is dropped. The app's own code isn't affected, because it clears the value properly. The same automatic cleanup suggests B-008 isn't a real leak.
-Fix (2026-12-24, on fix/B-009-test-double-free, not approved yet): confirmed by reading. The test dropped `bstrVal` by hand while the variant still said `VT_BSTR`; `impl Drop for VARIANT` (windows 0.62.2 `src/extensions/Win32/System/Variant.rs`, compiled in by `src/extensions/Win32/System.rs` when `Win32_System_Variant`, `Win32_System_Com` and `Win32_System_Ole` are on, as they are here) then ran `VariantClear`, which frees a `VT_BSTR` string. The manual free is gone, so the variant is the only owner. No failing run was seen before the fix: a double free does not crash reliably.
-
 ### B-012 Mouse echo times out over a text box in a .NET window
 
 Found: 2026-12-22, during B-010
@@ -170,3 +162,13 @@ Area: cv-platform-win, the range guard (`hover/map.rs` `range_allowed`, ADR 0024
 Repro: a page in Brave with `<p>Before the field.</p><p><input type=password value="(23 characters)"></p>`, speech on, `CV_READ_LOG=1`. Start reading (R) before the field: a chunk of 24 units is allowed and a sentence of 23 characters is spoken. Or step by paragraph onto it: 24 characters. It should say "Part not read". Seen every time, also in the reading that master already has (12.2c).
 Notes: What gets through is one bullet for each character, so the password's length, never its characters; SAPI made no lasting sound of it (finished in about 15 ms), OneCore not tried. Cause, seen with temporary logging: for a range over the field's text and the line break after it, Brave gives the Document as the enclosing element and no children, so the guard has nothing to refuse. Without the line break the enclosing element is the password Edit and the range is refused, which is why steps by sentence and by line refuse it. The first character of the range alone does say `IsPassword` true, so a check there (and at each line, or at the end) could close the hole; that adds to ADR 0024's rule. Mouse echo uses the same guard on words and lines and was not checked for this. Edge not tried.
 Fix: one range guard for mouse echo, reading and steps (`range_guard.rs`, ADR 0031). It checks the range's last character apart from the rest, so the line break no longer hides the field, and refuses a range that a password field under the enclosing element overlaps. What is left of it: B-014.
+
+### B-009 The unit test bstr_value_gives_bstr_only frees the same string twice
+
+Found: 2026-12-21, during 11.5
+Fixed: 2026-12-24, on fix/B-009-test-double-free
+Severity: normal
+Repro: not given (found by reading; the test passes today but could crash at random).
+Notes: In crates/cv-platform-win/src/hover/map.rs the test looks like it frees the string by hand, then windows 0.62.2 frees it again when the `VARIANT` is dropped. The app's own code isn't affected, because it clears the value properly. The same automatic cleanup suggests B-008 isn't a real leak.
+Fix (2026-12-24, on fix/B-009-test-double-free, approved 2026-12-24): confirmed by reading. The test dropped `bstrVal` by hand while the variant still said `VT_BSTR`; `impl Drop for VARIANT` (windows 0.62.2 `src/extensions/Win32/System/Variant.rs`, compiled in by `src/extensions/Win32/System.rs` when `Win32_System_Variant`, `Win32_System_Com` and `Win32_System_Ole` are on, as they are here) then ran `VariantClear`, which frees a `VT_BSTR` string. The manual free is gone, so the variant is the only owner. No failing run was seen before the fix: a double free does not crash reliably.
+
