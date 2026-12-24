@@ -4,14 +4,6 @@ Recorded with /flow:bug, or by /flow:step when found outside the item being buil
 
 ## Open
 
-### B-017 Reading stops without a word at a password field in Brave
-
-Found: 2026-12-22, during 12.4b
-Severity: normal
-Area: cv-platform-win `reading/read.rs` (`make_chunk`, `chunk`), `reading/mod.rs` (`read_chunk`)
-Repro: a page in Brave with some paragraphs, then `<p><label>Pass <input type=password value="x"></label></p>`, then a list and more paragraphs. Speech on, pointer on the first paragraph, Ctrl+Alt+Shift+R. The text before the field is read, then reading ends: no "Part not read", and nothing after the field. Log: `chunk by line: REFUSED`, then `ended: a call failed or did not advance`. No password text is spoken or logged.
-Notes: The same with the magnifier off, when none of 12.4b's code runs, so it is older. The refused line is followed by a chunk that does not advance (or a call that fails; the log does not tell which), and `Session::stop` then drops the note that was waiting. Likely fix: go on from the end of the refused paragraph when the next line does not advance, and say a waiting "Part not read" before ending. Cause, from Chromium's source (`main`, 2026-12-22; not seen in a run): the refused line ends inside the `<input>`. Elsewhere Chromium moves an empty range on to the next text before it finds the line around it, but not inside a text field (`NormalizeTextRange`), so it gives the refused line again and nothing advances.
-
 ### B-018 Pausing reading can send the view to the caret when the caret did not move
 
 Found: 2026-12-22, during 12.4b
@@ -167,3 +159,14 @@ Area: cv-platform-win, the range guard (`hover/map.rs` `range_allowed`, ADR 0024
 Repro: a page in Brave with `<p>Before the field.</p><p><input type=password value="(23 characters)"></p>`, speech on, `CV_READ_LOG=1`. Start reading (R) before the field: a chunk of 24 units is allowed and a sentence of 23 characters is spoken. Or step by paragraph onto it: 24 characters. It should say "Part not read". Seen every time, also in the reading that master already has (12.2c).
 Notes: What gets through is one bullet for each character, so the password's length, never its characters; SAPI made no lasting sound of it (finished in about 15 ms), OneCore not tried. Cause, seen with temporary logging: for a range over the field's text and the line break after it, Brave gives the Document as the enclosing element and no children, so the guard has nothing to refuse. Without the line break the enclosing element is the password Edit and the range is refused, which is why steps by sentence and by line refuse it. The first character of the range alone does say `IsPassword` true, so a check there (and at each line, or at the end) could close the hole; that adds to ADR 0024's rule. Mouse echo uses the same guard on words and lines and was not checked for this. Edge not tried.
 Fix: one range guard for mouse echo, reading and steps (`range_guard.rs`, ADR 0031). It checks the range's last character apart from the rest, so the line break no longer hides the field, and refuses a range that a password field under the enclosing element overlaps. What is left of it: B-014.
+
+### B-017 Reading stops without a word at a password field in Brave
+
+Found: 2026-12-22, during 12.4b
+Fixed: 2026-12-24, on fix/B-017-reading-past-password
+Severity: normal
+Area: cv-platform-win `reading/read.rs` (`make_chunk`, `chunk`), `reading/mod.rs` (`read_chunk`)
+Repro: a page in Brave with some paragraphs, then `<p><label>Pass <input type=password value="x"></label></p>`, then a list and more paragraphs. Speech on, pointer on the first paragraph, Ctrl+Alt+Shift+R. The text before the field is read, then reading ends: no "Part not read", and nothing after the field. Log: `chunk by line: REFUSED`, then `ended: a call failed or did not advance`. No password text is spoken or logged.
+Notes: The same with the magnifier off, when none of 12.4b's code runs, so it is older. The refused line is followed by a chunk that does not advance (or a call that fails; the log does not tell which), and `Session::stop` then drops the note that was waiting. Likely fix: go on from the end of the refused paragraph when the next line does not advance, and say a waiting "Part not read" before ending. Cause, from Chromium's source (`main`, 2026-12-22; not seen in a run): the refused line ends inside the `<input>`. Elsewhere Chromium moves an empty range on to the next text before it finds the line around it, but not inside a text field (`NormalizeTextRange`), so it gives the refused line again and nothing advances.
+
+Fix: a refused paragraph is read line by line, and when the line at the position does not go on from it, as at the end of a password field in a browser, the next line is taken, else the rest of the paragraph (`map::next_line`). A "Part not read" that was still waiting is said before reading ends (`Session::fail`).

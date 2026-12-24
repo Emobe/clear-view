@@ -1,23 +1,12 @@
 # Next
 
-State: awaiting-approval
-Item: B-017 Reading stops without a word at a password field in Brave
-Branch: fix/B-017-reading-past-password
-ADR: 0028 (Accepted), 0031 for the range guard (Accepted, unchanged)
-Last approved: 12.4c, step/12.4c-follow-step, 2026-12-22
-Stacking: on
-Integration branch: integration/reading
-
-## Stack (coded, not tested or approved; in order)
-
-- 12.5 Highlight the spoken word: step/12.5-spoken-word-highlight, PR #153 (against master, stays open until approved).
-- 12.6a Wait for a browser page that is not ready: step/12.6a-browser-not-ready, PR #155 (against master, stays open until approved). Built before its first check.
-- 12.6b Reading starts at the visible part of a scrolled web page: step/12.6b-page-start, PR #156 (against master, stays open until approved). Built before its measurements.
-- B-017 Reading stops without a word at a password field in Brave: fix/B-017-reading-past-password (not merged into integration/reading yet).
-
-Your decision, 2026-12-22: these are tested together at the end, then approved. No item asks for its own test. Nothing is merged to master before that test, so master's NEXT.md still says Stacking: off; this file is the true one, and new branches are cut from integration/reading. Each item's Verify list goes under "Verify" below.
-
-Next: the full test on integration/reading, with the Verify lists of 12.5, 12.6a and 12.6b below. 12.6b is the last coded item of Phase 12, so nothing is left to stack. Then /flow:approve each item, or /flow:step with the item and what is wrong. After that 12.7 (you), the tester build.
+State: ready
+Item: 12.7 (you) Tester build. Feedback into docs/FEEDBACK.md.
+Branch: none
+ADR: none (an owner task)
+Last approved: B-017, fix/B-017-reading-past-password, 2026-12-24
+Stacking: off
+Integration branch: none
 
 ## Notes
 
@@ -33,6 +22,7 @@ Next: the full test on integration/reading, with the Verify lists of 12.5, 12.6a
 
 ## Resume
 
+- B-017 approved by your /flow:approve on 2026-12-24, one command for 12.5, 12.6a (typed 12.61), 12.6b, B-017, B-015 and B-009, with no notes, after the full test of integration/reading that Claude ran at your request the same day (results in docs/NEXT.md on integration/reading). PR #157 not merged yet; the six branches are one stack: merge in the order #153, #155, #156, #157, #158, #159. Next after the six are merged: 12.7 (yours); B-018 (minor) still needs an ADR before it can be fixed; the test setup in scripts/verify and the test results are only on integration/reading.
 - B-017 built (2026-12-22, ADR 0028), gate passed, with `cargo build -p app --no-default-features`; the app was not run, so the cause (from Chromium's source) and the fix are not proved in a browser. Plan approved in chat on 2026-12-22, with one reading of ADR 0028: "line by line" takes the next line when the line at the position does not advance. cv-platform-win `reading/`: `LineBy`, `next_line` (map.rs), `line_from` (read.rs); cv-core `Session::fail`. If reading still stops there, the log now says which: `the chunk by … did not advance`, or only `ended: a call …`. `read_probe` has its own copy of the chunk loop, not changed. B-014 stays open.
 - 12.6b built (2026-12-22, ADR 0036), gate passed, with `cargo build -p app --no-default-features`; neither the app nor the probe was run, so nothing is known yet about a scrolled page (Verify 12.6b, 1). `reading/page.rs`: `scrolled`, `visible_box`, `page_points`, `on_screen`, `search`, `page_line`; read.rs: `page_start`, `scroll_percent`, `page_box`, `at_page_point`; `Reader::start` takes the foreground window; hover/read.rs gains `screen_rect`. `read_probe`: the `page` lines and `--page`. To take the feature out again: revert the commit "feat(read): start at the visible part of a scrolled web page"; the probe keeps page.rs.
 - 12.6a built (2026-12-22, ADR 0035), gate passed, with `cargo build -p app --no-default-features`; the app was not run, and the first check is still to do (Verify 12.6a, 1). cv-platform-win `reading/`: `not_ready`, `wait_step`, `wait_line` (map.rs), `Found::NotReady`, `is_empty` (read.rs), `Missed`, `Waiting`, `Want`, `wait`, `try_again`, `missed`, `cancel_wait`, `step_in` (mod.rs); `focus::dialog::window_class` is `pub(crate)`. The window is compared once more before giving up, so a switch in the last 100 ms is silent. To take it out again: revert its merge into integration/reading.
@@ -103,58 +93,7 @@ Next: the full test on integration/reading, with the Verify lists of 12.5, 12.6a
 
 ## Verify
 
-### 12.5
-
-Speech on, the magnifier on, a text file in Notepad unless it says otherwise. The controls are in the panel under Speech.
-
-1. 10x fullscreen, Ctrl+Alt+Shift+R: a yellow frame moves with the voice and covers no letters.
-2. Frame, Underline and Block, each with the four colour filters: the mark keeps its own colour.
-3. Change the colour and the thickness while it reads: the mark changes at once. Restart the app: they are kept. Thickness is greyed out for Block.
-4. Pause with Ctrl+Alt+Shift+R, press Ctrl, and let the text end: the mark goes each time.
-5. Step with Ctrl+Alt+Shift+Right and Left by word, line, sentence and paragraph: the words are marked, and the mark goes once the step has been spoken, and on Ctrl.
-6. Docked, with the pointer near the panel so the desktop pans: the mark is in the panel only, never in the panned area.
-7. A Brave page, reading past the bottom of the window: after each scroll the mark is back on the voice by the next word or two. It can sit on the wrong text until then.
-8. "Follow the word being read" off, highlight on: the view stays and the word is still marked when it is in view; the document still scrolls. Both off: no mark, no scrolling.
-9. Put the pointer on the word being read: the pointer is drawn on top of the mark.
-10. Speech off: the magnifier looks and behaves as before.
-11. `cargo run -p app --no-default-features`: the same as 10, and no highlight controls.
-
-### 12.6a
-
-Speech on, `CV_READ_LOG=1`. A new browser process each time: `brave.exe` or `msedge.exe` with `--user-data-dir=<a new empty folder> --no-first-run <a page with text>`.
-
-1. **The first check of ADR 0035, done late.** 10 new processes each in Brave and Edge, Ctrl+Alt+Shift+R as soon as the page shows. One press reads the page, and the log says `[read] not ready` and then `ready after N tries` for some of them. If `not ready` never comes in all 20, the wait is not needed: say so, and the code comes out.
-2. In the same 20: nothing cuts the reading off right after it starts (`session N paused` with no key pressed). If it does, the browser's focus announcement paused it, and ADR 0035 has to be raised again.
-3. A new process, a step key first: one unit is spoken.
-4. A blank page (`about:blank`), the focus in the page: "Nothing to read here" after about 2 s. During those 2 s, Ctrl and Alt+Tab each end it and nothing is said; R starts again.
-5. A page with a password field focused: "Password field".
-6. File Explorer's file list and Terminal: the answer comes at once, as before.
-7. Speech off: the magnifier looks and behaves as before.
-8. `cargo run -p app --no-default-features`: the same as 7.
-
-### 12.6b
-
-1. **The measurements of ADR 0036, done late.** Close clear-view. `cargo run -p cv-platform-win --example read_probe -- --page`, in Brave and in Edge, the pointer outside the page. Click in the page, scroll it, press Ctrl+Alt+Shift+R (again if `elem` finds no Document), and leave it alone for 6 s. Five pages: a Wikipedia article scrolled halfway, one with a fixed header, one with a side menu, one that scrolls inside a panel, one not scrolled.
-   **On the Wikipedia article, in the block "3 s later", in both browsers:** the scroll is above 0%, `page start` says `hit`, the blue outline is on text you can see, and it took under 150 ms. If any of these fails, the feature comes out and ADR 0036 is raised again.
-2. clear-view with speech on and `CV_READ_LOG=1`, the Wikipedia article scrolled halfway, the pointer outside the page: Ctrl+Alt+Shift+R starts near the top of what you see, and the log says `page start: scrolled N%, point ... hit`.
-3. The same with Ctrl+Alt+Shift+Right as the first key, by word, line, sentence and paragraph (Ctrl+Alt+Shift+U).
-4. The pointer inside the page: reading starts at the pointer, with no `page start` line.
-5. The article not scrolled: reading starts at the top, and the log says `top`.
-6. Notepad: reading starts at the caret, with no `page start` line.
-7. Speech off: the magnifier looks and behaves as before.
-8. `cargo run -p app --no-default-features`: the same as 7.
-
-### B-017
-
-Speech on, `CV_READ_LOG=1`, the pointer on the first paragraph, Ctrl+Alt+Shift+R.
-
-1. In Brave and in Edge, a page with some paragraphs, then `<p><label>Pass <input type=password value="x"></label></p>`, then a list and more paragraphs: the text before the field, "Part not read" once, then the list and the rest. The log has `REFUSED` and no `ended: a call`; a chunk by `next line` or `rest` shows the fix at work.
-2. A long paragraph with the field in the middle, wrapping over several lines: the lines after the field's line are read.
-3. The field last on the page: "Part not read", then "End of text".
-4. An empty field, and two fields in a row: reading goes on. No bullets and no length are spoken or logged.
-5. Notepad and a Wikipedia article: read as before.
-6. Speech off: the magnifier looks and behaves as before.
-7. `cargo run -p app --no-default-features`: the same as 6.
+Nothing is awaiting approval on this branch.
 
 ## Notes
 
