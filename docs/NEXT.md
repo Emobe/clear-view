@@ -4,8 +4,8 @@ State: ready
 Item: B-018 Pausing reading can send the view to the caret when the caret did not move
 Branch: none
 ADR: needed, none yet (/flow:adr B-018)
-Last approved: 12.4c, step/12.4c-follow-step, 2026-12-22
-Stacking: off (your decision, 2026-12-24: no more stacking; Claude runs the Verify lists). The six items below are still only on integration/reading, not approved and not merged.
+Last approved: 12.5, 12.6a, 12.6b, B-017, B-015 and B-009, each on its own branch, 2026-12-24
+Stacking: off (your decision, 2026-12-24: no more stacking; Claude runs the Verify lists). All six items below were approved on 2026-12-24 by one /flow:approve (12.6a typed as 12.61), with no notes; the approval is recorded on each item's own branch, not here. None is merged: the branches are one stack, so merge in the order #153, #155, #156, #157, #158, #159.
 Integration branch: integration/reading
 
 ## Full test of integration/reading, 2026-12-24
@@ -21,7 +21,7 @@ Run by Claude at your request (debug builds, SAPI Hazel, volume 10, second monit
 - **Speech off (once, for 12.5, 12.6a, 12.6b, B-017, B-015):** the overlay shows and hides on Z, zoom 8 became 9 after Up, Up, Down, no `[read]` or `[tts]` line for R, a step, U or M. **`--no-default-features` (once):** the same `[track]` decisions as the default build, and no Speech section or highlight controls in the panel (screenshot).
 - Seen once, not followed up: the first simulated Ctrl+Alt+Shift+R of the day left Notepad's File menu focused, which paused reading (twice in about 30 presses, never in the 24 that followed). It may be the test's key timing.
 
-Next, yours to decide: /flow:approve for what passed (12.6b, B-017, B-009, and 12.5 once you have looked at the mark), and /flow:step B-015 or /flow:step 12.6a with what is wrong above.
+Next: /flow:merge for each of the six PRs in the order above. Still open with no bug id: the end of a web text box is silent (B-015), an immediate press in a new browser window is cut off (12.6a), and a focus timeout in Notepad after the read key that stops caret speech there (scripts/verify/README.md). This branch also holds two commits no PR has: this file's test results and the test setup in scripts/verify.
 
 ## Stack (coded, not approved; in order)
 
