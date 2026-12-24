@@ -173,7 +173,9 @@ fn runtime_id(element: &IUIAutomationElement) -> Option<Vec<i32>> {
 }
 
 /// The variant's `i32` array, then `VariantClear` whatever its shape (B-002). The Win32 `VARIANT`
-/// of windows 0.62 has no `Drop`, so without the clear the `SAFEARRAY` it owns is never freed.
+/// of windows 0.62.2 has a `Drop` that runs `VariantClear` too (B-008, test
+/// `dropping_a_variant_releases_the_object_it_holds`), so this clear is not needed to free the
+/// `SAFEARRAY`; it leaves `VT_EMPTY`, and the clear on drop then does nothing.
 fn take_int_array(variant: &mut VARIANT) -> Option<Vec<i32>> {
     let id = int_array(variant);
     let _ = unsafe { VariantClear(variant) };
@@ -232,6 +234,58 @@ mod tests {
         assert_eq!(take_int_array(&mut variant), Some(values.to_vec()));
         // VariantClear frees the array and leaves VT_EMPTY.
         assert_eq!(vt(&variant), VT_EMPTY);
+    }
+
+    /// B-008: `MsaaSource::children` (dialog.rs) lets the vector `AccessibleChildren` filled drop,
+    /// and Microsoft says the caller releases each child object. The `Drop` of windows 0.62.2's
+    /// `VARIANT` does that. If a crate update takes the `Drop` away, this fails.
+    #[test]
+    fn dropping_a_variant_releases_the_object_it_holds() {
+        use std::ffi::c_void;
+        use std::sync::atomic::{AtomicU32, Ordering};
+
+        use windows::Win32::System::{Com::IDispatch, Variant::VT_DISPATCH};
+        use windows::core::{GUID, HRESULT, Interface};
+
+        /// `IUnknown`'s three methods, then `IDispatch`'s four, which nothing here calls.
+        #[repr(C)]
+        struct Vtbl {
+            query: unsafe extern "system" fn(*mut c_void, *const GUID, *mut *mut c_void) -> HRESULT,
+            add_ref: unsafe extern "system" fn(*mut c_void) -> u32,
+            release: unsafe extern "system" fn(*mut c_void) -> u32,
+            rest: [usize; 4],
+        }
+        /// An object that only counts its references. It lives on the stack and never frees itself.
+        #[repr(C)]
+        struct Object {
+            vtbl: *const Vtbl,
+            count: AtomicU32,
+        }
+        unsafe extern "system" fn query(_: *mut c_void, _: *const GUID, out: *mut *mut c_void) -> HRESULT {
+            unsafe { *out = std::ptr::null_mut() };
+            // E_NOINTERFACE
+            HRESULT(0x8000_4002_u32 as i32)
+        }
+        unsafe extern "system" fn add_ref(this: *mut c_void) -> u32 {
+            unsafe { &*(this as *const Object) }.count.fetch_add(1, Ordering::SeqCst) + 1
+        }
+        unsafe extern "system" fn release(this: *mut c_void) -> u32 {
+            unsafe { &*(this as *const Object) }.count.fetch_sub(1, Ordering::SeqCst) - 1
+        }
+        static VTBL: Vtbl = Vtbl { query, add_ref, release, rest: [0; 4] };
+
+        let object = Object { vtbl: &VTBL, count: AtomicU32::new(1) };
+        // SAFETY: `object` starts with a pointer to a table laid out as `IDispatch`'s, outlives
+        // every use below, and the one reference counted above is the one handed over here.
+        let dispatch = unsafe { IDispatch::from_raw(&object as *const Object as *mut c_void) };
+        let variant = VARIANT::from(dispatch);
+        assert_eq!(vt(&variant), VT_DISPATCH);
+        assert_eq!(object.count.load(Ordering::SeqCst), 1, "the variant holds the one reference");
+
+        // As in `MsaaSource::children`: a vector of variants, some empty, dropped as a whole.
+        let children = vec![VARIANT::default(), variant, VARIANT::default()];
+        drop(children);
+        assert_eq!(object.count.load(Ordering::SeqCst), 0, "released on drop");
     }
 
     #[test]
