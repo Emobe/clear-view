@@ -23,6 +23,8 @@ pub(crate) struct Tracker {
     logged_source: Option<CaretSource>,
     /// Whether "no source" was logged since the foreground changed.
     logged_none: bool,
+    /// Whether "off screen" was logged since the foreground changed.
+    logged_off_screen: bool,
     /// Set once uia or the focus rectangle answers; cleared by a focus or foreground change.
     polling: bool,
 }
@@ -49,45 +51,78 @@ impl Tracker {
         self.polling = false;
         self.logged_source = None;
         self.logged_none = false;
+        self.logged_off_screen = false;
     }
 
     /// Takes one read of the chain for `app` and says what to publish and log. Events go out
-    /// only on change: a new rectangle, source or app, or the caret going away.
-    pub fn update(&mut self, at: Instant, app: &AppId, found: Option<Found>) -> Outcome {
+    /// only on change: a new rectangle or app, a caret where a focus rectangle was or the other
+    /// way round, or the caret going away. Another caret source at the same place is logged and
+    /// not published: the caret did not move (ADR 0045).
+    ///
+    /// `on_a_monitor` says whether a rectangle touches a monitor. A caret that touches none is
+    /// scrolled out of view: it counts as no caret, so the view holds (ADR 0045). A focus
+    /// rectangle is not asked about: it is a control, and still a place when partly off the screen.
+    pub fn update(
+        &mut self,
+        at: Instant,
+        app: &AppId,
+        found: Option<Found>,
+        on_a_monitor: impl FnOnce(ScreenRect) -> bool,
+    ) -> Outcome {
         let mut outcome = Outcome::default();
+        let off_screen = matches!(found, Some((rect, source)) if is_caret(source) && !on_a_monitor(rect));
         match found {
             Some(found) => {
                 if matches!(found.1, CaretSource::Uia | CaretSource::FocusRect) {
                     self.polling = true;
+                }
+                if off_screen {
+                    if !self.logged_off_screen {
+                        self.logged_off_screen = true;
+                        outcome.log = Some(format!("[caret] off screen in {}", app.exe));
+                    }
+                    outcome.event = self.lose(at, app);
+                    return outcome;
                 }
                 if self.logged_source != Some(found.1) {
                     self.logged_source = Some(found.1);
                     outcome.log =
                         Some(format!("[caret] {} in {} at {}", found.1.name(), app.exe, found.0));
                 }
-                let current = (found, app.clone());
-                if self.last.as_ref() != Some(&current) {
+                let same = self.last.as_ref().is_some_and(|((rect, source), last_app)| {
+                    *rect == found.0 && is_caret(*source) == is_caret(found.1) && last_app == app
+                });
+                if !same {
                     outcome.event = Some(CoreEvent::CaretMoved {
                         at,
                         rect: found.0,
                         source: found.1,
                         app: app.clone(),
                     });
-                    self.last = Some(current);
                 }
+                self.last = Some((found, app.clone()));
             }
             None => {
                 if !self.logged_none {
                     self.logged_none = true;
                     outcome.log = Some(format!("[caret] no source in {}", app.exe));
                 }
-                if self.last.take().is_some() {
-                    outcome.event = Some(CoreEvent::CaretLost { at, app: app.clone() });
-                }
+                outcome.event = self.lose(at, app);
             }
         }
         outcome
     }
+
+    /// `CaretLost` if a caret was published before.
+    fn lose(&mut self, at: Instant, app: &AppId) -> Option<CoreEvent> {
+        self.last.take().map(|_| CoreEvent::CaretLost { at, app: app.clone() })
+    }
+}
+
+/// The caret itself, from any of the three caret sources, and not the focused control's rectangle.
+/// cv-core's `Tracker` tells only these two apart.
+fn is_caret(source: CaretSource) -> bool {
+    !matches!(source, CaretSource::FocusRect)
 }
 
 #[cfg(test)]
@@ -100,6 +135,16 @@ mod tests {
 
     fn rect(left: i32) -> ScreenRect {
         ScreenRect { left, top: 100, width: 2, height: 20 }
+    }
+
+    /// Rectangles further left than this count as off every monitor in these tests.
+    const SCREEN_LEFT: i32 = -100;
+
+    impl Tracker {
+        /// One read now, on a screen that starts at `SCREEN_LEFT`.
+        fn read(&mut self, app: &AppId, found: Option<Found>) -> Outcome {
+            self.update(Instant::now(), app, found, |r| r.left + r.width as i32 > SCREEN_LEFT)
+        }
     }
 
     fn is_moved(o: &Outcome, want: ScreenRect, want_source: CaretSource, want_app: &AppId) -> bool {
@@ -115,7 +160,7 @@ mod tests {
     fn first_caret_is_published_and_logged() {
         let mut t = Tracker::new();
         let notepad = app("notepad.exe", 1);
-        let o = t.update(Instant::now(), &notepad, Some((rect(10), CaretSource::Msaa)));
+        let o = t.read(&notepad, Some((rect(10), CaretSource::Msaa)));
         assert!(is_moved(&o, rect(10), CaretSource::Msaa, &notepad));
         assert_eq!(o.log.as_deref(), Some("[caret] msaa in notepad.exe at (10, 100) 2x20"));
     }
@@ -124,8 +169,8 @@ mod tests {
     fn same_caret_again_publishes_nothing() {
         let mut t = Tracker::new();
         let notepad = app("notepad.exe", 1);
-        t.update(Instant::now(), &notepad, Some((rect(10), CaretSource::Msaa)));
-        let o = t.update(Instant::now(), &notepad, Some((rect(10), CaretSource::Msaa)));
+        t.read(&notepad, Some((rect(10), CaretSource::Msaa)));
+        let o = t.read(&notepad, Some((rect(10), CaretSource::Msaa)));
         assert_eq!(o, Outcome::default());
     }
 
@@ -133,20 +178,102 @@ mod tests {
     fn a_move_is_published_but_not_logged() {
         let mut t = Tracker::new();
         let notepad = app("notepad.exe", 1);
-        t.update(Instant::now(), &notepad, Some((rect(10), CaretSource::Msaa)));
-        let o = t.update(Instant::now(), &notepad, Some((rect(18), CaretSource::Msaa)));
+        t.read(&notepad, Some((rect(10), CaretSource::Msaa)));
+        let o = t.read(&notepad, Some((rect(18), CaretSource::Msaa)));
         assert!(is_moved(&o, rect(18), CaretSource::Msaa, &notepad));
         assert_eq!(o.log, None);
     }
 
+    /// B-018: msaa answering where uia did is not a caret that moved (ADR 0045).
     #[test]
-    fn a_new_source_at_the_same_place_is_published_and_logged() {
+    fn a_new_caret_source_at_the_same_place_is_logged_and_not_published() {
+        for (first, second, name) in [
+            (CaretSource::Msaa, CaretSource::Uia, "uia"),
+            (CaretSource::Uia, CaretSource::Msaa, "msaa"),
+            (CaretSource::Msaa, CaretSource::Gui, "gui"),
+        ] {
+            let mut t = Tracker::new();
+            let notepad = app("notepad.exe", 1);
+            t.read(&notepad, Some((rect(10), first)));
+            let o = t.read(&notepad, Some((rect(10), second)));
+            assert_eq!(o.event, None, "{first:?} then {second:?}");
+            assert_eq!(o.log, Some(format!("[caret] {name} in notepad.exe at (10, 100) 2x20")));
+            // The new source at another place is a move.
+            let o = t.read(&notepad, Some((rect(18), second)));
+            assert!(is_moved(&o, rect(18), second, &notepad));
+        }
+    }
+
+    #[test]
+    fn a_focus_rect_where_a_caret_was_is_published_and_the_other_way_round() {
         let mut t = Tracker::new();
         let notepad = app("notepad.exe", 1);
-        t.update(Instant::now(), &notepad, Some((rect(10), CaretSource::Msaa)));
-        let o = t.update(Instant::now(), &notepad, Some((rect(10), CaretSource::Uia)));
+        t.read(&notepad, Some((rect(10), CaretSource::Msaa)));
+        let o = t.read(&notepad, Some((rect(10), CaretSource::FocusRect)));
+        assert!(is_moved(&o, rect(10), CaretSource::FocusRect, &notepad));
+        let o = t.read(&notepad, Some((rect(10), CaretSource::Uia)));
         assert!(is_moved(&o, rect(10), CaretSource::Uia, &notepad));
-        assert_eq!(o.log.as_deref(), Some("[caret] uia in notepad.exe at (10, 100) 2x20"));
+    }
+
+    /// B-018: Notepad gave a caret scrolled out of view as 1x1 far above the screen.
+    #[test]
+    fn a_caret_off_every_monitor_is_lost_and_logged_once() {
+        let mut t = Tracker::new();
+        let notepad = app("notepad.exe", 1);
+        t.read(&notepad, Some((rect(10), CaretSource::Msaa)));
+        let o = t.read(&notepad, Some((rect(-5000), CaretSource::Gui)));
+        assert!(is_lost(&o, &notepad));
+        assert_eq!(o.log.as_deref(), Some("[caret] off screen in notepad.exe"));
+        // Still off the screen, somewhere else: nothing more.
+        let o = t.read(&notepad, Some((rect(-6000), CaretSource::Gui)));
+        assert_eq!(o, Outcome::default());
+        // A new foreground logs it again.
+        t.foreground_changed();
+        let o = t.read(&notepad, Some((rect(-6000), CaretSource::Gui)));
+        assert_eq!(o.event, None);
+        assert_eq!(o.log.as_deref(), Some("[caret] off screen in notepad.exe"));
+    }
+
+    #[test]
+    fn a_caret_off_screen_from_the_start_publishes_nothing() {
+        let mut t = Tracker::new();
+        let o = t.read(&app("notepad.exe", 1), Some((rect(-5000), CaretSource::Msaa)));
+        assert_eq!(o.event, None);
+    }
+
+    #[test]
+    fn a_caret_partly_on_a_monitor_is_published() {
+        let mut t = Tracker::new();
+        let notepad = app("notepad.exe", 1);
+        // 2 wide from -101: its right edge is on the screen.
+        let o = t.read(&notepad, Some((rect(SCREEN_LEFT - 1), CaretSource::Msaa)));
+        assert!(is_moved(&o, rect(SCREEN_LEFT - 1), CaretSource::Msaa, &notepad));
+    }
+
+    #[test]
+    fn a_caret_back_on_the_screen_is_published() {
+        let mut t = Tracker::new();
+        let notepad = app("notepad.exe", 1);
+        t.read(&notepad, Some((rect(10), CaretSource::Msaa)));
+        t.read(&notepad, Some((rect(-5000), CaretSource::Msaa)));
+        // At the place it was before it went: it was lost in between, so it is published.
+        let o = t.read(&notepad, Some((rect(10), CaretSource::Msaa)));
+        assert!(is_moved(&o, rect(10), CaretSource::Msaa, &notepad));
+    }
+
+    #[test]
+    fn an_off_screen_focus_rect_is_published() {
+        let mut t = Tracker::new();
+        let notepad = app("notepad.exe", 1);
+        let o = t.read(&notepad, Some((rect(-5000), CaretSource::FocusRect)));
+        assert!(is_moved(&o, rect(-5000), CaretSource::FocusRect, &notepad));
+    }
+
+    #[test]
+    fn an_off_screen_uia_caret_is_still_polled() {
+        let mut t = Tracker::new();
+        t.read(&app("WindowsTerminal.exe", 5), Some((rect(-5000), CaretSource::Uia)));
+        assert!(t.polling(), "no WinEvent says when it comes back");
     }
 
     #[test]
@@ -154,8 +281,8 @@ mod tests {
         let mut t = Tracker::new();
         let a = app("notepad.exe", 1);
         let b = app("notepad.exe", 2);
-        t.update(Instant::now(), &a, Some((rect(10), CaretSource::Msaa)));
-        let o = t.update(Instant::now(), &b, Some((rect(10), CaretSource::Msaa)));
+        t.read(&a, Some((rect(10), CaretSource::Msaa)));
+        let o = t.read(&b, Some((rect(10), CaretSource::Msaa)));
         assert!(is_moved(&o, rect(10), CaretSource::Msaa, &b));
     }
 
@@ -163,27 +290,27 @@ mod tests {
     fn losing_the_caret_publishes_caret_lost_once() {
         let mut t = Tracker::new();
         let notepad = app("notepad.exe", 1);
-        t.update(Instant::now(), &notepad, Some((rect(10), CaretSource::Msaa)));
-        let o = t.update(Instant::now(), &notepad, None);
+        t.read(&notepad, Some((rect(10), CaretSource::Msaa)));
+        let o = t.read(&notepad, None);
         assert!(is_lost(&o, &notepad));
-        let o = t.update(Instant::now(), &notepad, None);
+        let o = t.read(&notepad, None);
         assert_eq!(o.event, None);
     }
 
     #[test]
     fn no_caret_from_the_start_publishes_nothing() {
         let mut t = Tracker::new();
-        let o = t.update(Instant::now(), &app("soffice.bin", 3), None);
+        let o = t.read(&app("soffice.bin", 3), None);
         assert_eq!(o.event, None);
     }
 
     #[test]
     fn caret_lost_names_the_current_app() {
         let mut t = Tracker::new();
-        t.update(Instant::now(), &app("notepad.exe", 1), Some((rect(10), CaretSource::Msaa)));
+        t.read(&app("notepad.exe", 1), Some((rect(10), CaretSource::Msaa)));
         t.foreground_changed();
         let office = app("soffice.bin", 3);
-        let o = t.update(Instant::now(), &office, None);
+        let o = t.read(&office, None);
         assert!(is_lost(&o, &office));
     }
 
@@ -191,9 +318,9 @@ mod tests {
     fn caret_back_after_lost_is_published_again() {
         let mut t = Tracker::new();
         let notepad = app("notepad.exe", 1);
-        t.update(Instant::now(), &notepad, Some((rect(10), CaretSource::Msaa)));
-        t.update(Instant::now(), &notepad, None);
-        let o = t.update(Instant::now(), &notepad, Some((rect(10), CaretSource::Msaa)));
+        t.read(&notepad, Some((rect(10), CaretSource::Msaa)));
+        t.read(&notepad, None);
+        let o = t.read(&notepad, Some((rect(10), CaretSource::Msaa)));
         assert!(is_moved(&o, rect(10), CaretSource::Msaa, &notepad));
     }
 
@@ -201,13 +328,13 @@ mod tests {
     fn no_source_is_logged_once_per_foreground_change() {
         let mut t = Tracker::new();
         let office = app("soffice.bin", 3);
-        let o = t.update(Instant::now(), &office, None);
+        let o = t.read(&office, None);
         assert_eq!(o.log.as_deref(), Some("[caret] no source in soffice.bin"));
-        assert_eq!(t.update(Instant::now(), &office, None).log, None);
+        assert_eq!(t.read(&office, None).log, None);
         t.focus_changed();
-        assert_eq!(t.update(Instant::now(), &office, None).log, None);
+        assert_eq!(t.read(&office, None).log, None);
         t.foreground_changed();
-        let o = t.update(Instant::now(), &office, None);
+        let o = t.read(&office, None);
         assert_eq!(o.log.as_deref(), Some("[caret] no source in soffice.bin"));
     }
 
@@ -215,9 +342,9 @@ mod tests {
     fn the_same_source_is_not_logged_again_after_a_gap() {
         let mut t = Tracker::new();
         let edge = app("msedge.exe", 4);
-        t.update(Instant::now(), &edge, Some((rect(10), CaretSource::Msaa)));
-        t.update(Instant::now(), &edge, None);
-        let o = t.update(Instant::now(), &edge, Some((rect(30), CaretSource::Msaa)));
+        t.read(&edge, Some((rect(10), CaretSource::Msaa)));
+        t.read(&edge, None);
+        let o = t.read(&edge, Some((rect(30), CaretSource::Msaa)));
         assert_eq!(o.log, None);
     }
 
@@ -226,9 +353,9 @@ mod tests {
         let mut t = Tracker::new();
         let a = app("notepad.exe", 1);
         let b = app("notepad.exe", 2);
-        t.update(Instant::now(), &a, Some((rect(10), CaretSource::Msaa)));
+        t.read(&a, Some((rect(10), CaretSource::Msaa)));
         t.foreground_changed();
-        let o = t.update(Instant::now(), &b, Some((rect(40), CaretSource::Msaa)));
+        let o = t.read(&b, Some((rect(40), CaretSource::Msaa)));
         assert_eq!(o.log.as_deref(), Some("[caret] msaa in notepad.exe at (40, 100) 2x20"));
     }
 
@@ -242,7 +369,7 @@ mod tests {
             (CaretSource::FocusRect, true),
         ] {
             let mut t = Tracker::new();
-            t.update(Instant::now(), &notepad, Some((rect(10), source)));
+            t.read(&notepad, Some((rect(10), source)));
             assert_eq!(t.polling(), polls, "{source:?}");
         }
     }
@@ -251,15 +378,15 @@ mod tests {
     fn polling_survives_a_lost_caret_until_focus_or_foreground_changes() {
         let term = app("WindowsTerminal.exe", 5);
         let mut t = Tracker::new();
-        t.update(Instant::now(), &term, Some((rect(10), CaretSource::Uia)));
-        t.update(Instant::now(), &term, None);
+        t.read(&term, Some((rect(10), CaretSource::Uia)));
+        t.read(&term, None);
         assert!(t.polling());
-        t.update(Instant::now(), &term, Some((rect(10), CaretSource::Msaa)));
+        t.read(&term, Some((rect(10), CaretSource::Msaa)));
         assert!(t.polling());
         t.focus_changed();
         assert!(!t.polling());
 
-        t.update(Instant::now(), &term, Some((rect(10), CaretSource::Uia)));
+        t.read(&term, Some((rect(10), CaretSource::Uia)));
         assert!(t.polling());
         t.foreground_changed();
         assert!(!t.polling());

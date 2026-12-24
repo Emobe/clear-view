@@ -296,7 +296,7 @@ fn read_once(
     // Our own windows (the settings panel) have no caret to follow. Reading them would also
     // send WM_GETOBJECT to the main thread, which at exit is waiting for this one.
     let found = if fg.pid == own_pid { None } else { read_chain(uia, &fg) };
-    let outcome = tracker.update(at, app, found);
+    let outcome = tracker.update(at, app, found, read::on_a_monitor);
     if let Some(line) = outcome.log {
         eprintln!("{line}");
     }
