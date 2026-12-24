@@ -1,0 +1,8 @@
+The quick brown fox jumps over the lazy dog. This is the second sentence of the first paragraph. Here is a third one, a little longer than the others, so that reading it takes a moment.
+A second paragraph starts here. I think a short word like a or I should be spoken too. The magnifier follows each word as it is read.
+Third paragraph, with numbers: 1, 2, 3 and 42. It ends with a question, does it not? Yes, it does.
+The fourth paragraph is here to give the reader something more to do before the empty line that follows it.
+Fifth paragraph. Short.
+
+After the empty line comes this paragraph. It has two sentences.
+The last paragraph of the file ends here.
