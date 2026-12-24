@@ -13,6 +13,7 @@ Integration branch: integration/13-speech
 Cut from step/13.1a-speech-on-by-default on 2026-12-24. Coded, not tested by hand, not approved. Master's docs/NEXT.md still says `Stacking: off`.
 
 1. 13.1a Speech on by default (ADR 0039, 0042), step/13.1a-speech-on-by-default, PR #161 against master. Its Verify list is below.
+2. B-008 The MSAA dialog read never releases the child objects (no ADR), fix/B-008-accessible-children-release. Not a leak: the new test `dropping_a_variant_releases_the_object_it_holds` (cv-platform-win `focus/inner.rs`) shows that dropping the vector releases each child. Only that test and two comments changed, no behaviour. Gate passed, with `cargo build -p app --no-default-features`. Verify: `cargo test -p cv-platform-win --lib dropping_a_variant` passes; nothing to run by hand. Approve with /flow:approve B-008, which closes it as not a bug.
 
 Open bugs not on the stack, and why (2026-12-24, from docs/BUGS.md and the code, nothing run):
 
