@@ -9,7 +9,7 @@ use cv_core::{CaretSource, ScreenRect};
 use windows::{
     Win32::{
         Foundation::{CloseHandle, HWND, POINT, RECT},
-        Graphics::Gdi::ClientToScreen,
+        Graphics::Gdi::{ClientToScreen, MONITOR_DEFAULTTONULL, MonitorFromRect},
         System::{
             Com::SAFEARRAY,
             Ole::{SafeArrayDestroy, SafeArrayGetElement, SafeArrayGetLBound, SafeArrayGetUBound},
@@ -57,6 +57,19 @@ pub(crate) fn foreground() -> Option<Foreground> {
     let mut pid = 0;
     let tid = unsafe { GetWindowThreadProcessId(hwnd, Some(&mut pid)) };
     (tid != 0).then_some(Foreground { hwnd, pid, tid })
+}
+
+/// Whether `rect` touches a monitor (ADR 0045): `MonitorFromRect` gives no monitor for a rectangle
+/// that intersects none. A caret scrolled out of view can come back as a rectangle far off the
+/// screen (B-018). An empty rectangle is asked about as one pixel.
+pub(super) fn on_a_monitor(rect: ScreenRect) -> bool {
+    let area = RECT {
+        left: rect.left,
+        top: rect.top,
+        right: rect.left.saturating_add(rect.width.max(1) as i32),
+        bottom: rect.top.saturating_add(rect.height.max(1) as i32),
+    };
+    !unsafe { MonitorFromRect(&area, MONITOR_DEFAULTTONULL) }.is_invalid()
 }
 
 /// Walks the chain for `fg`. `uia` is `None` when UI Automation could not be created; uia and
