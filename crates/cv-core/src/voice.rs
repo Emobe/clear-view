@@ -112,18 +112,51 @@ pub fn choose_voice(
     onecore_default: Option<&VoiceId>,
     display_language: &str,
 ) -> VoiceChoice {
-    let find = |id: &VoiceId| voices.iter().find(|v| &v.id == id);
-    let saved_found = saved.and_then(find);
-    let saved_missing = saved.is_some() && saved_found.is_none();
-    let found = saved_found
-        .or_else(|| onecore_default.and_then(find))
-        .or_else(|| sapi_for_language(voices, display_language))
-        .or_else(|| voices.iter().find(|v| v.id.engine == Engine::Sapi))
-        .or_else(|| voices.first());
-    match found {
-        Some(voice) => VoiceChoice::Use { voice: voice.clone(), saved_missing },
+    let VoiceOrder { candidates, saved_missing } = voice_order(saved, voices, onecore_default, display_language);
+    match candidates.into_iter().next() {
+        Some(voice) => VoiceChoice::Use { voice, saved_missing },
         None => VoiceChoice::NoVoices,
     }
+}
+
+/// The most voices tried in turn when the engine will not take one (ADR 0041).
+pub const VOICE_TRIES: usize = 8;
+
+/// The voices to try, best first (ADR 0041).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VoiceOrder {
+    /// [`choose_voice`]'s five steps in order, each voice once, then every other voice in list
+    /// order. Empty only when no voice is installed.
+    pub candidates: Vec<VoiceInfo>,
+    /// A voice was saved but is not installed now.
+    pub saved_missing: bool,
+}
+
+/// Every installed voice in the order to try them (ADR 0041): the steps of [`choose_voice`], which
+/// returns the first, then the rest as listed. The caller gives each to the engine until one is
+/// taken, at most [`VOICE_TRIES`].
+pub fn voice_order(
+    saved: Option<&VoiceId>,
+    voices: &[VoiceInfo],
+    onecore_default: Option<&VoiceId>,
+    display_language: &str,
+) -> VoiceOrder {
+    let find = |id: &VoiceId| voices.iter().find(|v| &v.id == id);
+    let saved_found = saved.and_then(find);
+    let steps = [
+        saved_found,
+        onecore_default.and_then(find),
+        sapi_for_language(voices, display_language),
+        voices.iter().find(|v| v.id.engine == Engine::Sapi),
+        voices.first(),
+    ];
+    let mut candidates: Vec<VoiceInfo> = Vec::with_capacity(voices.len());
+    for voice in steps.into_iter().flatten().chain(voices) {
+        if !candidates.iter().any(|c| c.id == voice.id) {
+            candidates.push(voice.clone());
+        }
+    }
+    VoiceOrder { candidates, saved_missing: saved.is_some() && saved_found.is_none() }
 }
 
 /// Where the speech thread is, for the panel (roadmap 8.7d).
@@ -136,6 +169,9 @@ pub enum SpeechState {
     On,
     /// Speech was switched on but no voice is installed (ADR 0012).
     NoVoices,
+    /// Speech was switched on and voices are installed, but the engines took none of those tried
+    /// (ADR 0041). Like `NoVoices`, not tried again until speech is switched off and on.
+    NoUsableVoice,
     /// Speech was switched on but the engines did not start, or the speech thread did not.
     Failed,
 }
@@ -148,11 +184,13 @@ pub struct SpeechStatus {
     pub state: SpeechState,
     /// Every installed voice, OneCore first (empty unless `state` is `On`).
     pub voices: Vec<VoiceInfo>,
-    /// The voice that speaks, or None when the engine would not take it and speaks with its own
-    /// default.
+    /// The voice that speaks. Always set while `state` is `On` (ADR 0041).
     pub speaking_with: Option<VoiceId>,
     /// A voice is saved but not installed now. The saved setting is kept (ADR 0012).
     pub saved_missing: bool,
+    /// The engine would not take the first voice tried, so a later one speaks: that first voice,
+    /// as the panel names it (ADR 0041). The saved setting is kept.
+    pub refused: Option<String>,
 }
 
 /// How the panel names a voice: "Hazel (OneCore)", "Hazel (SAPI)" (ADR 0012).
@@ -169,18 +207,29 @@ pub fn voice_note(status: &SpeechStatus) -> Option<String> {
     match status.state {
         SpeechState::Off => Some("Turn speech on to choose a voice.".into()),
         SpeechState::NoVoices => Some(
-            "No voices are installed. Add one in Settings > Time & language > Speech.".into(),
+            "No voices are installed. Add one in Settings > Time & language > Speech, then switch speech off and on."
+                .into(),
+        ),
+        SpeechState::NoUsableVoice => Some(
+            "None of the installed voices could be used. Check Settings > Time & language > Speech, then switch speech off and on."
+                .into(),
         ),
         SpeechState::Failed => Some("Speech could not start. The console has the reason.".into()),
-        SpeechState::On if status.saved_missing => {
-            let now = status
-                .speaking_with
-                .as_ref()
-                .and_then(|id| status.voices.iter().find(|v| &v.id == id))
-                .map_or_else(|| "the default voice".to_string(), voice_label);
-            Some(format!("The saved voice is not installed. Speaking with {now}."))
+        SpeechState::On => {
+            let now = || {
+                status
+                    .speaking_with
+                    .as_ref()
+                    .and_then(|id| status.voices.iter().find(|v| &v.id == id))
+                    .map_or_else(|| "the default voice".to_string(), voice_label)
+            };
+            // A missing saved voice is said first: it is the user's own choice that is gone.
+            if status.saved_missing {
+                Some(format!("The saved voice is not installed. Speaking with {}.", now()))
+            } else {
+                status.refused.as_ref().map(|refused| format!("{refused} could not be used. Speaking with {}.", now()))
+            }
         }
-        SpeechState::On => None,
     }
 }
 
@@ -430,7 +479,91 @@ mod tests {
             voices: voices(),
             speaking_with: Some(id(Engine::OneCore, "oc-george")),
             saved_missing,
+            refused: None,
         }
+    }
+
+    fn ids(order: &VoiceOrder) -> Vec<&str> {
+        order.candidates.iter().map(|v| v.id.id.as_str()).collect()
+    }
+
+    #[test]
+    fn voice_order_gives_the_five_steps_then_the_rest_without_repeats() {
+        let list = voices();
+        let saved = id(Engine::Sapi, "sapi-david");
+        let default = id(Engine::OneCore, "oc-hazel");
+        let order = voice_order(Some(&saved), &list, Some(&default), "ja-JP");
+        // Saved, OneCore default, SAPI in the display language, first SAPI, first listed, the rest.
+        assert_eq!(ids(&order), ["sapi-david", "oc-hazel", "sapi-haruka", "sapi-hazel", "oc-george", "oc-david"]);
+        assert!(!order.saved_missing);
+        assert_eq!(order.candidates.len(), list.len(), "every voice once");
+
+        // Steps that name the same voice give it once.
+        let order = voice_order(None, &list, Some(&id(Engine::OneCore, "oc-george")), "en-GB");
+        assert_eq!(ids(&order), ["oc-george", "sapi-hazel", "oc-hazel", "oc-david", "sapi-david", "sapi-haruka"]);
+    }
+
+    #[test]
+    fn voice_order_of_no_voices_is_empty() {
+        let saved = id(Engine::Sapi, "sapi-david");
+        assert!(voice_order(None, &[], None, "en-GB").candidates.is_empty());
+        let order = voice_order(Some(&saved), &[], None, "en-GB");
+        assert!(order.candidates.is_empty());
+        assert!(order.saved_missing);
+    }
+
+    #[test]
+    fn voice_order_says_when_the_saved_voice_is_missing() {
+        let list = voices();
+        let gone = id(Engine::Sapi, "sapi-gone");
+        let order = voice_order(Some(&gone), &list, Some(&id(Engine::OneCore, "oc-george")), "en-GB");
+        assert!(order.saved_missing);
+        assert_eq!(ids(&order)[0], "oc-george");
+        assert!(!voice_order(None, &list, None, "en-GB").saved_missing);
+    }
+
+    #[test]
+    fn choose_voice_is_the_first_candidate() {
+        let list = voices();
+        let saved = id(Engine::Sapi, "sapi-david");
+        let default = id(Engine::OneCore, "oc-hazel");
+        for (saved, default, language) in [
+            (Some(&saved), Some(&default), "en-GB"),
+            (None, Some(&default), "en-GB"),
+            (None, None, "ja-JP"),
+            (None, None, "de-DE"),
+            (Some(&id(Engine::Sapi, "sapi-gone")), None, "en-US"),
+        ] {
+            let order = voice_order(saved, &list, default, language);
+            let choice = choose_voice(saved, &list, default, language);
+            assert_eq!(used(&choice), (order.candidates[0].id.id.as_str(), order.saved_missing));
+        }
+    }
+
+    #[test]
+    fn the_note_for_no_usable_voice_and_no_voices_says_to_switch_speech_off_and_on() {
+        assert_eq!(
+            voice_note(&status(SpeechState::NoUsableVoice, false)).unwrap(),
+            "None of the installed voices could be used. Check Settings > Time & language > Speech, then switch speech off and on."
+        );
+        assert_eq!(
+            voice_note(&status(SpeechState::NoVoices, false)).unwrap(),
+            "No voices are installed. Add one in Settings > Time & language > Speech, then switch speech off and on."
+        );
+    }
+
+    #[test]
+    fn a_refused_voice_is_named_with_the_voice_that_speaks() {
+        let s = SpeechStatus { refused: Some("sapi-david (SAPI)".into()), ..status(SpeechState::On, false) };
+        assert_eq!(voice_note(&s).unwrap(), "sapi-david (SAPI) could not be used. Speaking with oc-george (OneCore).");
+    }
+
+    #[test]
+    fn a_missing_saved_voice_is_said_before_a_refused_one() {
+        let s = SpeechStatus { refused: Some("oc-hazel (OneCore)".into()), ..status(SpeechState::On, true) };
+        let note = voice_note(&s).unwrap();
+        assert!(note.contains("not installed"));
+        assert!(!note.contains("could not be used"));
     }
 
     #[test]

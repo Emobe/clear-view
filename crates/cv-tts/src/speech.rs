@@ -19,7 +19,9 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use cv_core::voice::{SpeechState, SpeechStatus, VoiceChoice, VoiceId, choose_voice};
+use cv_core::voice::{
+    SpeechState, SpeechStatus, VOICE_TRIES, VoiceId, VoiceInfo, VoiceOrder, voice_label, voice_order,
+};
 use cv_core::wording::step_text;
 use cv_core::{
     CoreEvent, EventHub, FocusMemory, MouseEchoMode, PointerEcho, ReadCommand, ReadUnit, SharedState, SpeechOp, SpeechQueue,
@@ -460,42 +462,47 @@ impl Speaker {
         }
     }
 
-    /// Chooses the voice for the saved one (ADR 0012), gives it to the engines and publishes the
-    /// list. A saved voice that is not installed is kept in the settings; one line says so when
-    /// `log` is set. With no voices at all speech cannot run: the engines are dropped and it is
+    /// Puts the voices in order for the saved one (ADR 0012, 0041), gives them to the engines in
+    /// turn until one is taken, and publishes the list. A saved voice that is not installed, or
+    /// that the engine refuses, is kept in the settings; one line each says so when `log` is set.
+    /// With no voices at all, or none taken, speech cannot run: the engines are dropped and it is
     /// not retried until speech is turned off and on.
     fn apply_voice(&mut self, saved: &Option<VoiceId>, log: bool) {
         let Some(engines) = &mut self.engines else { return };
         let voices = engines.voices();
         let default = engines.onecore_default();
-        match choose_voice(saved.as_ref(), &voices, default.as_ref(), &display_language()) {
-            VoiceChoice::Use { voice, saved_missing } => {
-                let set = engines.set_voice(&voice.id);
+        let VoiceOrder { candidates, saved_missing } =
+            voice_order(saved.as_ref(), &voices, default.as_ref(), &display_language());
+        if candidates.is_empty() {
+            eprintln!("[tts] speech cannot start: no voices are installed");
+            self.gave_up = true;
+            self.stop_engines();
+            self.publisher.publish(SpeechStatus { state: SpeechState::NoVoices, ..SpeechStatus::default() });
+            return;
+        }
+        let (taken, refused) = try_voices(&candidates, |id| engines.set_voice(id));
+        if log {
+            for voice in &refused {
+                eprintln!("[tts] speech on: could not set voice {}", voice.name);
+            }
+        }
+        match &taken {
+            Some(voice) => {
                 if log {
                     if saved_missing {
                         eprintln!("[tts] the saved voice is not installed; using {}", voice.name);
                     }
-                    if set {
-                        eprintln!("[tts] speech on: {:?} voice {}", voice.id.engine, voice.name);
-                    } else {
-                        eprintln!("[tts] speech on: could not set voice {}; using the default", voice.name);
-                    }
+                    eprintln!("[tts] speech on: {:?} voice {}", voice.id.engine, voice.name);
                 }
                 self.voice_applied = Some(saved.clone());
-                self.publisher.publish(SpeechStatus {
-                    state: SpeechState::On,
-                    voices,
-                    speaking_with: set.then_some(voice.id),
-                    saved_missing,
-                });
             }
-            VoiceChoice::NoVoices => {
-                eprintln!("[tts] speech cannot start: no voices are installed");
+            None => {
+                eprintln!("[tts] speech cannot start: none of the installed voices could be used");
                 self.gave_up = true;
                 self.stop_engines();
-                self.publisher.publish(SpeechStatus { state: SpeechState::NoVoices, ..SpeechStatus::default() });
             }
         }
+        self.publisher.publish(voice_status(voices, taken.as_ref(), &refused, saved_missing));
     }
 
     /// The panel's voice picker was opened: list the voices again.
@@ -690,9 +697,105 @@ fn wait_timeout(
     .min()
 }
 
+/// Gives each candidate to `set` in turn until one is taken, at most [`VOICE_TRIES`] of them
+/// (ADR 0041). Returns the voice taken, and the voices refused before it, in order.
+fn try_voices(
+    candidates: &[VoiceInfo],
+    mut set: impl FnMut(&VoiceId) -> bool,
+) -> (Option<VoiceInfo>, Vec<VoiceInfo>) {
+    let mut refused = Vec::new();
+    for voice in candidates.iter().take(VOICE_TRIES) {
+        if set(&voice.id) {
+            return (Some(voice.clone()), refused);
+        }
+        refused.push(voice.clone());
+    }
+    (None, refused)
+}
+
+/// What the panel is told once the voices were tried (ADR 0041). A voice taken after the first
+/// was refused names that first one; none taken means speech cannot run.
+fn voice_status(
+    voices: Vec<VoiceInfo>,
+    taken: Option<&VoiceInfo>,
+    refused: &[VoiceInfo],
+    saved_missing: bool,
+) -> SpeechStatus {
+    match taken {
+        Some(voice) => SpeechStatus {
+            state: SpeechState::On,
+            voices,
+            speaking_with: Some(voice.id.clone()),
+            saved_missing,
+            refused: refused.first().map(voice_label),
+        },
+        None => SpeechStatus { state: SpeechState::NoUsableVoice, ..SpeechStatus::default() },
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn voice(name: &str) -> VoiceInfo {
+        let id = VoiceId { engine: cv_core::voice::Engine::Sapi, id: name.into() };
+        VoiceInfo { id, name: name.into(), language: "en-GB".into() }
+    }
+
+    /// A backend that takes only the voices named in `takes`, and notes every voice it is given.
+    fn tried(candidates: &[VoiceInfo], takes: &[&str]) -> (Option<VoiceInfo>, Vec<VoiceInfo>, Vec<String>) {
+        let mut asked = Vec::new();
+        let (taken, refused) = try_voices(candidates, |id| {
+            asked.push(id.id.clone());
+            takes.contains(&id.id.as_str())
+        });
+        (taken, refused, asked)
+    }
+
+    #[test]
+    fn the_first_voice_taken_is_used_and_nothing_is_refused() {
+        let list = [voice("a"), voice("b")];
+        let (taken, refused, asked) = tried(&list, &["a", "b"]);
+        assert_eq!(taken, Some(voice("a")));
+        assert!(refused.is_empty());
+        assert_eq!(asked, ["a"], "no voice after the one taken is tried");
+        let status = voice_status(list.to_vec(), taken.as_ref(), &refused, false);
+        assert_eq!((status.state, status.refused), (SpeechState::On, None));
+    }
+
+    #[test]
+    fn when_the_first_two_voices_refuse_the_third_is_set_and_the_first_is_named() {
+        let list = [voice("a"), voice("b"), voice("c"), voice("d")];
+        let (taken, refused, asked) = tried(&list, &["c", "d"]);
+        assert_eq!(taken, Some(voice("c")));
+        assert_eq!(refused, [voice("a"), voice("b")]);
+        assert_eq!(asked, ["a", "b", "c"]);
+        let status = voice_status(list.to_vec(), taken.as_ref(), &refused, false);
+        assert_eq!(status.state, SpeechState::On);
+        assert_eq!(status.speaking_with, Some(voice("c").id));
+        assert_eq!(status.refused.as_deref(), Some("a (SAPI)"));
+        assert_eq!(status.voices.len(), 4);
+    }
+
+    #[test]
+    fn when_every_voice_refuses_there_is_no_usable_voice() {
+        let list = [voice("a"), voice("b")];
+        let (taken, refused, _) = tried(&list, &[]);
+        assert_eq!(taken, None);
+        assert_eq!(refused.len(), 2);
+        let status = voice_status(list.to_vec(), taken.as_ref(), &refused, true);
+        assert_eq!(status, SpeechStatus { state: SpeechState::NoUsableVoice, ..SpeechStatus::default() });
+    }
+
+    #[test]
+    fn at_most_eight_voices_are_tried() {
+        let list: Vec<VoiceInfo> = (0..12).map(|i| voice(&format!("v{i}"))).collect();
+        // The ninth would be taken, but it is never tried.
+        let (taken, refused, asked) = tried(&list, &["v8"]);
+        assert_eq!(taken, None);
+        assert_eq!(asked.len(), VOICE_TRIES);
+        assert_eq!(refused.len(), VOICE_TRIES);
+    }
 
     fn ms(n: u64) -> Duration {
         Duration::from_millis(n)
