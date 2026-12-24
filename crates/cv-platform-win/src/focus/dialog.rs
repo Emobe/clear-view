@@ -73,7 +73,7 @@ struct Timing {
 }
 
 /// The window's class name, at most 255 characters.
-pub(super) fn window_class(hwnd: HWND) -> String {
+pub(crate) fn window_class(hwnd: HWND) -> String {
     let mut buf = [0u16; 256];
     let len = unsafe { GetClassNameW(hwnd, &mut buf) }.max(0) as usize;
     String::from_utf16_lossy(&buf[..len])
