@@ -179,6 +179,7 @@ fn run(hub: Arc<EventHub>, state: SharedState, commands: Receiver<Message>) {
         waiting: None,
         voice: Voice::default(),
         shown: false,
+        key: None,
     }
     .run(&commands, &events);
 
@@ -414,6 +415,16 @@ struct ReaderThread {
     voice: Voice,
     /// The last `ReadingWord` published had a rectangle, so one without must follow.
     shown: bool,
+    /// The read key that started or resumed reading, until any other command comes (ADR 0046).
+    key: Option<ReadKey>,
+}
+
+/// A press of the read key that started or resumed reading (ADR 0046).
+#[derive(Clone, Copy)]
+struct ReadKey {
+    at: Instant,
+    /// Reading went on by itself after focus speech once since this press.
+    resumed: bool,
 }
 
 impl ReaderThread {
@@ -444,8 +455,12 @@ impl ReaderThread {
             }
             for event in events {
                 if let CoreEvent::ReadingState { session, state, .. } = event {
+                    let ours = session == self.session.id();
                     self.pausing(|s| s.progress(session, state));
                     self.voice.heard(self.session.id(), session, state);
+                    if ours && state == cv_core::ReadProgress::CutOffByFocus {
+                        self.after_focus();
+                    }
                 }
             }
             if !self.is_spoken() || !self.follows() {
@@ -556,6 +571,9 @@ impl ReaderThread {
             self.clear_word();
         }
         self.cancel_wait(if order == Order::Silence { Cancel::Silence } else { Cancel::Key });
+        // Any command ends the time in which reading goes on after focus speech (ADR 0046). A read
+        // key that starts or resumes begins it again, below.
+        self.key = None;
         match order {
             Order::Silence => self.pausing(Session::silence),
             Order::Toggle(_) | Order::Steps(..) if !self.speech_on() => {}
@@ -563,14 +581,42 @@ impl ReaderThread {
             Order::Toggle(at) => {
                 let press = self.pausing(Session::press);
                 log(|| format!("[read] key: {}", press_name(press)));
-                match press {
-                    Press::Start => self.start(at),
-                    Press::Pause => self.stop_voice(),
-                    Press::Stay => {}
-                    Press::Resume(place) => self.resume(at, place),
+                if matches!(press, Press::Start | Press::Resume(_)) {
+                    self.key = Some(ReadKey { at, resumed: false });
                 }
+                self.pressed(press, at);
             }
         }
+    }
+
+    /// Does what the read key asked for.
+    fn pressed(&mut self, press: Press, at: Instant) {
+        match press {
+            Press::Start => self.start(at),
+            Press::Pause => self.stop_voice(),
+            Press::Stay => {}
+            Press::Resume(place) => self.resume(at, place),
+        }
+    }
+
+    /// Focus speech cut reading off (ADR 0046). Just after the read key, with nothing else done
+    /// since and the document's window still in front, reading goes on as the key would make it,
+    /// once: the sentence queues behind the announcement. Otherwise it stays paused.
+    fn after_focus(&mut self) {
+        let same_window = self.open.as_ref().is_some_and(|open| foreground_window() == open.window);
+        let since_key = self.key.map(|key| key.at.elapsed());
+        let already = self.key.is_some_and(|key| key.resumed);
+        if !self.session.is_paused()
+            || !map::resumes_after_focus(since_key, same_window, self.speech_on(), already)
+        {
+            return;
+        }
+        let Some(key) = &mut self.key else { return };
+        key.resumed = true;
+        let at = key.at;
+        log(|| format!("[read] resumed after a focus announcement, {} ms after the key", at.elapsed().as_millis()));
+        let press = self.session.press();
+        self.pressed(press, at);
     }
 
     /// Runs `change`, and remembers the app's caret when it paused reading.

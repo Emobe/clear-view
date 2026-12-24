@@ -103,6 +103,19 @@ pub(super) enum WaitStep {
 }
 
 /// `pressed` is when the key was pressed, `next` when the next try is due.
+/// Whether reading that focus speech cut off goes on by itself (ADR 0046): only just after the read
+/// key, once, with nothing else done since. `since_key` is the time since the read key that started
+/// or resumed the session, `None` when a command (a key, Ctrl, the panel's Stop) came after it.
+/// `already`: it has gone on this way once since that key.
+pub(super) fn resumes_after_focus(
+    since_key: Option<Duration>,
+    same_window: bool,
+    speech_on: bool,
+    already: bool,
+) -> bool {
+    since_key.is_some_and(|since| since <= READ_RETRY_FOR) && same_window && speech_on && !already
+}
+
 pub(super) fn wait_step(now: Instant, pressed: Instant, next: Instant) -> WaitStep {
     let limit = pressed + READ_RETRY_FOR;
     if now >= limit {
@@ -420,7 +433,7 @@ impl Voice {
                 self.waiting = self.waiting.filter(|w| w.index > index);
                 self.step = false;
             }
-            ReadProgress::CutOff => {
+            ReadProgress::CutOff | ReadProgress::CutOffByFocus => {
                 self.waiting = None;
                 self.step = false;
             }
@@ -805,6 +818,28 @@ mod tests {
         let pressed = Instant::now();
         let next = pressed + ms(140);
         assert_eq!(wait_step(pressed + ms(139), pressed, next), WaitStep::Sleep(ms(1)));
+    }
+
+    #[test]
+    fn reading_goes_on_after_focus_speech_only_just_after_the_key() {
+        let soon = Some(ms(300));
+        assert!(resumes_after_focus(soon, true, true, false));
+        assert!(resumes_after_focus(Some(READ_RETRY_FOR), true, true, false), "at 2 s still");
+        assert!(!resumes_after_focus(Some(READ_RETRY_FOR + ms(1)), true, true, false), "after 2 s");
+        assert!(!resumes_after_focus(None, true, true, false), "a command came since the key");
+        assert!(!resumes_after_focus(soon, false, true, false), "another window is in front");
+        assert!(!resumes_after_focus(soon, true, false, false), "speech is off");
+        assert!(!resumes_after_focus(soon, true, true, true), "it went on once already");
+    }
+
+    #[test]
+    fn cut_off_by_focus_ends_what_the_voice_follows_like_cut_off() {
+        for last in [ReadProgress::CutOff, ReadProgress::CutOffByFocus] {
+            let mut voice = Voice::default();
+            voice.heard(3, 3, ReadProgress::Started(0));
+            voice.heard(3, 3, last);
+            assert!(voice.take().is_none(), "{last:?}");
+        }
     }
 
     #[test]
