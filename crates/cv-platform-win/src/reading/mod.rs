@@ -16,7 +16,7 @@
 //!   text.
 //! - The step keys (ADR 0029) pause reading, move by the saved unit and speak the unit there as
 //!   `CoreEvent::ReadingStep`. All that wait when the thread wakes are done as one.
-//! - While the magnifier is on and `tts_read_follow` is set, it looks up where the word being spoken
+//! - While the magnifier is on and the view follows the word or marks it, it looks up where the word being spoken
 //!   is on the screen and publishes it as `CoreEvent::ReadingWord` (ADR 0030): after the next
 //!   sentence went to speech, before the next chunk is read. A word out of view scrolls the document,
 //!   once a sentence (ADR 0032). `rect: None` follows the last rectangle when reading pauses or ends,
@@ -102,7 +102,7 @@ impl ReaderWaker {
         self.send(Message::Command(command, at));
     }
 
-    /// Speech or following the word was turned on or off: speech off ends reading.
+    /// Speech, following the word or its highlight was turned on or off: speech off ends reading.
     pub fn wake(&self) {
         self.send(Message::Wake);
     }
@@ -436,8 +436,7 @@ impl ReaderThread {
 
     /// Whether the words being spoken are looked up and scrolled to.
     fn follows(&self) -> bool {
-        let state = self.state.read();
-        state.enabled && state.tts_read_follow
+        self.state.read().spoken_word_wanted()
     }
 
     /// Whether something of the document is being spoken: reading goes on, or a step is not done.
