@@ -722,8 +722,8 @@ mod tests {
         inner.Anonymous.bstrVal = ManuallyDrop::new(BSTR::from("report.docx"));
         variant.Anonymous.Anonymous = ManuallyDrop::new(inner);
         assert_eq!(bstr_value(&variant).as_deref(), Some("report.docx"));
-        // Frees the string.
-        unsafe { ManuallyDrop::drop(&mut (*variant.Anonymous.Anonymous).Anonymous.bstrVal) };
+        // The variant owns the string: its `Drop` (windows 0.62.2) runs `VariantClear`, which
+        // frees it. Freeing it here as well would free it twice (B-009).
     }
 
     #[test]

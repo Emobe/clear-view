@@ -46,12 +46,7 @@ Repro (by reading): crates/cv-platform-win/src/focus/dialog.rs, `MsaaSource::chi
 
 Note (2026-12-21, during B-004, by reading; not fixed or closed here): this may not be a leak. windows 0.62.2 has `impl Drop for VARIANT` calling `VariantClear` in `src/extensions/Win32/System/Variant.rs`, compiled when `Win32_System_Variant`, `Win32_System_Com` and `Win32_System_Ole` are all on, and the workspace Cargo.toml turns all three on. If so, dropping the vector does release the children, as the code's comment says. Check by a run or a unit test before fixing. The same applies to what B-002's entry says about `Drop`; its extra `VariantClear` is harmless.
 
-### B-009 The unit test bstr_value_gives_bstr_only frees the same string twice
-
-Found: 2026-12-21, during 11.5
-Severity: normal
-Repro: not given (found by reading; the test passes today but could crash at random).
-Notes: In crates/cv-platform-win/src/hover/map.rs the test looks like it frees the string by hand, then windows 0.62.2 frees it again when the `VARIANT` is dropped. The app's own code isn't affected, because it clears the value properly. The same automatic cleanup suggests B-008 isn't a real leak.
+Note (2026-12-24, during B-009, by reading; not fixed or closed here): the `Drop` and its three-feature condition were read again in the windows 0.62.2 source, so this is very likely not a leak. The doc comment on `take_int_array` in crates/cv-platform-win/src/focus/inner.rs still says the `VARIANT` has no `Drop`, which is wrong; its `VariantClear` leaves `VT_EMPTY`, so the second clear on drop does nothing.
 
 ### B-012 Mouse echo times out over a text box in a .NET window
 
@@ -175,3 +170,12 @@ Repro (by reading Chromium's source; not tried): a page in Brave with `<p><input
 Notes: One bullet is fetched, and used only as a distance; it should not be spoken, because the whole paragraph is refused next. ADR 0031 step 2 says one character is always inside or outside a field, which isn't so for a range that ends at the start of the next text. The same could happen in a row of one-character PIN boxes, which B-013's Verify list covers: if a dot is spoken there, ADR 0031 has to be raised again. Likely fix: search on a range without a `body` too, which changes ADR 0031.
 
 Fix (ADR 0037, on the same branch as B-015): when the range has no rest, the password fields under the last character's enclosing element are searched too.
+### B-009 The unit test bstr_value_gives_bstr_only frees the same string twice
+
+Found: 2026-12-21, during 11.5
+Fixed: 2026-12-24, on fix/B-009-test-double-free
+Severity: normal
+Repro: not given (found by reading; the test passes today but could crash at random).
+Notes: In crates/cv-platform-win/src/hover/map.rs the test looks like it frees the string by hand, then windows 0.62.2 frees it again when the `VARIANT` is dropped. The app's own code isn't affected, because it clears the value properly. The same automatic cleanup suggests B-008 isn't a real leak.
+Fix (2026-12-24, on fix/B-009-test-double-free, approved 2026-12-24): confirmed by reading. The test dropped `bstrVal` by hand while the variant still said `VT_BSTR`; `impl Drop for VARIANT` (windows 0.62.2 `src/extensions/Win32/System/Variant.rs`, compiled in by `src/extensions/Win32/System.rs` when `Win32_System_Variant`, `Win32_System_Com` and `Win32_System_Ole` are on, as they are here) then ran `VariantClear`, which frees a `VT_BSTR` string. The manual free is gone, so the variant is the only owner. No failing run was seen before the fix: a double free does not crash reliably.
+
