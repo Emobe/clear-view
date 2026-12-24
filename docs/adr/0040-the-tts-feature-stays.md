@@ -1,6 +1,6 @@
 # 0040: The `tts` cargo feature stays
 
-Status: Proposed
+Status: Accepted
 Date: 2026-12-24
 Item: 13.1
 Supersedes: none

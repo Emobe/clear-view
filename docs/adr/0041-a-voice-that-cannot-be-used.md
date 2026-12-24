@@ -1,6 +1,6 @@
 # 0041: A voice that cannot be used
 
-Status: Proposed
+Status: Accepted
 Date: 2026-12-24
 Item: 13.1
 Supersedes: 0012 in part: a voice the engine will not take ("using the default"), and the wording of the no-voices note

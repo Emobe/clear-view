@@ -1,6 +1,6 @@
 # 0039: Speech is on by default
 
-Status: Proposed
+Status: Accepted
 Date: 2026-12-24
 Item: 13.1
 Supersedes: none (no ADR states the default; it changes Invariant 6 in CLAUDE.md and one sentence of docs/PRODUCT.md, see Decision)
