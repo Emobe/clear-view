@@ -5,8 +5,21 @@ Item: 13.1a Speech on by default: `tts_enabled` true in the default, a saved cho
 Branch: step/13.1a-speech-on-by-default
 ADR: 0039 (Accepted); 0042 (Accepted) the launch line is not cut off by focus speech, built; 0043 (Accepted) a line at every start, new item 13.1c; 0040 (Accepted) keeps the `tts` feature; 0041 (Accepted) is for 13.1b
 Last approved: ADRs 0039, 0040 and 0041, adr/13-speech-release, 2026-12-24 (merged as PR #160)
-Stacking: off
-Integration branch: none
+Stacking: on (your decision, 2026-12-24: items are cut from integration/13-speech and tested together later)
+Integration branch: integration/13-speech
+
+## Stack
+
+Cut from step/13.1a-speech-on-by-default on 2026-12-24. Coded, not tested by hand, not approved. Master's docs/NEXT.md still says `Stacking: off`.
+
+1. 13.1a Speech on by default (ADR 0039, 0042), step/13.1a-speech-on-by-default, PR #161 against master. Its Verify list is below.
+
+Open bugs not on the stack, and why (2026-12-24, from docs/BUGS.md and the code, nothing run):
+
+- B-019, B-018, B-020: the cause is known, but each fix changes an Accepted ADR (0038, 0033, 0035), so each needs a new ADR accepted first.
+- B-021: `is_empty` compares the two ends of the document's range, and about:blank does not come out empty; what Chromium gives there is not known without a `read_probe` run.
+- B-007, B-006, B-012: cause unknown; each needs a run to find it.
+- B-016: not known to happen; its repro has never been run.
 
 ## Notes
 
