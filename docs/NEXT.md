@@ -1,6 +1,6 @@
 # Next
 
-State: blocked-on-adr
+State: in-progress
 Item: 13.1a Speech on by default: `tts_enabled` true in the default, a saved choice kept, one spoken line on a first launch (ADR 0039). Then 13.1b (ADR 0041).
 Branch: step/13.1a-speech-on-by-default
 ADR: 0039 (Accepted); 0042 (Accepted) the launch line is not cut off by focus speech, needed to finish 13.1a; 0043 (Accepted) a line at every start, new item 13.1c; 0040 (Accepted) keeps the `tts` feature; 0041 (Accepted) is for 13.1b
