@@ -12,6 +12,8 @@ Area: cv-platform-win `focus/caret_text.rs` (`fit_to_document`, ADR 0038)
 Repro: Brave or Edge, a page with `<input type="text" value="some text">` or a `<textarea>`, speech on, speaking on caret moves on. Click in the box, press End, then Right. Nothing is spoken; the log says `[focus] caret ... : not spoken: outside the field`. A master build from before B-015, run the same day, says "blank" there. Seen every time in both browsers (debug build, simulated keys; speech judged from the log, not heard).
 Notes: Brought in by the fix for B-015, which cuts the range at the caret to the element's `DocumentRange`. ADR 0038 names this as its stop condition, so the ADR has to be raised again before a fix. Notepad, Explorer's address bar, the browser's address bar and editable page text (`contenteditable`) still say "blank". Nothing is spoken that should not be.
 
+Fix (2026-12-24, ADR 0044, branch fix/B-019-blank-at-end-of-web-text-box, on the stack integration/13-speech; not run, not approved): when the unit at the caret lies outside the field's text, `fit_to_document` asks where the caret itself is (`caret_in_field`, two more `CompareEndpoints`). In the field or at either end: `""`, spoken as "blank", with no guard and no `GetText`. Outside: `outside the field`, silent, as before. ADR 0044's stop condition: the repro is still silent with `outside the field` in the log.
+
 ### B-020 A read key pressed the moment a new browser window shows is cut off by the browser's focus announcement
 
 Found: 2026-12-24, during the full test of integration/reading (12.6a)

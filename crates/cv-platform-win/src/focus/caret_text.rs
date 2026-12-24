@@ -12,6 +12,8 @@
 //! 4. A copy of the caret range collapsed to its start, `ExpandToEnclosingUnit` by the key's unit.
 //! 5. [`fit`]: in a browser that range can reach past the focused element, into a password field
 //!    next to it. It is cut to the element's `DocumentRange`; with nothing left there is no text.
+//!    A unit wholly outside it, with the caret itself inside, is the end of a web text box: no
+//!    text either, which is spoken as "blank" ([`caret_in_field`], ADR 0044).
 //! 6. The range guard (range_guard.rs, ADR 0031, 0037): a password field may also sit inside
 //!    the element's text. A refused range speaks nothing.
 //! 7. One `GetText` capped at `CARET_LINE_MAX` plus one character, so a cut can be told. The only
@@ -215,6 +217,14 @@ pub(super) fn fit(
     Some(Fit { move_start: start_to_doc_start < 0, move_end: end_to_doc_end > 0 })
 }
 
+/// Whether the caret itself is in the focused element's text or at either end of it (ADR 0044),
+/// from two `CompareEndpoints` answers of the caret's start. Asked only when the unit at the caret
+/// lies outside the text: at the end of a web text box the unit starts in the next element, while
+/// the caret is still in the box, and the answer there is "blank".
+pub(super) fn caret_in_field(caret_to_doc_start: i32, caret_to_doc_end: i32) -> bool {
+    caret_to_doc_start >= 0 && caret_to_doc_end <= 0
+}
+
 /// The `[focus]` line for one read. It takes no text, so it can never print one.
 pub(super) fn log_line(unit: CaretUnit, exe: &str, outcome: Outcome, ms: u128) -> String {
     format!("[focus] caret {} in {exe}: {}, {ms} ms", unit.name(), outcome.name())
@@ -233,7 +243,7 @@ pub(super) fn read(
     active_verdict(caret.active)?;
 
     let range = unit_range(&caret.range, request.unit)?;
-    if !fit_to_document(&range, &caret.pattern)? {
+    if !fit_to_document(&range, &caret.range, &caret.pattern)? {
         return Ok(String::new());
     }
     guarded_text(tools, &element, &caret.pattern, &range)
@@ -318,15 +328,21 @@ fn unit_range(
     Ok(range)
 }
 
-/// Cuts `range` to the focused element's own text ([`fit`]). False when nothing is left of it: the
-/// caret is at the end of the text, or the text is empty.
+/// Cuts `range`, the unit at `caret`, to the focused element's own text ([`fit`]). False when nothing
+/// is left of it: the caret is at the end of the text, or the text is empty. A unit that lies
+/// outside the text is that too when the caret itself is in it ([`caret_in_field`], ADR 0044);
+/// else `Outside`. Nothing is read here.
 fn fit_to_document(
     range: &IUIAutomationTextRange,
+    caret: &IUIAutomationTextRange,
     pattern: &IUIAutomationTextPattern,
 ) -> std::result::Result<bool, Outcome> {
     let document = timed(|| unsafe { pattern.DocumentRange() })?;
     let to = |end, document_end| timed(|| unsafe { range.CompareEndpoints(end, &document, document_end) });
-    let fit = fit(to(START, END)?, to(END, START)?, to(START, START)?, to(END, END)?).ok_or(Outcome::Outside)?;
+    let Some(fit) = fit(to(START, END)?, to(END, START)?, to(START, START)?, to(END, END)?) else {
+        let caret_to = |document_end| timed(|| unsafe { caret.CompareEndpoints(START, &document, document_end) });
+        return if caret_in_field(caret_to(START)?, caret_to(END)?) { Ok(false) } else { Err(Outcome::Outside) };
+    };
     if fit.move_start {
         timed(|| unsafe { range.MoveEndpointByRange(START, &document, START) })?;
     }
@@ -451,6 +467,31 @@ mod tests {
     fn fit_empty_field() {
         assert_eq!(fitted((10, 10), (10, 10)), moves(false, false));
         assert_eq!(fitted((10, 11), (10, 10)), moves(false, true));
+    }
+
+    /// The caret at `caret` against a field from 10 to 20, as `CompareEndpoints` would answer.
+    fn in_field(caret: i32) -> bool {
+        caret_in_field(caret - 10, caret - 20)
+    }
+
+    #[test]
+    fn a_caret_in_the_field_or_at_its_ends_is_in_it() {
+        assert!(in_field(15), "inside");
+        assert!(in_field(10), "at the start");
+        // B-019: the unit starts in the next element, the caret is at the end of the box.
+        assert!(in_field(20), "at the end");
+        assert_eq!(fitted((21, 22), (10, 20)), None, "and the unit there is outside");
+    }
+
+    #[test]
+    fn a_caret_outside_the_field_is_not_in_it() {
+        assert!(!in_field(9), "before the start");
+        assert!(!in_field(21), "after the end");
+    }
+
+    #[test]
+    fn a_caret_in_an_empty_field_is_in_it() {
+        assert!(caret_in_field(0, 0));
     }
 
     #[test]
