@@ -1,8 +1,8 @@
 # Next
 
-State: ready
+State: in-progress
 Item: B-009 The unit test bstr_value_gives_bstr_only frees the same string twice
-Branch: none
+Branch: fix/B-009-test-double-free
 ADR: none needed
 Last approved: 12.4c, step/12.4c-follow-step, 2026-12-22
 Stacking: on
