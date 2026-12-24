@@ -1,6 +1,6 @@
 # Next
 
-State: in-progress
+State: awaiting-approval
 Item: B-009 The unit test bstr_value_gives_bstr_only frees the same string twice
 Branch: fix/B-009-test-double-free
 ADR: none needed
@@ -15,6 +15,7 @@ Integration branch: integration/reading
 - 12.6b Reading starts at the visible part of a scrolled web page: step/12.6b-page-start, PR #156 (against master, stays open until approved). Built before its measurements.
 - B-017 Reading stops without a word at a password field in Brave: fix/B-017-reading-past-password, PR #157 (against master, stays open until approved). Cause from Chromium's source, not seen in a run.
 - B-015 Moving the caret can read the text of a password field, with B-014 the range guard and one-character ranges: fix/B-015-caret-range-guard, PR #158 (against master, stays open until approved). From Chromium's source, not seen in a run.
+- B-009 The unit test bstr_value_gives_bstr_only frees the same string twice: fix/B-009-test-double-free (PR against master, stays open until approved). A test-only change; nothing to run in the app.
 
 Your decision, 2026-12-22: these are tested together at the end, then approved. No item asks for its own test. Nothing is merged to master before that test, so master's NEXT.md still says Stacking: off; this file is the true one, and new branches are cut from integration/reading. Each item's Verify list goes under "Verify" below.
 
@@ -37,6 +38,7 @@ When you say so: the full test on integration/reading, with the Verify lists of 
 
 ## Resume
 
+- B-009 built (2026-12-24, no ADR), gate passed, with `cargo build -p app --no-default-features`. Plan approved in chat on 2026-12-24. Only the test in crates/cv-platform-win/src/hover/map.rs changed: the manual free of the string is gone, the `VARIANT`'s own `Drop` frees it. Proved by reading windows 0.62.2, not by a crash. B-008 is very likely not a leak (note in its entry); the comment on `take_int_array` in focus/inner.rs is wrong about `Drop` and was left alone.
 - B-015 and B-014 built (2026-12-23, ADR 0038 and 0037), gate passed, with `cargo build -p app --no-default-features`; the app was not run, so neither the holes nor the fixes are seen in a browser. Plan approved in chat on 2026-12-23, with four readings: (1) timeouts are judged per call, not from the read's start; (2) a guard call that fails without timing out is a refusal, "may hold a password"; (3) `caret_probe` gets only a header note; (4) one branch, two approvals: /flow:approve B-014 B-015. Guard: `range_allowed` asks for the search in every case, `guard` searches under the last character's enclosing element when there is no body; both probes too. Caret: `CaretTools`, `fit`, `fit_to_document`, `guarded_text` in focus/caret_text.rs, outcomes `Outside` and `Refused`. If 0038's stop condition fires (a place that spoke before is silent), look at the `[focus] caret` line first: "outside the field" points to `DocumentRange`, "may hold a password" to the enclosing element or the runtime id.
 - B-017 built (2026-12-22, ADR 0028), gate passed, with `cargo build -p app --no-default-features`; the app was not run, so the cause (from Chromium's source) and the fix are not proved in a browser. Plan approved in chat on 2026-12-22, with one reading of ADR 0028: "line by line" takes the next line when the line at the position does not advance. cv-platform-win `reading/`: `LineBy`, `next_line` (map.rs), `line_from` (read.rs); cv-core `Session::fail`. If reading still stops there, the log now says which: `the chunk by … did not advance`, or only `ended: a call …`. `read_probe` has its own copy of the chunk loop, not changed. B-014 stays open.
 - 12.6b built (2026-12-22, ADR 0036), gate passed, with `cargo build -p app --no-default-features`; neither the app nor the probe was run, so nothing is known yet about a scrolled page (Verify 12.6b, 1). `reading/page.rs`: `scrolled`, `visible_box`, `page_points`, `on_screen`, `search`, `page_line`; read.rs: `page_start`, `scroll_percent`, `page_box`, `at_page_point`; `Reader::start` takes the foreground window; hover/read.rs gains `screen_rect`. `read_probe`: the `page` lines and `--page`. To take the feature out again: revert the commit "feat(read): start at the visible part of a scrolled web page"; the probe keeps page.rs.
@@ -173,6 +175,10 @@ Speech and "Speak caret moves" on, `CV_FOCUS_LOG=1`, in Brave and in Edge unless
 6. Wikipedia and Notepad: read, stepped and hovered as before, blank lines and one-letter words included. **Stop condition of ADR 0037:** nothing newly refused, no search times out, one-character ranges take under 30 ms (median; `hover_probe` and `read_probe` print the search's ms).
 7. Speech off: the magnifier looks and behaves as before.
 8. `cargo run -p app --no-default-features`: the same as 7.
+
+### B-009
+
+1. `cargo test -p cv-platform-win bstr_value`: `bstr_value_gives_bstr_only` passes. Nothing to run in the app.
 
 ## Notes
 
