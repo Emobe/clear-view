@@ -549,6 +549,12 @@ pub fn first_launch_spoken() -> &'static str {
     "Clearview speech is on. Control, Alt, Shift, S switches speech off."
 }
 
+/// Said once at every start with speech on (ADR 0043, roadmap 13.1c): the first-launch line when
+/// defaults were used for the whole state (`fresh`), else a short line that says Clearview runs.
+pub fn launch_spoken(fresh: bool) -> &'static str {
+    if fresh { first_launch_spoken() } else { "Clearview on." }
+}
+
 /// Said when Ctrl+Alt+Shift+M picks a mouse echo mode (ADR 0022), for example "Mouse echo, line".
 pub fn mouse_echo_mode_spoken(mode: crate::speech::MouseEchoMode) -> String {
     format!("Mouse echo, {}", mode.label().to_lowercase())
@@ -757,6 +763,16 @@ mod tests {
     #[test]
     fn first_launch_spoken_gives_the_line() {
         assert_eq!(first_launch_spoken(), "Clearview speech is on. Control, Alt, Shift, S switches speech off.");
+    }
+
+    #[test]
+    fn launch_spoken_is_the_first_launch_line_when_fresh() {
+        assert_eq!(launch_spoken(true), first_launch_spoken());
+    }
+
+    #[test]
+    fn launch_spoken_is_short_otherwise() {
+        assert_eq!(launch_spoken(false), "Clearview on.");
     }
 
     #[test]

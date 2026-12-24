@@ -114,8 +114,9 @@ fn main() -> eframe::Result {
 
     // Load before any thread starts so the TTS thread's initial volume and rate come from the file.
     let loaded = settings::load();
-    // Defaults were used and speech is on: one line says so, once (ADR 0039). Only with `tts`.
-    let first_launch = cfg!(feature = "tts") && loaded.fresh && loaded.state.tts_enabled;
+    // Speech is on at this start: one line says that Clearview runs, once (ADR 0039, 0043). It holds
+    // whether defaults were used for everything, which picks the line. Only with `tts`.
+    let launch_line = (cfg!(feature = "tts") && loaded.state.tts_enabled).then_some(loaded.fresh);
     let shared = cv_core::shared_from(loaded.state);
     let frame_state: cv_core::FrameState = Arc::new(Mutex::new(None));
 
@@ -154,12 +155,14 @@ fn main() -> eframe::Result {
     // this finds the engines made. With no usable voice nothing is said (ADR 0039). `Kind::Launch`:
     // the focus reading of the window in front at launch waits behind the line (ADR 0042).
     #[cfg(feature = "tts")]
-    if first_launch {
-        eprintln!("[settings] first launch: speech is on");
-        speech.say(cv_core::Utterance::new(cv_core::Kind::Launch, cv_core::wording::first_launch_spoken()));
+    if let Some(fresh) = launch_line {
+        if fresh {
+            eprintln!("[settings] first launch: speech is on");
+        }
+        speech.say(cv_core::Utterance::new(cv_core::Kind::Launch, cv_core::wording::launch_spoken(fresh)));
     }
     #[cfg(not(feature = "tts"))]
-    let _ = first_launch;
+    let _ = launch_line;
 
     // Renderer thread: overlay window, reads frame_state + app state and drains its core events.
     // The guard stops it and restores the machine on return or panic; Ctrl+C and closing the
