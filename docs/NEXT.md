@@ -17,7 +17,7 @@ Cut from step/13.1a-speech-on-by-default on 2026-12-24. Coded, not tested by han
 
 Open bugs not on the stack, and why (2026-12-24, from docs/BUGS.md and the code, nothing run):
 
-- B-019, B-018, B-020: the cause is known, but each fix changes an Accepted ADR (0038, 0033, 0035), so each needs a new ADR accepted first.
+- B-019, B-018, B-020: the cause is known, but each fix changes an Accepted ADR, so each needs a new ADR accepted first. Proposed on 2026-12-24 on branch adr/bugs-019-018-020, from the code and the bug entries, nothing run: **0044** (B-019) when the unit at the caret lies outside the field but the caret is in it, say "blank"; **0045** (B-018) the caret thread does not publish a source change alone, and a caret rectangle off every monitor counts as no caret (two rules, can be accepted apart); **0046** (B-020) the queue says when focus speech cut reading, and the reader resumes once within 2 s of the key. Accept with /flow:approve 0044 0045 0046 or by number; then each fix is /flow:step with its bug id, cut from integration/13-speech. If accepted, 0038 (0044), 0008 (0045), 0028 and 0035 (0046) need "partly superseded by" on their Status lines, which are yours.
 - B-021: `is_empty` compares the two ends of the document's range, and about:blank does not come out empty; what Chromium gives there is not known without a `read_probe` run.
 - B-007, B-006, B-012: cause unknown; each needs a run to find it.
 - B-016: not known to happen; its repro has never been run.

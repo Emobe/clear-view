@@ -78,3 +78,6 @@ What gets easier, what gets harder, what to revisit and when.
 - 0041 A voice that cannot be used (Accepted; supersedes in part 0012: a voice the engine will not take, and the no-voices note)
 - 0042 The launch line is not cut off by focus speech (Accepted; supersedes in part 0039: the line's kind, and 0013: the `Focus` row of the kind table)
 - 0043 A spoken line at every start (Accepted; supersedes in part 0039: only a first launch says a line)
+- 0044 "Blank" at the end of a web text box (Proposed; supersedes in part 0038: a unit outside the field's text is always silent)
+- 0045 A caret that did not move, or is off the screen, does not take the view (Proposed; supersedes in part 0008: a new source alone is published)
+- 0046 Reading goes on after a focus announcement that comes just after the read key (Proposed; supersedes in part 0028 and 0035: focus speech pauses reading in the first 2 s)
