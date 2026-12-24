@@ -74,6 +74,8 @@ Note (2026-12-21, during B-004, by reading; not fixed or closed here): this may 
 
 Note (2026-12-24, during B-009, by reading; not fixed or closed here): the `Drop` and its three-feature condition were read again in the windows 0.62.2 source, so this is very likely not a leak. The doc comment on `take_int_array` in crates/cv-platform-win/src/focus/inner.rs still says the `VARIANT` has no `Drop`, which is wrong; its `VariantClear` leaves `VT_EMPTY`, so the second clear on drop does nothing.
 
+Note (2026-12-24, branch fix/B-008-accessible-children-release, on the stack integration/13-speech; not approved): **not a leak, shown by a test.** `dropping_a_variant_releases_the_object_it_holds` (crates/cv-platform-win/src/focus/inner.rs) puts an object that counts its references into a `VARIANT`, drops a vector holding it as `MsaaSource::children` does, and the count goes from 1 to 0. So the code was right and only comments change: the one in `children` names the `Drop` and the test, and the one on `take_int_array` no longer says there is no `Drop`. No behaviour changes; the handle count by hand in the Repro was not run.
+
 ### B-012 Mouse echo times out over a text box in a .NET window
 
 Found: 2026-12-22, during B-010

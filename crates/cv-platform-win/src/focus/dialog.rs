@@ -404,7 +404,9 @@ impl Source for MsaaSource {
             return Ok(Vec::new());
         }
         let mut out = Vec::new();
-        // Dropping the VARIANTs releases the IDispatch pointers (Microsoft: the caller releases).
+        // Dropping the VARIANTs releases the IDispatch pointers (Microsoft: the caller releases):
+        // windows 0.62.2's `VARIANT` has a `Drop` that runs `VariantClear` (B-008; test
+        // `dropping_a_variant_releases_the_object_it_holds` in inner.rs).
         // Each child costs a few cross-process calls (Finding 34), so the time is checked per
         // child.
         for variant in children.iter().take(obtained.max(0) as usize) {
