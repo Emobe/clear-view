@@ -1,8 +1,8 @@
 # Next
 
-State: ready
+State: in-progress
 Item: 13.1a Speech on by default: `tts_enabled` true in the default, a saved choice kept, one spoken line on a first launch (ADR 0039). Then 13.1b (ADR 0041).
-Branch: none
+Branch: step/13.1a-speech-on-by-default
 ADR: 0039 (Accepted); 0040 (Accepted) keeps the `tts` feature; 0041 (Accepted) is for 13.1b
 Last approved: ADRs 0039, 0040 and 0041, adr/13-speech-release, 2026-12-24 (merged as PR #160)
 Stacking: off
@@ -26,6 +26,7 @@ Integration branch: none
 
 ## Resume
 
+- 13.1a plan approved in chat on 2026-12-24, with three readings of ADR 0039: (1) a settings file that exists but cannot be read also counts as `fresh`; (2) the first-launch line is spoken at every launch for as long as no file can be written (no config dir, or an invalid file that could not be moved), because there is no "already said" marker; (3) ROADMAP 13.1a's "(pending ADR 0039)" and the cv-core comment "speech itself is off by default" are corrected too. cv-tts is not changed: `Speaker::pass` already syncs settings before it handles commands, on its first pass too.
 - 12.7 (you) recorded done on 2026-12-24 by your /flow:approve 12.7, with no notes: no feedback written down, docs/FEEDBACK.md still does not exist, and no tag after v0.1.0 found locally or on GitHub. TESTER.md still has nothing on reading documents or its keys. Next is 13.1, which needs an ADR first; its defaults were to wait for 8.3 (on hold) and 12.7's feedback, and neither has given anything, so the ADR has no tester input unless you add it. Nine bugs are open, none blocks.
 - Bugs logged on 2026-12-24 at your request, from the full test of integration/reading: B-019 (normal) the end of a web text box is silent where it said "blank", from B-015, ADR 0038's stop condition; B-020 (normal) a read key pressed the moment a new browser window shows is cut off, 12.6a, raises ADR 0035 again; B-021 (minor) a blank page answers at once, not after 2 s; and B-007 has a way to reproduce it now and is normal: a focus timeout in Notepad after the read key stops caret speech there. None blocks. Where STATUS.md and the notes below say "no bug id yet", these are the ids. All six PRs of the stack (#153, #155 to #159) are merged.
 - B-009 approved by your /flow:approve on 2026-12-24, one command for 12.5, 12.6a (typed 12.61), 12.6b, B-017, B-015 and B-009, with no notes, after the full test of integration/reading that Claude ran at your request the same day (results in docs/NEXT.md on integration/reading). PR #159 merged 2026-12-24; the six branches are one stack: merge in the order #153, #155, #156, #157, #158, #159. Next after the six are merged: 12.7 (yours); B-018 (minor) still needs an ADR before it can be fixed; the test setup in scripts/verify and the test results are only on integration/reading.
