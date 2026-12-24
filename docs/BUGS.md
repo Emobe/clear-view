@@ -4,6 +4,30 @@ Recorded with /flow:bug, or by /flow:step when found outside the item being buil
 
 ## Open
 
+### B-019 At the end of a web text box the caret says nothing where it used to say "blank"
+
+Found: 2026-12-24, during the full test of integration/reading (B-015)
+Severity: normal
+Area: cv-platform-win `focus/caret_text.rs` (`fit_to_document`, ADR 0038)
+Repro: Brave or Edge, a page with `<input type="text" value="some text">` or a `<textarea>`, speech on, speaking on caret moves on. Click in the box, press End, then Right. Nothing is spoken; the log says `[focus] caret ... : not spoken: outside the field`. A master build from before B-015, run the same day, says "blank" there. Seen every time in both browsers (debug build, simulated keys; speech judged from the log, not heard).
+Notes: Brought in by the fix for B-015, which cuts the range at the caret to the element's `DocumentRange`. ADR 0038 names this as its stop condition, so the ADR has to be raised again before a fix. Notepad, Explorer's address bar, the browser's address bar and editable page text (`contenteditable`) still say "blank". Nothing is spoken that should not be.
+
+### B-020 A read key pressed the moment a new browser window shows is cut off by the browser's focus announcement
+
+Found: 2026-12-24, during the full test of integration/reading (12.6a)
+Severity: normal
+Area: cv-platform-win `reading/mod.rs` (the wait for a page, ADR 0035), cv-core `reading::Session` (what pauses a session)
+Repro: clear-view running with speech on. Start a new Brave process on a page and press Ctrl+Alt+Shift+R about 25 ms after its window comes to the front. Reading starts, then the focus announcement for the new window (68 characters here: the document's name and its file URL) cuts it off and the session is paused with no key pressed. Brave 10 of 10, Edge 2 of 12 (in Edge's other presses reading waited for the page and was queued behind the announcement). A press 0.3 s or 1 s after the window reads normally (Brave 6 of 6, Edge 2 of 2). The first step key is cut off the same way in Brave. Debug build, keys sent by a script.
+Notes: 12.6a's Verify list says this result means ADR 0035 has to be raised again. The wait itself works: Edge logged `not ready (pane)` then `ready after 2 tries` in 142 to 189 ms. Whether a person can press the key that early was not tried.
+
+### B-021 A blank browser page says "Nothing to read here" at once, not after 2 s
+
+Found: 2026-12-24, during the full test of integration/reading (12.6a)
+Severity: minor
+Area: cv-platform-win `reading/read.rs` (`is_empty`, `page_start`), `reading/map.rs` (`not_ready`, ADR 0035)
+Repro: Brave or Edge on about:blank, speech on, Ctrl+Alt+Shift+R. "Nothing to read here" is said at once; the log says `page start: scrolled -1%, none` and no `not ready` line. ADR 0035 and 12.6a's Verify point 4 expect an empty document to be waited for up to 2 s, with Ctrl or another window cancelling the wait.
+Notes: The document is not counted as empty here, so the wait never starts and its cancelling could not be tested. The answer given is the right one for a page that stays blank; what is lost is the wait for a page that is blank only for a moment. Not tried: a page that fills in after a second.
+
 ### B-018 Pausing reading can send the view to the caret when the caret did not move
 
 Found: 2026-12-22, during 12.4b
@@ -27,12 +51,14 @@ Severity: minor
 Repro: Notepad with text, speech on, mouse echo Word. Turn the magnifier on with Ctrl+Alt+Shift+Z, then rest on a word. The rest gives `[hover] none`; the next rests on other words are read and spoken. Seen 2 of 2: docked top ("bird" at (194,152)) and fullscreen ("horse" at (238,792)).
 Notes: Cause unknown.
 
-### B-007 The focus thread timed out on UIA in Notepad once
+### B-007 The focus thread times out on UIA in Notepad after the read key, and caret speech stops there
 
 Found: 2026-12-21, during 11.5
-Severity: minor
+Severity: normal
 Repro: not given (not reproduced). Seen once at the end of the fullscreen run: release build, mouse echo and speech on, magnifier toggled with Ctrl+Alt+Shift+Z.
 Notes: The log line was `[focus] uia timed out in 14672; skipped until the foreground changes`.
+
+Seen again (2026-12-24, with the test setup in scripts/verify on integration/reading): about a second after Ctrl+Alt+Shift+R with Windows 11 Notepad in front, when reading had started, the same line (`[focus] uia timed out in <pid>; skipped until the foreground changes`), then `[focus] typing gate: Notepad.exe class "Notepad": no echo: no control`. From then on arrow keys in Notepad gave no `[focus] caret` line and no speech until a browser window had been in front; a click in Notepad did not bring it back. In 4 of 4 runs where nothing else touched the mouse or keyboard (debug build, keys sent by a script, speech on, magnifier on, fullscreen 10x). Severity raised from minor for that. Not tried: a real keyboard, a release build, which UIA call timed out (the reader thread is reading the same window at that moment).
 
 ### B-008 The MSAA dialog read never releases the child objects from AccessibleChildren
 
