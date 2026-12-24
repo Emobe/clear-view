@@ -32,8 +32,8 @@
 //! - Caret speech (ADR 0021, roadmap 10.4c): the gate also runs while only caret echo is on
 //!   (`AppState::nav_keys_wanted`). When it lets a navigation key through and asks for a
 //!   `CaretRead` (only while `AppState::caret_echo_on`), the thread reads the text at the caret
-//!   (caret_text.rs: same-call `IsPassword`, editable text only, same app, `isActive`) and publishes
-//!   `CoreEvent::CaretText`. `CV_FOCUS_LOG=1` gives one `[focus] caret` line per read, never the
+//!   (caret_text.rs: same-call `IsPassword`, editable text only, same app, `isActive`, cut to the
+//!   focused element, then the range guard, ADR 0038) and publishes `CoreEvent::CaretText`. `CV_FOCUS_LOG=1` gives one `[focus] caret` line per read, never the
 //!   text.
 //! - It changes nothing system-wide; its hooks are removed when it ends.
 
@@ -582,7 +582,7 @@ fn caret_read(
     let result = match uia.and_then(|(uia, requests)| Some(uia).zip(requests.caret.as_ref())) {
         _ if hung => Err(caret_text::Outcome::Hung),
         None => Err(caret_text::Outcome::NoUia),
-        Some((uia, cache)) => caret_text::read(uia, cache, request),
+        Some((uia, tools)) => caret_text::read(uia, tools, request),
     };
     let outcome = match &result {
         Ok(_) => caret_text::Outcome::Spoken,

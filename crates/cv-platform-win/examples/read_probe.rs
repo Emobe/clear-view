@@ -28,7 +28,7 @@
 //!   paragraph; over `READ_CHUNK_MAX`, 8 lines; still over, cut at a sentence end or a space. A
 //!   refused paragraph is tried line by line. The first chunks are shown, then the totals.
 //!
-//! The range guard is ADR 0031's (src/range_guard.rs), run before every `GetText`, walking up to
+//! The range guard is ADR 0031's and 0037's (src/range_guard.rs), run before every `GetText`, walking up to
 //! `READ_WALK` as the reader thread does. The `guard` lines say how many steps the walks took,
 //! whether 8 (the hover thread's limit) would have refused, how many password fields were found
 //! under the enclosing element and compared, and the search's ms. `walk` ends with the guards' ms.
@@ -1316,7 +1316,7 @@ mod probe {
         }
     }
 
-    /// ADR 0031's range guard, as the reader thread runs it (src/range_guard.rs `guard`). A failed
+    /// The range guard of ADR 0031 and 0037, as the reader thread runs it (src/range_guard.rs `guard`). A failed
     /// call that is not a timeout ends the read here instead of refusing it.
     fn guard(reader: &Reader, holder: &Holder, range: &IUIAutomationTextRange) -> Outcome<Seen> {
         let mut seen = Seen::default();
@@ -1333,15 +1333,18 @@ mod probe {
         }
 
         let (chain, enclosing) = walk_up(reader, holder, &last)?;
-        seen.facts.last = chain;
         seen.last_in = enclosing.as_ref().map_or("?".into(), element_about);
-        if !has_body {
-            return Ok(seen);
+        // With no body, the last character's enclosing element is searched (ADR 0037).
+        let mut clean = chain.clean();
+        let mut enclosing = enclosing;
+        seen.facts.last = chain;
+        if has_body {
+            let (chain, around) = walk_up(reader, holder, &body)?;
+            clean = chain.clean();
+            seen.facts.body = Some(chain);
+            seen.body_in = around.as_ref().map_or("?".into(), element_about);
+            enclosing = around;
         }
-        let (chain, enclosing) = walk_up(reader, holder, &body)?;
-        let clean = chain.clean();
-        seen.facts.body = Some(chain);
-        seen.body_in = enclosing.as_ref().map_or("?".into(), element_about);
         let Some(enclosing) = enclosing.filter(|_| clean) else {
             return Ok(seen);
         };
@@ -1722,6 +1725,7 @@ mod probe {
                     passwords: vec![NO; n],
                     reached: true,
                 },
+                searched: true,
                 ..RangeFacts::default()
             };
             assert!(allowed_within(&steps(8), HOVER_WALK));

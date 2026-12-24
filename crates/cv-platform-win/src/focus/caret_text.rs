@@ -1,59 +1,88 @@
-//! The caret text read (ADR 0021, roadmap 10.4c). When the typing gate lets a navigation key through
+//! The caret text read (ADR 0021, 0038, roadmap 10.4c). When the typing gate lets a navigation key through
 //! and asks for a `CaretRead`, the focus thread reads the character, word or line at the caret of
 //! the focused element, the same read the 10.4a probe measured:
 //!
 //! 1. One `GetFocusedElementBuildCache` with `IsPassword`, the control type, the process id,
-//!    `ValueIsReadOnly` and both Text patterns in the request.
+//!    `ValueIsReadOnly`, the runtime id and both Text patterns in the request.
 //! 2. [`element_verdict`]: the element says `IsPassword` false in that same read ("can't tell"
 //!    speaks nothing), it is editable text (Edit, or a Document that says it is not read-only), and
 //!    it belongs to the app the gate let the key through for.
 //! 3. The caret: `TextPattern2.GetCaretRange`, else the first `TextPattern.GetSelection` range;
 //!    [`active_verdict`]: where `GetCaretRange` answered, `isActive` is true.
-//! 4. A copy of the caret range collapsed to its start, `ExpandToEnclosingUnit` by the key's unit,
-//!    and one `GetText` capped at `CARET_LINE_MAX` plus one character, so a cut can be told.
+//! 4. A copy of the caret range collapsed to its start, `ExpandToEnclosingUnit` by the key's unit.
+//! 5. [`fit`]: in a browser that range can reach past the focused element, into a password field
+//!    next to it. It is cut to the element's `DocumentRange`; with nothing left there is no text.
+//! 6. The range guard (range_guard.rs, ADR 0031, 0037): a password field may also sit inside
+//!    the element's text. A refused range speaks nothing.
+//! 7. One `GetText` capped at `CARET_LINE_MAX` plus one character, so a cut can be told. The only
+//!    call of `GetText` on this thread.
 //!
 //! Every call runs with the focus thread's 500 ms UI Automation timeouts; a timeout stops the read
 //! and marks the window hung, as a focus read does. Nothing here logs or formats the text: it
 //! leaves only inside `CoreEvent::CaretText`'s `HiddenText`. The checks are pure and tested here;
 //! what is spoken is built in cv-core (`wording::caret_text`).
 
-use std::time::Instant;
-
 use cv_core::{CaretRead, CaretUnit, wording::CARET_LINE_MAX};
 use windows::{
     Win32::{
         System::Variant::{VARIANT, VT_BOOL, VariantClear},
         UI::Accessibility::{
-            IUIAutomation, IUIAutomationCacheRequest, IUIAutomationElement, IUIAutomationTextPattern,
-            IUIAutomationTextPattern2, IUIAutomationTextRange, TextPatternRangeEndpoint_End,
-            TextPatternRangeEndpoint_Start, TextUnit, TextUnit_Character, TextUnit_Line, TextUnit_Word,
+            IUIAutomation, IUIAutomationCacheRequest, IUIAutomationCondition, IUIAutomationElement,
+            IUIAutomationTextPattern, IUIAutomationTextPattern2, IUIAutomationTextRange,
+            IUIAutomationTreeWalker, TextPatternRangeEndpoint_End as END,
+            TextPatternRangeEndpoint_Start as START, TextUnit, TextUnit_Character, TextUnit_Line, TextUnit_Word,
             UIA_CONTROLTYPE_ID, UIA_ControlTypePropertyId, UIA_DocumentControlTypeId, UIA_EditControlTypeId,
-            UIA_IsPasswordPropertyId, UIA_ProcessIdPropertyId, UIA_TextPattern2Id, UIA_TextPatternId,
-            UIA_ValueIsReadOnlyPropertyId,
+            UIA_IsPasswordPropertyId, UIA_ProcessIdPropertyId, UIA_RuntimeIdPropertyId, UIA_TextPattern2Id,
+            UIA_TextPatternId, UIA_ValueIsReadOnlyPropertyId,
         },
     },
-    core::{BOOL, Error, Result},
+    core::{BOOL, Result},
 };
 
-use super::map::is_hung;
-use crate::caret::UIA_TIMEOUT_MS;
+use crate::{
+    hover::read::{Failed, runtime_id, timed},
+    range_guard::{TextElement, Tools, guard, rules::range_allowed},
+};
 
-/// The cache request every caret read uses: the element's password flag, type, process and
-/// read-only state, and both Text patterns. No value property.
-pub(super) fn request(uia: &IUIAutomation) -> Result<IUIAutomationCacheRequest> {
-    let request = unsafe { uia.CreateCacheRequest() }?;
-    for property in [
-        UIA_IsPasswordPropertyId,
-        UIA_ControlTypePropertyId,
-        UIA_ProcessIdPropertyId,
-        UIA_ValueIsReadOnlyPropertyId,
-    ] {
-        unsafe { request.AddProperty(property) }?;
+/// The most control-view parents the range guard walks up to the focused element; the reader
+/// thread's limit, as web editors nest deeply.
+const CARET_WALK: usize = 32;
+
+/// What every caret read uses, made once on the focus thread.
+pub(super) struct CaretTools {
+    /// The focused element: its password flag, type, process, read-only state and runtime id, and
+    /// both Text patterns. No value property.
+    element: IUIAutomationCacheRequest,
+    /// The elements the range guard looks at: `IsPassword` and the runtime id.
+    around: IUIAutomationCacheRequest,
+    walker: IUIAutomationTreeWalker,
+    /// `IsPassword == true`.
+    password_condition: IUIAutomationCondition,
+}
+
+impl CaretTools {
+    pub(super) fn new(uia: &IUIAutomation) -> Result<Self> {
+        let element = unsafe { uia.CreateCacheRequest() }?;
+        for property in [
+            UIA_IsPasswordPropertyId,
+            UIA_ControlTypePropertyId,
+            UIA_ProcessIdPropertyId,
+            UIA_ValueIsReadOnlyPropertyId,
+            UIA_RuntimeIdPropertyId,
+        ] {
+            unsafe { element.AddProperty(property) }?;
+        }
+        for pattern in [UIA_TextPattern2Id, UIA_TextPatternId] {
+            unsafe { element.AddPattern(pattern) }?;
+        }
+        let around = unsafe { uia.CreateCacheRequest() }?;
+        for property in [UIA_IsPasswordPropertyId, UIA_RuntimeIdPropertyId] {
+            unsafe { around.AddProperty(property) }?;
+        }
+        let walker = unsafe { uia.ControlViewWalker() }?;
+        let password_condition = unsafe { uia.CreatePropertyCondition(UIA_IsPasswordPropertyId, &true.into()) }?;
+        Ok(Self { element, around, walker, password_condition })
     }
-    for pattern in [UIA_TextPattern2Id, UIA_TextPatternId] {
-        unsafe { request.AddPattern(pattern) }?;
-    }
-    Ok(request)
 }
 
 /// How a caret read ended, for the `[focus]` line. Only `Spoken` publishes anything.
@@ -73,6 +102,10 @@ pub(super) enum Outcome {
     NoTextPattern,
     /// The Text pattern gave no caret or selection range.
     NoCaret,
+    /// The text at the caret lies outside the focused element (ADR 0038).
+    Outside,
+    /// The range guard refused it: some of it may be a password field's (ADR 0038).
+    Refused,
     /// A call failed in another way.
     Failed,
     /// A call timed out: the window is marked hung.
@@ -94,6 +127,8 @@ impl Outcome {
             Self::Inactive => "not spoken: caret not active",
             Self::NoTextPattern => "not spoken: no text pattern",
             Self::NoCaret => "not spoken: no caret",
+            Self::Outside => "not spoken: outside the field",
+            Self::Refused => "not spoken: may hold a password",
             Self::Failed => "not spoken: a call failed",
             Self::TimedOut => "not spoken: timed out",
             Self::Hung => "not spoken: window hung",
@@ -157,6 +192,29 @@ pub(super) fn active_verdict(active: Option<bool>) -> std::result::Result<(), Ou
     if active == Some(false) { Err(Outcome::Inactive) } else { Ok(()) }
 }
 
+/// Which ends of a range to move so that it lies inside the focused element's own text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct Fit {
+    pub move_start: bool,
+    pub move_end: bool,
+}
+
+/// How a range fits in the focused element's `DocumentRange` (ADR 0038), from four
+/// `CompareEndpoints` answers (negative: the range's endpoint is earlier). `None` when it lies
+/// outside. A range that starts exactly at the document's end is kept: there the caret is at the
+/// end of the text, and nothing is left of the range once its end is moved.
+pub(super) fn fit(
+    start_to_doc_end: i32,
+    end_to_doc_start: i32,
+    start_to_doc_start: i32,
+    end_to_doc_end: i32,
+) -> Option<Fit> {
+    if start_to_doc_end > 0 || end_to_doc_start < 0 {
+        return None;
+    }
+    Some(Fit { move_start: start_to_doc_start < 0, move_end: end_to_doc_end > 0 })
+}
+
 /// The `[focus]` line for one read. It takes no text, so it can never print one.
 pub(super) fn log_line(unit: CaretUnit, exe: &str, outcome: Outcome, ms: u128) -> String {
     format!("[focus] caret {} in {exe}: {}, {ms} ms", unit.name(), outcome.name())
@@ -165,29 +223,27 @@ pub(super) fn log_line(unit: CaretUnit, exe: &str, outcome: Outcome, ms: u128) -
 /// One caret read for `request`. `Ok` holds the text to publish; `Err` says why there is none.
 pub(super) fn read(
     uia: &IUIAutomation,
-    cache: &IUIAutomationCacheRequest,
+    tools: &CaretTools,
     request: &CaretRead,
 ) -> std::result::Result<String, Outcome> {
-    let started = Instant::now();
-    // A failed call: a timeout marks the window hung, anything else is `otherwise`.
-    let fail = |e: Error, otherwise: Outcome| {
-        if is_hung(e.code().0, started.elapsed().as_millis() as u64, UIA_TIMEOUT_MS) {
-            Outcome::TimedOut
-        } else {
-            otherwise
-        }
-    };
-
-    let element = unsafe { uia.GetFocusedElementBuildCache(cache) }.map_err(|e| fail(e, Outcome::Failed))?;
+    let element = timed(|| unsafe { uia.GetFocusedElementBuildCache(&tools.element) })?;
     element_verdict(&cached(&element), request.app.pid)?;
 
-    let (caret, active) = caret_range(&element).map_err(|(e, outcome)| match e {
-        Some(e) => fail(e, outcome),
-        None => outcome,
-    })?;
-    active_verdict(active)?;
+    let caret = caret_range(&element)?;
+    active_verdict(caret.active)?;
 
-    unit_text(&caret, request.unit).map_err(|e| fail(e, Outcome::Failed))
+    let range = unit_range(&caret.range, request.unit)?;
+    if !fit_to_document(&range, &caret.pattern)? {
+        return Ok(String::new());
+    }
+    guarded_text(tools, &element, &caret.pattern, &range)
+}
+
+/// A failed call: a timeout marks the window hung.
+impl From<Failed> for Outcome {
+    fn from(Failed { hung }: Failed) -> Self {
+        if hung { Self::TimedOut } else { Self::Failed }
+    }
 }
 
 /// The cached properties, nothing more fetched.
@@ -214,27 +270,33 @@ fn variant_bool(mut v: VARIANT) -> Option<bool> {
     value
 }
 
-/// The caret range and `isActive` from the element's cached Text patterns: `GetCaretRange`, else
-/// the first selection range (degenerate at the insertion point when nothing is selected).
-type CaretError = (Option<Error>, Outcome);
+/// The caret, and the Text pattern it came from.
+struct Caret {
+    pattern: IUIAutomationTextPattern,
+    range: IUIAutomationTextRange,
+    /// `GetCaretRange`'s `isActive`; `None` on the `GetSelection` path.
+    active: Option<bool>,
+}
 
-fn caret_range(
-    element: &IUIAutomationElement,
-) -> std::result::Result<(IUIAutomationTextRange, Option<bool>), CaretError> {
+/// The caret from the element's cached Text patterns: `GetCaretRange`, else the first selection
+/// range (degenerate at the insertion point when nothing is selected).
+fn caret_range(element: &IUIAutomationElement) -> std::result::Result<Caret, Outcome> {
+    // A failure here means there is no caret, unless it timed out.
+    let no_caret = |Failed { hung }: Failed| if hung { Outcome::TimedOut } else { Outcome::NoCaret };
     if let Ok(pattern) = unsafe { element.GetCachedPatternAs::<IUIAutomationTextPattern2>(UIA_TextPattern2Id) } {
         let mut active = BOOL(0);
-        let range = unsafe { pattern.GetCaretRange(&mut active) }.map_err(|e| (Some(e), Outcome::NoCaret))?;
-        return Ok((range, Some(active.as_bool())));
+        let range = timed(|| unsafe { pattern.GetCaretRange(&mut active) }).map_err(no_caret)?;
+        return Ok(Caret { pattern: (*pattern).clone(), range, active: Some(active.as_bool()) });
     }
     let Ok(pattern) = (unsafe { element.GetCachedPatternAs::<IUIAutomationTextPattern>(UIA_TextPatternId) }) else {
-        return Err((None, Outcome::NoTextPattern));
+        return Err(Outcome::NoTextPattern);
     };
-    let ranges = unsafe { pattern.GetSelection() }.map_err(|e| (Some(e), Outcome::NoCaret))?;
-    if unsafe { ranges.Length() }.map_err(|e| (Some(e), Outcome::NoCaret))? == 0 {
-        return Err((None, Outcome::NoCaret));
+    let ranges = timed(|| unsafe { pattern.GetSelection() }).map_err(no_caret)?;
+    if timed(|| unsafe { ranges.Length() }).map_err(no_caret)? == 0 {
+        return Err(Outcome::NoCaret);
     }
-    let range = unsafe { ranges.GetElement(0) }.map_err(|e| (Some(e), Outcome::NoCaret))?;
-    Ok((range, None))
+    let range = timed(|| unsafe { ranges.GetElement(0) }).map_err(no_caret)?;
+    Ok(Caret { pattern, range, active: None })
 }
 
 fn text_unit(unit: CaretUnit) -> TextUnit {
@@ -245,13 +307,55 @@ fn text_unit(unit: CaretUnit) -> TextUnit {
     }
 }
 
-/// The unit at the caret: a copy collapsed to its start, expanded, read with the cap.
-fn unit_text(caret: &IUIAutomationTextRange, unit: CaretUnit) -> Result<String> {
-    let range = unsafe { caret.Clone() }?;
-    unsafe { range.MoveEndpointByRange(TextPatternRangeEndpoint_End, &range, TextPatternRangeEndpoint_Start) }?;
-    unsafe { range.ExpandToEnclosingUnit(text_unit(unit)) }?;
+/// The unit at the caret: a copy collapsed to its start, expanded. Nothing is read.
+fn unit_range(
+    caret: &IUIAutomationTextRange,
+    unit: CaretUnit,
+) -> std::result::Result<IUIAutomationTextRange, Failed> {
+    let range = timed(|| unsafe { caret.Clone() })?;
+    timed(|| unsafe { range.MoveEndpointByRange(END, &range, START) })?;
+    timed(|| unsafe { range.ExpandToEnclosingUnit(text_unit(unit)) })?;
+    Ok(range)
+}
+
+/// Cuts `range` to the focused element's own text ([`fit`]). False when nothing is left of it: the
+/// caret is at the end of the text, or the text is empty.
+fn fit_to_document(
+    range: &IUIAutomationTextRange,
+    pattern: &IUIAutomationTextPattern,
+) -> std::result::Result<bool, Outcome> {
+    let document = timed(|| unsafe { pattern.DocumentRange() })?;
+    let to = |end, document_end| timed(|| unsafe { range.CompareEndpoints(end, &document, document_end) });
+    let fit = fit(to(START, END)?, to(END, START)?, to(START, START)?, to(END, END)?).ok_or(Outcome::Outside)?;
+    if fit.move_start {
+        timed(|| unsafe { range.MoveEndpointByRange(START, &document, START) })?;
+    }
+    if fit.move_end {
+        timed(|| unsafe { range.MoveEndpointByRange(END, &document, END) })?;
+    }
+    Ok(timed(|| unsafe { range.CompareEndpoints(END, range, START) })? > 0)
+}
+
+/// The range's text with the cap, once the range guard allows it. The only call of `GetText` here.
+fn guarded_text(
+    tools: &CaretTools,
+    element: &IUIAutomationElement,
+    pattern: &IUIAutomationTextPattern,
+    range: &IUIAutomationTextRange,
+) -> std::result::Result<String, Outcome> {
+    let id = runtime_id(element);
+    let guard_tools = Tools {
+        walker: &tools.walker,
+        request: &tools.around,
+        password_condition: &tools.password_condition,
+        walk: CARET_WALK,
+    };
+    let focused = TextElement { pattern, id: id.as_deref(), path: &[] };
+    if !range_allowed(&guard(&guard_tools, &focused, range)?.facts) {
+        return Err(Outcome::Refused);
+    }
     let cap = CARET_LINE_MAX + 1;
-    let text = unsafe { range.GetText(cap as i32) }?.to_string();
+    let text = timed(|| unsafe { range.GetText(cap as i32) })?.to_string();
     // In case a provider ignores the cap.
     Ok(text.chars().take(cap).collect())
 }
@@ -308,6 +412,53 @@ mod tests {
         assert_eq!(active_verdict(None), Ok(()));
     }
 
+    /// `fit` for a range and a document given as places in a text.
+    fn fitted(range: (i32, i32), document: (i32, i32)) -> Option<Fit> {
+        fit(range.0 - document.1, range.1 - document.0, range.0 - document.0, range.1 - document.1)
+    }
+
+    fn moves(move_start: bool, move_end: bool) -> Option<Fit> {
+        Some(Fit { move_start, move_end })
+    }
+
+    #[test]
+    fn fit_inside_or_equal_moves_nothing() {
+        assert_eq!(fitted((12, 15), (10, 20)), moves(false, false));
+        assert_eq!(fitted((10, 20), (10, 20)), moves(false, false));
+    }
+
+    #[test]
+    fn fit_over_either_end_moves_it() {
+        assert_eq!(fitted((5, 15), (10, 20)), moves(true, false));
+        assert_eq!(fitted((15, 25), (10, 20)), moves(false, true));
+        assert_eq!(fitted((5, 25), (10, 20)), moves(true, true));
+    }
+
+    #[test]
+    fn fit_starting_at_the_end_is_kept() {
+        // End in a text box: the character after the caret is the next field's.
+        assert_eq!(fitted((20, 21), (10, 20)), moves(false, true));
+        assert_eq!(fitted((20, 20), (10, 20)), moves(false, false));
+    }
+
+    #[test]
+    fn fit_outside_is_none() {
+        assert_eq!(fitted((21, 25), (10, 20)), None);
+        assert_eq!(fitted((2, 9), (10, 20)), None);
+    }
+
+    #[test]
+    fn fit_empty_field() {
+        assert_eq!(fitted((10, 10), (10, 10)), moves(false, false));
+        assert_eq!(fitted((10, 11), (10, 10)), moves(false, true));
+    }
+
+    #[test]
+    fn failed_call_outcomes() {
+        assert_eq!(Outcome::from(Failed { hung: true }), Outcome::TimedOut);
+        assert_eq!(Outcome::from(Failed { hung: false }), Outcome::Failed);
+    }
+
     #[test]
     fn control_types_map_to_text_kinds() {
         assert_eq!(TextKind::of(UIA_EditControlTypeId), TextKind::Edit);
@@ -324,6 +475,18 @@ mod tests {
         assert_eq!(
             log_line(CaretUnit::Character, "brave.exe", Outcome::Password, 12),
             "[focus] caret character in brave.exe: not spoken: password, 12 ms"
+        );
+    }
+
+    #[test]
+    fn new_outcomes_log_no_text() {
+        assert_eq!(
+            log_line(CaretUnit::Line, "brave.exe", Outcome::Refused, 9),
+            "[focus] caret line in brave.exe: not spoken: may hold a password, 9 ms"
+        );
+        assert_eq!(
+            log_line(CaretUnit::Word, "brave.exe", Outcome::Outside, 3),
+            "[focus] caret word in brave.exe: not spoken: outside the field, 3 ms"
         );
     }
 }
