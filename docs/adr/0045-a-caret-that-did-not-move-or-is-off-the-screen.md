@@ -1,6 +1,6 @@
 # 0045: A caret that did not move, or is off the screen, does not take the view
 
-Status: Proposed
+Status: Accepted
 Date: 2026-12-24
 Item: B-018 (docs/BUGS.md)
 Supersedes: in part 0008 (the caret thread publishes on "a new rectangle, source or app"). Adds to 0033, whose rules do not change.
