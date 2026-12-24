@@ -1,10 +1,10 @@
 # Next
 
 State: ready
-Item: 12.7 (you) Tester build. Feedback into docs/FEEDBACK.md.
+Item: 13.1 Speech on by default; on first run pick a working voice, and say so in the panel if there is none.
 Branch: none
-ADR: none (an owner task)
-Last approved: B-009, fix/B-009-test-double-free, 2026-12-24
+ADR: needed, none yet (/flow:adr 13.1): it changes the default Invariant 6 guards (`tts_enabled: false`) and may remove the `tts` feature (Invariant 5)
+Last approved: 12.7 (owner task), master, 2026-12-24
 Stacking: off
 Integration branch: none
 
@@ -23,6 +23,7 @@ Integration branch: none
 
 ## Resume
 
+- 12.7 (you) recorded done on 2026-12-24 by your /flow:approve 12.7, with no notes: no feedback written down, docs/FEEDBACK.md still does not exist, and no tag after v0.1.0 found locally or on GitHub. TESTER.md still has nothing on reading documents or its keys. Next is 13.1, which needs an ADR first; its defaults were to wait for 8.3 (on hold) and 12.7's feedback, and neither has given anything, so the ADR has no tester input unless you add it. Nine bugs are open, none blocks.
 - Bugs logged on 2026-12-24 at your request, from the full test of integration/reading: B-019 (normal) the end of a web text box is silent where it said "blank", from B-015, ADR 0038's stop condition; B-020 (normal) a read key pressed the moment a new browser window shows is cut off, 12.6a, raises ADR 0035 again; B-021 (minor) a blank page answers at once, not after 2 s; and B-007 has a way to reproduce it now and is normal: a focus timeout in Notepad after the read key stops caret speech there. None blocks. Where STATUS.md and the notes below say "no bug id yet", these are the ids. All six PRs of the stack (#153, #155 to #159) are merged.
 - B-009 approved by your /flow:approve on 2026-12-24, one command for 12.5, 12.6a (typed 12.61), 12.6b, B-017, B-015 and B-009, with no notes, after the full test of integration/reading that Claude ran at your request the same day (results in docs/NEXT.md on integration/reading). PR #159 merged 2026-12-24; the six branches are one stack: merge in the order #153, #155, #156, #157, #158, #159. Next after the six are merged: 12.7 (yours); B-018 (minor) still needs an ADR before it can be fixed; the test setup in scripts/verify and the test results are only on integration/reading.
 - B-015 approved by your /flow:approve on 2026-12-24, one command for 12.5, 12.6a (typed 12.61), 12.6b, B-017, B-015 and B-009, with no notes, after the full test of integration/reading that Claude ran at your request the same day (results in docs/NEXT.md on integration/reading). PR #158 merged 2026-12-24; the six branches are one stack: merge in the order #153, #155, #156, #157, #158, #159. Left open, no bug id yet: at the end of a web text box the caret says nothing where master says "blank" (ADR 0038's stop condition). Next after the six are merged: 12.7 (yours); B-018 (minor) still needs an ADR before it can be fixed; the test setup in scripts/verify and the test results are only on integration/reading.
