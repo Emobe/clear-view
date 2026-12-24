@@ -195,8 +195,9 @@ impl SpeechQueue {
             }
             Kind::Focus => {
                 // Focus speech does not cut off the launch line: it waits behind it, and a newer
-                // focus batch takes the place of the one waiting (ADR 0042).
-                self.close_session();
+                // focus batch takes the place of the one waiting (ADR 0042). The session is told
+                // that focus speech ended it (ADR 0046).
+                self.close_session_as(ReadProgress::CutOffByFocus);
                 self.cut_off(&mut ops, |kind, _| kind != Kind::Launch);
             }
             _ => {
@@ -407,8 +408,13 @@ impl SpeechQueue {
     /// Ends the open reading session, if there is one, and reports that it was cut off. The caller
     /// removes its utterances.
     fn close_session(&mut self) {
+        self.close_session_as(ReadProgress::CutOff);
+    }
+
+    /// [`close_session`](Self::close_session), reported as `ended`.
+    fn close_session_as(&mut self, ended: ReadProgress) {
         if let Some(session) = self.session.take() {
-            self.reading_states.push((session, ReadProgress::CutOff));
+            self.reading_states.push((session, ended));
         }
     }
 
@@ -958,7 +964,7 @@ mod tests {
         q.push_reading(b, 7, 1, "Two.", false);
         assert_eq!(q.push(b, u(Kind::Focus, "b")), vec![SpeechOp::Stop, speak(2, "b")]);
         assert_eq!(q.waiting(), 0);
-        assert_eq!(q.take_reading_states(), vec![(7, CutOff)]);
+        assert_eq!(q.take_reading_states(), vec![(7, CutOffByFocus)]);
         // The launch line finished: focus speech is as before.
         let mut q = SpeechQueue::new();
         q.push(b, u(Kind::Launch, "line"));
@@ -975,7 +981,7 @@ mod tests {
         // A session opens behind the line, as behind any foreground speech.
         assert_eq!(q.push_reading(b, 7, 0, "One.", false), vec![]);
         assert_eq!(q.push(b, u(Kind::Focus, "OK, button")), vec![], "the line is not stopped");
-        assert_eq!(q.take_reading_states(), vec![(7, CutOff)]);
+        assert_eq!(q.take_reading_states(), vec![(7, CutOffByFocus)]);
         assert_eq!(q.push_reading(b, 7, 1, "Two.", false), vec![], "its session is closed");
         assert_eq!(q.finished(b, 1), vec![speak(2, "OK, button")]);
         assert_eq!(q.finished(b, 2), vec![]);
@@ -1181,7 +1187,7 @@ mod tests {
 
     // --- Reading a document (ADR 0028) ---
 
-    use ReadProgress::{CutOff, Finished, Started, Word};
+    use ReadProgress::{CutOff, CutOffByFocus, Finished, Started, Word};
 
     /// A queue in session 7 with sentence 0 speaking as utterance 1; its report is taken.
     fn in_session(b: Instant) -> SpeechQueue {
@@ -1350,12 +1356,61 @@ mod tests {
             q.push(b, u(kind, "y"));
             // The cut sentence's own late report adds nothing.
             q.finished(b, 1);
-            assert_eq!(q.take_reading_states(), vec![(7, CutOff)], "{kind:?}");
+            // Focus speech says that it did the cutting (ADR 0046); every other kind says `CutOff`.
+            let ended = if kind == Kind::Focus { CutOffByFocus } else { CutOff };
+            assert_eq!(q.take_reading_states(), vec![(7, ended)], "{kind:?}");
         }
         // Text with nothing to say cuts nothing off.
         let mut q = in_session(b);
         q.push(b, u(Kind::Focus, " "));
         assert!(q.take_reading_states().is_empty());
+    }
+
+    /// ADR 0046: only focus speech that ends a session says so.
+    #[test]
+    fn a_focus_batch_reports_cut_off_by_focus() {
+        let b = t0();
+        let mut q = in_session(b);
+        q.push_batch(b, vec![u(Kind::Focus, "title"), u(Kind::Focus, "control")]);
+        assert_eq!(q.take_reading_states(), vec![(7, CutOffByFocus)]);
+        // In the gap between two sentences too.
+        let mut q = in_session(b);
+        q.finished(b, 1);
+        q.push(b, u(Kind::Focus, "OK, button"));
+        assert_eq!(q.take_reading_states(), vec![(7, Finished(0)), (7, CutOffByFocus)]);
+        // With no session open, focus speech reports nothing.
+        let mut q = SpeechQueue::new();
+        q.push(b, u(Kind::Focus, "OK, button"));
+        assert!(q.take_reading_states().is_empty());
+    }
+
+    #[test]
+    fn other_ways_a_session_ends_report_cut_off() {
+        let b = t0();
+        for kind in [Kind::Command, Kind::Typing, Kind::Caret, Kind::Test, Kind::Launch] {
+            let mut q = in_session(b);
+            q.push(b, u(kind, "x"));
+            assert_eq!(q.take_reading_states(), vec![(7, CutOff)], "{kind:?}");
+        }
+        let mut q = in_session(b);
+        q.silence(b);
+        assert_eq!(q.take_reading_states(), vec![(7, CutOff)], "silence");
+        let mut q = in_session(b);
+        q.stop_reading(b, 7);
+        assert_eq!(q.take_reading_states(), vec![(7, CutOff)], "stopped by the reader");
+        let mut q = in_session(b);
+        q.push_reading_step(b, 8, "word", false);
+        assert_eq!(q.take_reading_states(), vec![(7, CutOff), (8, Started(0))], "a step");
+    }
+
+    /// A step is not a session: cut by focus speech it reports `CutOff`, as before.
+    #[test]
+    fn a_step_cut_by_focus_reports_cut_off() {
+        let b = t0();
+        let mut q = SpeechQueue::new();
+        q.push_reading_step(b, 8, "word", false);
+        q.push(b, u(Kind::Focus, "OK, button"));
+        assert_eq!(q.take_reading_states(), vec![(8, Started(0)), (8, CutOff)]);
     }
 
     #[test]

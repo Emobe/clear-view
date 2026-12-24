@@ -489,6 +489,11 @@ impl Session {
         self.mode == Mode::Reading
     }
 
+    /// Paused with a session to go back to: the read key would resume, not start.
+    pub fn is_paused(&self) -> bool {
+        self.mode == Mode::Paused
+    }
+
     /// The read key.
     ///
     /// Its own Ctrl silences speech before it arrives, so a press after a silence that interrupted
@@ -643,7 +648,9 @@ impl Session {
             }
             // Where the voice is inside a sentence changes nothing here (ADR 0030).
             ReadProgress::Word(..) => {}
-            ReadProgress::CutOff => self.pause(),
+            // Cut off by focus speech pauses at the same place; whether to go on is the reader's
+            // (ADR 0046).
+            ReadProgress::CutOff | ReadProgress::CutOffByFocus => self.pause(),
         }
     }
 
@@ -1239,6 +1246,24 @@ mod tests {
         s.progress(1, ReadProgress::CutOff);
         assert!(!s.is_reading());
         assert_eq!(s.press(), Press::Resume(Place { chunk: 0, offset: 0 }));
+    }
+
+    /// ADR 0046: for the session it is a pause like any other; going on is the reader's choice.
+    #[test]
+    fn cut_off_by_focus_pauses_at_the_same_place() {
+        let mut s = reading("One. Two.");
+        speak(&mut s, "One.", false);
+        assert!(!s.is_paused());
+        s.progress(1, ReadProgress::CutOffByFocus);
+        assert!(!s.is_reading());
+        assert!(s.is_paused());
+        assert_eq!(s.step(), Step::Wait);
+        assert_eq!(s.press(), Press::Resume(Place { chunk: 0, offset: 0 }));
+        // One about another session changes nothing.
+        let mut s = reading("One. Two.");
+        speak(&mut s, "One.", false);
+        s.progress(9, ReadProgress::CutOffByFocus);
+        assert!(s.is_reading());
     }
 
     #[test]
