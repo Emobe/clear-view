@@ -889,10 +889,10 @@ impl ReaderThread {
                 log(|| format!("[read] session {} ended: a call {}", self.session.id(), Failure(hung)));
                 let at = open.at;
                 self.stop_voice();
-                self.session.stop();
+                let skipped = self.session.fail();
                 self.open = None;
-                if hung {
-                    self.note(at, ReadNote::Hung);
+                if let Some(note) = if hung { Some(ReadNote::Hung) } else { skipped } {
+                    self.note(at, note);
                 }
             }
         }

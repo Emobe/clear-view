@@ -173,6 +173,44 @@ pub(super) fn take(paragraph: usize, lines: Option<usize>) -> Take {
     }
 }
 
+/// How far a chunk goes in a refused paragraph, which is read line by line.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum LineBy {
+    /// To the end of the line holding the position.
+    There,
+    /// To the end of the line after that.
+    Next,
+    /// To the end of the paragraph.
+    Rest,
+}
+
+impl LineBy {
+    /// As the log names the chunk.
+    pub(super) fn name(self) -> &'static str {
+        match self {
+            Self::There => "line",
+            Self::Next => "next line",
+            Self::Rest => "rest",
+        }
+    }
+}
+
+/// The first of these lines that goes on from the position. `find` gives `None` for one that does
+/// not: at the end of a password field a browser gives the line that was just refused again
+/// (B-017). One that can't be found is passed over too; only a timeout ends the search.
+pub(super) fn next_line<R>(
+    mut find: impl FnMut(LineBy) -> Result<Option<R>, Failed>,
+) -> Result<(LineBy, R), Failed> {
+    for by in [LineBy::There, LineBy::Next, LineBy::Rest] {
+        match find(by) {
+            Ok(Some(line)) => return Ok((by, line)),
+            Ok(None) | Err(Failed { hung: false }) => {}
+            Err(hung) => return Err(hung),
+        }
+    }
+    Err(Failed { hung: false })
+}
+
 /// Where a chunk stopped.
 pub(super) fn chunk_end(at_document_end: bool, at_paragraph_end: bool) -> ChunkEnd {
     if at_document_end {
@@ -605,6 +643,50 @@ mod tests {
         assert_eq!(chunk_end(true, true), ChunkEnd::Document);
         assert_eq!(chunk_end(false, true), ChunkEnd::Paragraph);
         assert_eq!(chunk_end(false, false), ChunkEnd::Inside);
+    }
+
+    /// What `next_line` picks when the three candidates give these, and how many it asked for.
+    fn picked(lines: [Result<Option<i32>, Failed>; 3]) -> (Result<(LineBy, i32), Failed>, usize) {
+        let mut asked = Vec::new();
+        let mut lines = lines.into_iter();
+        let picked = next_line(|by| {
+            asked.push(by);
+            lines.next().expect("asked for three at most")
+        });
+        assert_eq!(asked, [LineBy::There, LineBy::Next, LineBy::Rest][..asked.len()]);
+        (picked, asked.len())
+    }
+
+    const FAILED: Result<Option<i32>, Failed> = Err(Failed { hung: false });
+    const TIMED_OUT: Result<Option<i32>, Failed> = Err(Failed { hung: true });
+
+    #[test]
+    fn the_line_there_is_used_when_it_advances() {
+        assert!(matches!(picked([Ok(Some(1)), Ok(Some(2)), Ok(Some(3))]), (Ok((LineBy::There, 1)), 1)));
+    }
+
+    #[test]
+    fn a_line_that_does_not_advance_gives_the_next_one() {
+        assert!(matches!(picked([Ok(None), Ok(Some(2)), Ok(Some(3))]), (Ok((LineBy::Next, 2)), 2)));
+    }
+
+    #[test]
+    fn the_rest_of_the_paragraph_comes_last() {
+        assert!(matches!(picked([Ok(None), Ok(None), Ok(Some(3))]), (Ok((LineBy::Rest, 3)), 3)));
+        assert!(matches!(picked([Ok(None), Ok(None), Ok(None)]), (Err(Failed { hung: false }), 3)));
+    }
+
+    #[test]
+    fn a_line_that_cannot_be_found_is_passed_over() {
+        assert!(matches!(picked([FAILED, Ok(Some(2)), Ok(Some(3))]), (Ok((LineBy::Next, 2)), 2)));
+        assert!(matches!(picked([FAILED, FAILED, Ok(Some(3))]), (Ok((LineBy::Rest, 3)), 3)));
+        assert!(matches!(picked([FAILED, FAILED, FAILED]), (Err(Failed { hung: false }), 3)));
+    }
+
+    #[test]
+    fn a_timeout_ends_the_search() {
+        assert!(matches!(picked([TIMED_OUT, Ok(Some(2)), Ok(Some(3))]), (Err(Failed { hung: true }), 1)));
+        assert!(matches!(picked([Ok(None), TIMED_OUT, Ok(Some(3))]), (Err(Failed { hung: true }), 2)));
     }
 
     #[test]

@@ -34,7 +34,7 @@ use windows::{
 
 use super::log;
 use super::map::{
-    self, CHUNK_LINES, NotReady, READ_CHUNK_MAX, READ_WALK, START_ORDER, STEP_PARAGRAPH_MAX, Seen, StartAt,
+    self, CHUNK_LINES, LineBy, NotReady, READ_CHUNK_MAX, READ_WALK, START_ORDER, STEP_PARAGRAPH_MAX, Seen, StartAt,
     ScrollBy, Take, WalkEnd, Walked, WordBy, scroll_by, utf16_head, utf16_len, utf16_part,
 };
 use super::page::{self, OnScreen, PAGE_START_MAX, PageEnd, Scrolled};
@@ -311,6 +311,7 @@ impl Reader {
         }
         let chunk = self.make_chunk(holder, position)?;
         if order(&chunk.next, START, &position.at, START)? <= 0 {
+            log(|| format!("[read] the chunk by {} did not advance", chunk.how));
             return Err(Failed { hung: false });
         }
         Ok(Some(chunk))
@@ -332,15 +333,14 @@ impl Reader {
             position.lines_until = Some(paragraph);
         }
         let until = position.lines_until.as_ref().ok_or(Failed { hung: false })?;
-        let line = to_end_of(&at, &expanded(&at, TextUnit_Line)?)?;
-        clamp_end(&line, until)?;
+        let (by, line) = map::next_line(|by| line_from(&at, until, by))?;
         let (text, seen) = self.guarded_text(holder, &line)?;
         let (text, gap) = match text {
             // A line this long is cut; what is left of it is not read.
             Some(text) if utf16_len(&text) > READ_CHUNK_MAX => (Some(map::chunk_cut(&text).to_string()), true),
             text => (text, false),
         };
-        Self::made("line", text, holder, &line, until, gap, seen)
+        Self::made(by.name(), text, holder, &line, until, gap, seen)
     }
 
     /// A chunk of a paragraph's rest; `None` when the guard refused it.
@@ -818,6 +818,21 @@ fn expanded(at: &Range, unit: TextUnit) -> Outcome<Range> {
 
 fn line_start(point: &Range) -> Outcome<Range> {
     collapsed(&expanded(point, TextUnit_Line)?, START)
+}
+
+/// From `at` to the end of a line, at most to the end of `until`. `None` when that is not past `at`.
+fn line_from(at: &Range, until: &Range, by: LineBy) -> Outcome<Option<Range>> {
+    let line = match by {
+        LineBy::There => to_end_of(at, &expanded(at, TextUnit_Line)?)?,
+        LineBy::Next => {
+            let line = collapsed(at, START)?;
+            timed(|| unsafe { line.MoveEndpointByUnit(END, TextUnit_Line, 1) })?;
+            line
+        }
+        LineBy::Rest => to_end_of(at, until)?,
+    };
+    clamp_end(&line, until)?;
+    Ok((order(&line, END, at, START)? > 0).then_some(line))
 }
 
 /// From the start of `at` to the end of `unit`.

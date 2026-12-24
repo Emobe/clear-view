@@ -553,6 +553,14 @@ impl Session {
         self.clear();
     }
 
+    /// Ends the session for good because the document can't be read any further. Returns
+    /// [`ReadNote::Skipped`] when a skipped part was not said yet, for the caller to say.
+    pub fn fail(&mut self) -> Option<ReadNote> {
+        let skipped = self.ready.iter().any(|r| matches!(r, Ready::Skipped));
+        self.stop();
+        skipped.then_some(ReadNote::Skipped)
+    }
+
     /// Opens a new session, whose first chunk starts at the start point. Returns its number.
     pub fn open(&mut self) -> u32 {
         self.stop();
@@ -1066,6 +1074,43 @@ mod tests {
         finish(&mut s, 0);
         assert_eq!(s.step(), Step::Note(ReadNote::End));
         assert_eq!(s.step(), Step::Wait);
+    }
+
+    #[test]
+    fn a_failure_gives_the_waiting_skipped_note() {
+        let mut s = opened();
+        s.chunk("One. Before the field.", ChunkEnd::Paragraph);
+        speak(&mut s, "One.", false);
+        s.skipped();
+        assert_eq!(s.step(), Step::NeedChunk, "the note waits behind a sentence");
+        assert_eq!(s.fail(), Some(ReadNote::Skipped));
+    }
+
+    #[test]
+    fn a_failure_with_nothing_skipped_is_silent() {
+        let mut s = opened();
+        s.chunk("One.", ChunkEnd::Paragraph);
+        assert_eq!(s.fail(), None);
+
+        // Said already: not said again.
+        let mut s = Session::new();
+        s.open();
+        s.skipped();
+        assert_eq!(s.step(), Step::Note(ReadNote::Skipped));
+        assert_eq!(s.fail(), None);
+    }
+
+    #[test]
+    fn a_failure_ends_the_session() {
+        let mut s = opened();
+        s.chunk("One. Two.", ChunkEnd::Paragraph);
+        s.skipped();
+        s.fail();
+        assert!(!s.is_reading());
+        assert_eq!(s.step(), Step::Wait);
+        assert_eq!(s.press(), Press::Start);
+        s.open();
+        assert_eq!(s.step(), Step::NeedChunk, "nothing is left of the old one");
     }
 
     #[test]
