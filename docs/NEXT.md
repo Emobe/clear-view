@@ -1,9 +1,9 @@
 # Next
 
-State: in-progress
-Item: 13.1a Speech on by default: `tts_enabled` true in the default, a saved choice kept, one spoken line on a first launch (ADR 0039). Then 13.1b (ADR 0041).
+State: awaiting-approval
+Item: 13.1a Speech on by default: `tts_enabled` true in the default, a saved choice kept, one spoken line on a first launch, which focus speech does not cut off (ADR 0039, 0042). Then 13.1c (ADR 0043) and 13.1b (ADR 0041).
 Branch: step/13.1a-speech-on-by-default
-ADR: 0039 (Accepted); 0042 (Accepted) the launch line is not cut off by focus speech, needed to finish 13.1a; 0043 (Accepted) a line at every start, new item 13.1c; 0040 (Accepted) keeps the `tts` feature; 0041 (Accepted) is for 13.1b
+ADR: 0039 (Accepted); 0042 (Accepted) the launch line is not cut off by focus speech, built; 0043 (Accepted) a line at every start, new item 13.1c; 0040 (Accepted) keeps the `tts` feature; 0041 (Accepted) is for 13.1b
 Last approved: ADRs 0039, 0040 and 0041, adr/13-speech-release, 2026-12-24 (merged as PR #160)
 Stacking: off
 Integration branch: none
@@ -26,6 +26,7 @@ Integration branch: none
 
 ## Resume
 
+- ADR 0042 built on 2026-12-24 (plan approved in chat the same day), gate passed, with `cargo build -p app --no-default-features`; the app was not run, so the line has still not been seen to play at a start with no settings file (Verify 9). cv-core `speech`: `Kind::Launch` (foreground); in `push_batch` a batch that starts with `Focus` cuts off everything but `Launch`, so it waits behind the line and a newer focus batch replaces the waiting one; the seven tests ADR 0042 names, and `Launch` added to the kind lists of `levels_follow_the_adr_table`, `every_foreground_kind_cuts_off_every_kind` (as a kind that cuts), `only_reading_sentences_ask_for_words` and `cut_off_comes_once`. app: the line is sent as `Kind::Launch`. No change in cv-tts or cv-platform-win. ROADMAP 13.1a and the app note in CLAUDE.md say so. Verify 1 to 8 were run before this change and are to be run again with 9. 0013 and 0039 still need "partly superseded by 0042" (0039 also "0043") on their Status lines, from you. After approval: 13.1c (ADR 0043), then 13.1b (ADR 0041).
 - ADR 0042 and 0043 accepted by your /flow:approve 0042 0043 on 2026-12-24. Next: /flow:step 13.1a builds 0042 on this branch and the Verify list is run again; 13.1c (0043) comes after 13.1a. 0013 and 0039 still need "partly superseded by 0042" (0039 also "0043") on their Status lines, from you.
 - ADR 0042 and 0043 proposed on 2026-12-24, after the Verify run below and your wish for a line users hear at PC start; from the code and the run's log, nothing new was run. 0042 (13.1a): `Kind::Launch`, which a `Focus` batch waits behind instead of cutting; cv-core and one word in app. 0043 (new 13.1c): "Clearview on." at every later start with speech on, no setting. Resume: if 0042 is Accepted, /flow:step 13.1a builds it on this branch (cv-core `speech`, main.rs, the tests it names, the 10-start check added to the Verify list), then the list is run again. If 0042 is Rejected, 13.1a goes back to awaiting-approval with Verify 1 failing in part. 0043 does not block 13.1a. If accepted, 0013 and 0039 need "partly superseded by" on their Status lines, which are yours.
 - **13.1a Verify list run by Claude at your request on 2026-12-24** (debug builds, OneCore George, `scripts/verify` copied from integration/reading and its self-test passed first, with 1 `timed out` line in the app's log; judged from the log, not heard, the panel not looked at; settings.json restored with the same hash). **1 fails in part: the first-launch line was sent but cut off before it played.** With no settings.json: `[settings] first launch: speech is on`, `speak id 1: 67 characters` at 423 ms, then `speak id 2: 42 characters` 29 ms later and only `playing id 2`. Utterance 2 is the focus thread's announcement of the window in front at launch, the app's own console window (`focus Text (uia) in WindowsTerminal.exe, new window name "...clear-view.exe"`), which every start with speech on makes (also on master's code path; seen in run 2 too). Both reach the speech thread's first pass, where commands are handled before events, so the focus utterance cuts the line (ADR 0013). In the invalid-file start the order was the other way (the announcement was id 1, the line id 2) and the line played until the test's Ctrl. One start each way, so how often each happens is not known. ADR 0039 fixes `Kind::Command` and "no sleep and no retry in app" and only covers engines not yet started, so a fix needs a decision: not made here. The rest passes: file written with `tts_enabled` true, a focus change and a caret line spoken (1); second start has no first-launch line, speech on (2); S, quit, start: saved false, no engine, no speech; S again: `speech on`, no first-launch line, saved true (3); your file with `"tts_enabled": false`: 0 utterances, no engine, still false after quitting (4); `{ not json`: moved to settings.json.bad with its content, the line sent, a new file that parses (5); speech off: Z showed and hid the overlay, zoom 10, 11, 10, no `[focus]`, `[hover]` or `[read]` line but each thread's start line, no caret read (6); `--no-default-features` with no file: overlay shown, no `[tts]`, `[focus]`, `[hover]`, `[read]` or first-launch line, file written with `tts_enabled` true (7); exit code 0 and the cursor shown in all six runs (8). Not judged: the sound, and the panel (speech On, no speech controls in the feature-off build).
@@ -111,7 +112,7 @@ Integration branch: none
 
 ## Verify
 
-13.1a (branch step/13.1a-speech-on-by-default, ADR 0039). Back up `%APPDATA%\clear-view\settings.json` first and put it back afterwards.
+13.1a (branch step/13.1a-speech-on-by-default, ADR 0039 and 0042). Back up `%APPDATA%\clear-view\settings.json` first and put it back afterwards.
 
 1. Delete settings.json and run `cargo run`. You hear "Clearview speech is on. Control, Alt, Shift, S switches speech off." once; the console has `[settings] first launch: speech is on`; the panel shows speech On; a focus change is spoken.
 2. Quit and start again. The line is not spoken and speech is still on.
@@ -121,6 +122,7 @@ Integration branch: none
 6. Speech off: with `"tts_enabled": false`, Z, Up and Down behave as before, and there are no `[focus]`, `[hover]` or `[read]` reads.
 7. `cargo run -p app --no-default-features` with no settings file: no speech, no speech controls, the magnifier works, and the file written holds `"tts_enabled": true`.
 8. Every exit above ends with the system cursor shown.
+9. ADR 0042: 10 starts with no settings.json and `CV_TTS_LOG=1`, touching nothing. In each, there is no `engine stop` between the line's `speak id` (67 characters) and the next `speak id`, the line has a `playing id`, and the focus utterance for the window in front follows the line. If any start cuts the line with no key pressed, stop and raise ADR 0042 again.
 
 ## Notes
 
