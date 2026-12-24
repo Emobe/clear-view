@@ -22,6 +22,8 @@ Area: cv-platform-win `reading/mod.rs` (the wait for a page, ADR 0035), cv-core 
 Repro: clear-view running with speech on. Start a new Brave process on a page and press Ctrl+Alt+Shift+R about 25 ms after its window comes to the front. Reading starts, then the focus announcement for the new window (68 characters here: the document's name and its file URL) cuts it off and the session is paused with no key pressed. Brave 10 of 10, Edge 2 of 12 (in Edge's other presses reading waited for the page and was queued behind the announcement). A press 0.3 s or 1 s after the window reads normally (Brave 6 of 6, Edge 2 of 2). The first step key is cut off the same way in Brave. Debug build, keys sent by a script.
 Notes: 12.6a's Verify list says this result means ADR 0035 has to be raised again. The wait itself works: Edge logged `not ready (pane)` then `ready after 2 tries` in 142 to 189 ms. Whether a person can press the key that early was not tried.
 
+Fix (2026-12-24, ADR 0046, branch fix/B-020-reading-goes-on-after-focus, on the stack integration/13-speech; not run, not approved): the queue reports `ReadProgress::CutOffByFocus` when a `Focus` batch ends the open reading session (cv-core `speech`); `Session` pauses on it as on `CutOff`; the reader thread then goes on as the read key would, once, when the key was at most 2 s ago, no command came since, the document's window is in front and speech is on (`map::resumes_after_focus`, `ReaderThread::after_focus`). The sentence queues behind the announcement. The first step key in a new Brave window is still cut off: ADR 0046 leaves steps out.
+
 ### B-021 A blank browser page says "Nothing to read here" at once, not after 2 s
 
 Found: 2026-12-24, during the full test of integration/reading (12.6a)
