@@ -1,10 +1,10 @@
 # Next
 
 State: ready
-Item: 13.1 Speech on by default; on first run pick a working voice, and say so in the panel if there is none.
+Item: 13.1a Speech on by default: `tts_enabled` true in the default, a saved choice kept, one spoken line on a first launch (ADR 0039). Then 13.1b (ADR 0041).
 Branch: none
-ADR: needed, none yet (/flow:adr 13.1): it changes the default Invariant 6 guards (`tts_enabled: false`) and may remove the `tts` feature (Invariant 5)
-Last approved: 12.7 (owner task), master, 2026-12-24
+ADR: 0039 (Accepted); 0040 (Accepted) keeps the `tts` feature; 0041 (Accepted) is for 13.1b
+Last approved: ADRs 0039, 0040 and 0041, adr/13-speech-release, 2026-12-24 (merged as PR #160)
 Stacking: off
 Integration branch: none
 
