@@ -3,6 +3,7 @@
 //!
 //! - Speech has two levels. Foreground speech (anything the user did) cuts off everything.
 //!   Background speech (pointer echo, continuous reading) never interrupts foreground speech.
+//!   One exception (ADR 0042): focus speech does not cut off [`Kind::Launch`], it waits behind it.
 //! - The queue is ours, not the engine's: the backend is given one utterance at a time, each with
 //!   an id, and reports the id when it has finished. A report for any other id is ignored, so a
 //!   late report for an utterance that was cut off cannot disturb the one that replaced it.
@@ -47,6 +48,8 @@ pub enum Kind {
     Pointer,
     /// Continuous reading (12.x).
     Reading,
+    /// What Clearview says about itself when it starts (ADR 0042). Focus speech waits behind it.
+    Launch,
 }
 
 /// Which side of the interruption rule a [`Kind`] is on.
@@ -61,7 +64,7 @@ pub enum Level {
 impl Kind {
     pub fn level(self) -> Level {
         match self {
-            Self::Command | Self::Focus | Self::Typing | Self::Caret | Self::Test => {
+            Self::Command | Self::Focus | Self::Typing | Self::Caret | Self::Test | Self::Launch => {
                 Level::Foreground
             }
             Self::Pointer | Self::Reading => Level::Background,
@@ -189,6 +192,12 @@ impl SpeechQueue {
             Kind::Reading => {
                 self.close_session();
                 self.make_way_for_reading(&mut ops, false);
+            }
+            Kind::Focus => {
+                // Focus speech does not cut off the launch line: it waits behind it, and a newer
+                // focus batch takes the place of the one waiting (ADR 0042).
+                self.close_session();
+                self.cut_off(&mut ops, |kind, _| kind != Kind::Launch);
             }
             _ => {
                 self.close_session();
@@ -793,7 +802,7 @@ mod tests {
 
     #[test]
     fn levels_follow_the_adr_table() {
-        for k in [Kind::Command, Kind::Focus, Kind::Typing, Kind::Caret, Kind::Test] {
+        for k in [Kind::Command, Kind::Focus, Kind::Typing, Kind::Caret, Kind::Test, Kind::Launch] {
             assert_eq!(k.level(), Level::Foreground, "{k:?}");
         }
         for k in [Kind::Pointer, Kind::Reading] {
@@ -837,13 +846,140 @@ mod tests {
         let b = t0();
         for first in [Kind::Command, Kind::Focus, Kind::Typing, Kind::Caret, Kind::Test, Kind::Reading]
         {
-            for second in [Kind::Command, Kind::Focus, Kind::Typing, Kind::Caret, Kind::Test] {
+            for second in
+                [Kind::Command, Kind::Focus, Kind::Typing, Kind::Caret, Kind::Test, Kind::Launch]
+            {
                 let mut q = SpeechQueue::new();
                 q.push(b, u(first, "a"));
                 let ops = q.push(b, u(second, "b"));
                 assert_eq!(ops, vec![SpeechOp::Stop, speak(2, "b")], "{first:?} then {second:?}");
             }
         }
+    }
+
+    #[test]
+    fn launch_cuts_off_everything() {
+        let b = t0();
+        for first in
+            [Kind::Command, Kind::Focus, Kind::Typing, Kind::Caret, Kind::Test, Kind::Pointer, Kind::Launch]
+        {
+            let mut q = SpeechQueue::new();
+            q.push_batch(b, vec![u(first, "a"), u(first, "more")]);
+            let ops = q.push(b, u(Kind::Launch, "line"));
+            assert_eq!(ops, vec![SpeechOp::Stop, speak(2, "line")], "{first:?}");
+            assert_eq!(q.waiting(), 0, "{first:?}");
+        }
+        // A reading session too, reported once.
+        let mut q = in_session(b);
+        q.push_reading(b, 7, 1, "Two.", false);
+        assert_eq!(q.push(b, u(Kind::Launch, "line")), vec![SpeechOp::Stop, speak(2, "line")]);
+        assert_eq!(q.waiting(), 0);
+        assert_eq!(q.take_reading_states(), vec![(7, CutOff)]);
+    }
+
+    #[test]
+    fn focus_waits_behind_the_launch_line() {
+        let b = t0();
+        let mut q = SpeechQueue::new();
+        assert_eq!(q.push(b, u(Kind::Launch, "line")), vec![speak(1, "line")]);
+        let ops = q.push_batch(b, vec![u(Kind::Focus, "title"), u(Kind::Focus, "control")]);
+        assert_eq!(ops, vec![], "the line is not stopped");
+        assert_eq!(q.waiting(), 2);
+        assert_eq!(q.finished(b, 1), vec![speak(2, "title")]);
+        assert_eq!(q.finished(b, 2), vec![speak(3, "control")]);
+        assert_eq!(q.finished(b, 3), vec![]);
+    }
+
+    #[test]
+    fn a_newer_focus_replaces_the_one_waiting_behind_the_launch_line() {
+        let b = t0();
+        let mut q = SpeechQueue::new();
+        q.push(b, u(Kind::Launch, "line"));
+        q.push_batch(b, vec![u(Kind::Focus, "old title"), u(Kind::Focus, "old control")]);
+        assert_eq!(q.push(b, u(Kind::Focus, "new")), vec![]);
+        assert_eq!(q.waiting(), 1);
+        assert_eq!(q.finished(b, 1), vec![speak(2, "new")]);
+        assert_eq!(q.finished(b, 2), vec![]);
+    }
+
+    #[test]
+    fn typing_caret_command_test_and_silence_cut_the_launch_line() {
+        let b = t0();
+        for kind in [Kind::Typing, Kind::Caret, Kind::Command, Kind::Test] {
+            let mut q = SpeechQueue::new();
+            q.push(b, u(Kind::Launch, "line"));
+            q.push(b, u(Kind::Focus, "waiting"));
+            assert_eq!(q.push(b, u(kind, "x")), vec![SpeechOp::Stop, speak(2, "x")], "{kind:?}");
+            assert_eq!(q.waiting(), 0, "{kind:?}");
+        }
+        // A step key and a note that answers a key are commands too.
+        let mut q = SpeechQueue::new();
+        q.push(b, u(Kind::Launch, "line"));
+        assert_eq!(q.push_reading_step(b, 7, "word", false), vec![SpeechOp::Stop, speak(2, "word")]);
+        let mut q = SpeechQueue::new();
+        q.push(b, u(Kind::Launch, "line"));
+        assert_eq!(
+            q.push_reading_note(b, ReadNote::Nothing),
+            vec![SpeechOp::Stop, speak(2, reading_note(ReadNote::Nothing))]
+        );
+        // Silence, with a focus batch waiting behind the line.
+        let mut q = SpeechQueue::new();
+        q.push(b, u(Kind::Launch, "line"));
+        q.push(b, u(Kind::Focus, "waiting"));
+        assert_eq!(q.silence(b), vec![SpeechOp::Stop]);
+        assert!(!q.is_speaking());
+        assert_eq!(q.waiting(), 0);
+    }
+
+    #[test]
+    fn pointer_is_dropped_while_the_launch_line_speaks() {
+        let b = t0();
+        let mut q = SpeechQueue::new();
+        q.push(b, u(Kind::Launch, "line"));
+        assert!(q.pointer_blocked());
+        assert_eq!(q.push(b, u(Kind::Pointer, "link")), vec![]);
+        assert_eq!(q.waiting(), 0);
+        assert_eq!(q.finished(b, 1), vec![]);
+        assert!(!q.pointer_blocked());
+    }
+
+    #[test]
+    fn focus_cuts_everything_when_no_launch_line_is_there() {
+        let b = t0();
+        for first in [Kind::Command, Kind::Focus, Kind::Typing, Kind::Caret, Kind::Test, Kind::Pointer] {
+            let mut q = SpeechQueue::new();
+            q.push_batch(b, vec![u(first, "a"), u(first, "more")]);
+            let ops = q.push(b, u(Kind::Focus, "b"));
+            assert_eq!(ops, vec![SpeechOp::Stop, speak(2, "b")], "{first:?}");
+            assert_eq!(q.waiting(), 0, "{first:?}");
+        }
+        // A reading session is cut off and reported once.
+        let mut q = in_session(b);
+        q.push_reading(b, 7, 1, "Two.", false);
+        assert_eq!(q.push(b, u(Kind::Focus, "b")), vec![SpeechOp::Stop, speak(2, "b")]);
+        assert_eq!(q.waiting(), 0);
+        assert_eq!(q.take_reading_states(), vec![(7, CutOff)]);
+        // The launch line finished: focus speech is as before.
+        let mut q = SpeechQueue::new();
+        q.push(b, u(Kind::Launch, "line"));
+        q.finished(b, 1);
+        q.push(b, u(Kind::Typing, "a"));
+        assert_eq!(q.push(b, u(Kind::Focus, "b")), vec![SpeechOp::Stop, speak(3, "b")]);
+    }
+
+    #[test]
+    fn a_focus_batch_behind_the_launch_line_closes_the_reading_session() {
+        let b = t0();
+        let mut q = SpeechQueue::new();
+        q.push(b, u(Kind::Launch, "line"));
+        // A session opens behind the line, as behind any foreground speech.
+        assert_eq!(q.push_reading(b, 7, 0, "One.", false), vec![]);
+        assert_eq!(q.push(b, u(Kind::Focus, "OK, button")), vec![], "the line is not stopped");
+        assert_eq!(q.take_reading_states(), vec![(7, CutOff)]);
+        assert_eq!(q.push_reading(b, 7, 1, "Two.", false), vec![], "its session is closed");
+        assert_eq!(q.finished(b, 1), vec![speak(2, "OK, button")]);
+        assert_eq!(q.finished(b, 2), vec![]);
+        assert!(q.take_reading_states().is_empty(), "reported once");
     }
 
     #[test]
@@ -1118,7 +1254,9 @@ mod tests {
         assert_eq!(q.push_reading(b, 7, 0, "One.", false), vec![sentence(1, "One.")]);
         q.push_reading_note(b, ReadNote::End);
         assert_eq!(q.finished(b, 1), vec![speak(2, "End of text")]);
-        for kind in [Kind::Command, Kind::Focus, Kind::Typing, Kind::Caret, Kind::Test, Kind::Pointer] {
+        for kind in
+            [Kind::Command, Kind::Focus, Kind::Typing, Kind::Caret, Kind::Test, Kind::Pointer, Kind::Launch]
+        {
             let ops = SpeechQueue::new().push(b, u(kind, "Hello"));
             assert_eq!(ops, vec![speak(1, "Hello")], "{kind:?}");
         }
@@ -1204,7 +1342,7 @@ mod tests {
     #[test]
     fn cut_off_comes_once() {
         let b = t0();
-        for kind in [Kind::Command, Kind::Focus, Kind::Typing, Kind::Caret, Kind::Test] {
+        for kind in [Kind::Command, Kind::Focus, Kind::Typing, Kind::Caret, Kind::Test, Kind::Launch] {
             let mut q = in_session(b);
             q.push_reading(b, 7, 1, "Two.", false);
             assert_eq!(q.push(b, u(kind, "x")), vec![SpeechOp::Stop, speak(2, "x")], "{kind:?}");

@@ -151,11 +151,12 @@ fn main() -> eframe::Result {
         })
     };
     // The speech thread reads the settings before it handles a request, on its first pass too, so
-    // this finds the engines made. With no usable voice nothing is said (ADR 0039).
+    // this finds the engines made. With no usable voice nothing is said (ADR 0039). `Kind::Launch`:
+    // the focus reading of the window in front at launch waits behind the line (ADR 0042).
     #[cfg(feature = "tts")]
     if first_launch {
         eprintln!("[settings] first launch: speech is on");
-        speech.say(cv_core::Utterance::new(cv_core::Kind::Command, cv_core::wording::first_launch_spoken()));
+        speech.say(cv_core::Utterance::new(cv_core::Kind::Launch, cv_core::wording::first_launch_spoken()));
     }
     #[cfg(not(feature = "tts"))]
     let _ = first_launch;
