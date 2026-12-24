@@ -1,9 +1,9 @@
 # Next
 
-State: awaiting-approval
-Item: B-009 The unit test bstr_value_gives_bstr_only frees the same string twice
-Branch: fix/B-009-test-double-free
-ADR: none needed
+State: ready
+Item: B-018 Pausing reading can send the view to the caret when the caret did not move
+Branch: none
+ADR: needed, none yet (/flow:adr B-018)
 Last approved: 12.4c, step/12.4c-follow-step, 2026-12-22
 Stacking: on
 Integration branch: integration/reading
@@ -15,13 +15,13 @@ Integration branch: integration/reading
 - 12.6b Reading starts at the visible part of a scrolled web page: step/12.6b-page-start, PR #156 (against master, stays open until approved). Built before its measurements.
 - B-017 Reading stops without a word at a password field in Brave: fix/B-017-reading-past-password, PR #157 (against master, stays open until approved). Cause from Chromium's source, not seen in a run.
 - B-015 Moving the caret can read the text of a password field, with B-014 the range guard and one-character ranges: fix/B-015-caret-range-guard, PR #158 (against master, stays open until approved). From Chromium's source, not seen in a run.
-- B-009 The unit test bstr_value_gives_bstr_only frees the same string twice: fix/B-009-test-double-free (PR against master, stays open until approved). A test-only change; nothing to run in the app.
+- B-009 The unit test bstr_value_gives_bstr_only frees the same string twice: fix/B-009-test-double-free, PR #159 (against master, stays open until approved). A test-only change; nothing to run in the app.
 
 Your decision, 2026-12-22: these are tested together at the end, then approved. No item asks for its own test. Nothing is merged to master before that test, so master's NEXT.md still says Stacking: off; this file is the true one, and new branches are cut from integration/reading. Each item's Verify list goes under "Verify" below.
 
-Next: keep stacking until you say otherwise. /flow:step B-009 (the test that frees a string twice; no ADR needed) is next. B-018 needs an ADR first (/flow:adr B-018). B-006, B-007, B-012 and B-016 need a run first, so they wait for the full test.
+Next: keep stacking until you say otherwise. /flow:adr B-018 is next (it needs an ADR before it can be built). B-008 is very likely not a leak (note in its entry): check before fixing. B-006, B-007, B-012 and B-016 need a run first, so they wait for the full test.
 
-When you say so: the full test on integration/reading, with the Verify lists of 12.5, 12.6a, 12.6b, B-017, B-015 with B-014, and whatever is stacked after it. Then /flow:approve each item, or /flow:step with the item and what is wrong. After that 12.7 (you), the tester build.
+When you say so: the full test on integration/reading, with the Verify lists of 12.5, 12.6a, 12.6b, B-017, B-015 with B-014, B-009, and whatever is stacked after it. Then /flow:approve each item, or /flow:step with the item and what is wrong. After that 12.7 (you), the tester build.
 
 ## Notes
 
