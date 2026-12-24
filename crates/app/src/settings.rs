@@ -21,31 +21,47 @@ pub fn config_path() -> Option<PathBuf> {
     dirs::config_dir().map(|d| d.join(DIR_NAME).join(FILE_NAME))
 }
 
+/// What `load` found (ADR 0039).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Loaded {
+    pub state: AppState,
+    /// Defaults were used for the whole state: no config dir, no file, a file that could not be
+    /// read, or an invalid file. False whenever a file was parsed. app says the first-launch line
+    /// from it.
+    pub fresh: bool,
+}
+
+impl Loaded {
+    fn fresh() -> Self {
+        Self { state: AppState::default(), fresh: true }
+    }
+}
+
 /// Load settings, falling back to defaults. Never fails: problems are logged to stderr.
-pub fn load() -> AppState {
+pub fn load() -> Loaded {
     match config_path() {
         Some(path) => load_from(&path),
         None => {
             eprintln!("[settings] no config dir; settings will not be saved");
-            AppState::default()
+            Loaded::fresh()
         }
     }
 }
 
-fn load_from(path: &Path) -> AppState {
+fn load_from(path: &Path) -> Loaded {
     let text = match std::fs::read_to_string(path) {
         Ok(t) => t,
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return AppState::default(),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Loaded::fresh(),
         Err(e) => {
             eprintln!("[settings] cannot read {}: {e}; using defaults", path.display());
-            return AppState::default();
+            return Loaded::fresh();
         }
     };
 
     match parse(&text) {
         Ok(mut state) => {
             state.sanitize();
-            state
+            Loaded { state, fresh: false }
         }
         Err(e) => {
             // Keep the unreadable file instead of overwriting it with defaults.
@@ -61,7 +77,7 @@ fn load_from(path: &Path) -> AppState {
                     path.display()
                 ),
             }
-            AppState::default()
+            Loaded::fresh()
         }
     }
 }
@@ -161,7 +177,55 @@ mod tests {
     #[test]
     fn missing_file_gives_defaults() {
         let dir = TempDir::new("missing");
-        assert_eq!(load_from(&dir.file()), AppState::default());
+        assert_eq!(load_from(&dir.file()).state, AppState::default());
+    }
+
+    /// ADR 0039: `fresh` when defaults were used for the whole state.
+    #[test]
+    fn a_missing_file_is_fresh() {
+        let dir = TempDir::new("fresh-missing");
+        assert_eq!(load_from(&dir.file()), Loaded { state: AppState::default(), fresh: true });
+    }
+
+    #[test]
+    fn an_invalid_file_is_fresh() {
+        let dir = TempDir::new("fresh-invalid");
+        std::fs::write(dir.file(), "{ not json").unwrap();
+        assert_eq!(load_from(&dir.file()), Loaded { state: AppState::default(), fresh: true });
+    }
+
+    /// A path that exists but cannot be read as a file (here a directory) also gives defaults.
+    #[test]
+    fn an_unreadable_file_is_fresh() {
+        let dir = TempDir::new("fresh-unreadable");
+        std::fs::create_dir_all(dir.file()).unwrap();
+        assert_eq!(load_from(&dir.file()), Loaded { state: AppState::default(), fresh: true });
+    }
+
+    #[test]
+    fn a_valid_file_is_not_fresh() {
+        let dir = TempDir::new("fresh-valid");
+        for text in ["{}", r#"{"zoom": 3.0}"#, r#"{"tts_enabled": true}"#] {
+            std::fs::write(dir.file(), text).unwrap();
+            assert!(!load_from(&dir.file()).fresh, "{text}");
+        }
+        save_to(&dir.file(), &AppState::default()).unwrap();
+        assert!(!load_from(&dir.file()).fresh, "a file the saver wrote");
+    }
+
+    /// Invariant 6 (ADR 0039): a saved choice is kept, and a file without the key loads speech on.
+    #[test]
+    fn saved_speech_off_stays_off() {
+        let dir = TempDir::new("speech-off");
+        std::fs::write(dir.file(), r#"{"tts_enabled": false}"#).unwrap();
+        let loaded = load_from(&dir.file());
+        assert!(!loaded.state.tts_enabled);
+        assert!(!loaded.fresh);
+        // As the saver writes it, with every field.
+        save_to(&dir.file(), &AppState { tts_enabled: false, ..AppState::default() }).unwrap();
+        assert!(!load_from(&dir.file()).state.tts_enabled);
+        std::fs::write(dir.file(), r#"{"zoom": 3.0}"#).unwrap();
+        assert!(load_from(&dir.file()).state.tts_enabled, "no key: the default");
     }
 
     #[test]
@@ -177,7 +241,7 @@ mod tests {
             ..AppState::default()
         };
         save_to(&dir.file(), &state).unwrap();
-        assert_eq!(load_from(&dir.file()), state);
+        assert_eq!(load_from(&dir.file()).state, state);
         assert!(!dir.0.join("settings.json.tmp").exists());
     }
 
@@ -193,7 +257,7 @@ mod tests {
     fn corrupt_file_is_kept_as_bad_and_defaults_used() {
         let dir = TempDir::new("corrupt");
         std::fs::write(dir.file(), "{ this is not json").unwrap();
-        assert_eq!(load_from(&dir.file()), AppState::default());
+        assert_eq!(load_from(&dir.file()).state, AppState::default());
         assert!(!dir.file().exists());
         assert_eq!(
             std::fs::read_to_string(dir.0.join("settings.json.bad")).unwrap(),
@@ -205,7 +269,7 @@ mod tests {
     fn out_of_range_values_are_clamped_on_load() {
         let dir = TempDir::new("clamp");
         std::fs::write(dir.file(), r#"{"zoom": 99, "panel_size": 0}"#).unwrap();
-        let s = load_from(&dir.file());
+        let s = load_from(&dir.file()).state;
         assert_eq!(s.zoom, 20.0);
         assert_eq!(s.panel_size, 10);
     }
@@ -222,14 +286,14 @@ mod tests {
             ..AppState::default()
         };
         save_to(&dir.file(), &state).unwrap();
-        assert_eq!(load_from(&dir.file()), state);
+        assert_eq!(load_from(&dir.file()).state, state);
     }
 
     #[test]
     fn a_file_from_before_the_pointer_settings_loads_with_their_defaults() {
         let dir = TempDir::new("oldpointer");
         std::fs::write(dir.file(), r#"{"zoom": 6.0}"#).unwrap();
-        let s = load_from(&dir.file());
+        let s = load_from(&dir.file()).state;
         assert_eq!(s, AppState { zoom: 6.0, ..AppState::default() });
         assert!(s.pointer_shape);
     }
@@ -238,7 +302,7 @@ mod tests {
     fn out_of_range_pointer_values_are_clamped_on_load() {
         let dir = TempDir::new("pointerclamp");
         std::fs::write(dir.file(), r#"{"pointer_size": 99, "pointer_outline": -4}"#).unwrap();
-        let s = load_from(&dir.file());
+        let s = load_from(&dir.file()).state;
         assert_eq!(s.pointer_size, cv_core::POINTER_SIZE_MAX);
         assert_eq!(s.pointer_outline, 0.0);
     }
@@ -246,7 +310,7 @@ mod tests {
     fn load_text(name: &str, text: &str) -> AppState {
         let dir = TempDir::new(name);
         std::fs::write(dir.file(), text).unwrap();
-        load_from(&dir.file())
+        load_from(&dir.file()).state
     }
 
     #[test]
@@ -294,12 +358,12 @@ mod tests {
     fn the_old_keys_are_not_written_back() {
         let dir = TempDir::new("oldkeys");
         std::fs::write(dir.file(), r#"{"tts_rate": 4, "tts_hover_enabled": true}"#).unwrap();
-        let state = load_from(&dir.file());
+        let state = load_from(&dir.file()).state;
         save_to(&dir.file(), &state).unwrap();
         let text = std::fs::read_to_string(dir.file()).unwrap();
         assert!(!text.contains("\"tts_rate\""), "{text}");
         assert!(!text.contains("tts_hover_enabled"), "{text}");
-        assert_eq!(load_from(&dir.file()).tts_rate_neutral, 70);
+        assert_eq!(load_from(&dir.file()).state.tts_rate_neutral, 70);
     }
 
     #[test]
@@ -315,7 +379,7 @@ mod tests {
             ..AppState::default()
         };
         save_to(&dir.file(), &state).unwrap();
-        assert_eq!(load_from(&dir.file()), state);
+        assert_eq!(load_from(&dir.file()).state, state);
     }
 
     #[test]
@@ -323,7 +387,7 @@ mod tests {
         let dir = TempDir::new("follow-focus");
         let state = AppState { follow_focus: true, ..AppState::default() };
         save_to(&dir.file(), &state).unwrap();
-        assert!(load_from(&dir.file()).follow_focus);
+        assert!(load_from(&dir.file()).state.follow_focus);
         assert!(!load_text("nofollow", r#"{"zoom": 3.0}"#).follow_focus);
     }
 
@@ -341,6 +405,6 @@ mod tests {
         save_to(&dir.file(), &AppState { enabled: true, ..AppState::default() }).unwrap();
         // Exact key: "tts_enabled" legitimately appears in the file.
         assert!(!std::fs::read_to_string(dir.file()).unwrap().contains("\"enabled\""));
-        assert!(!load_from(&dir.file()).enabled);
+        assert!(!load_from(&dir.file()).state.enabled);
     }
 }

@@ -113,7 +113,10 @@ fn main() -> eframe::Result {
     platform::log_system_info();
 
     // Load before any thread starts so the TTS thread's initial volume and rate come from the file.
-    let shared = cv_core::shared_from(settings::load());
+    let loaded = settings::load();
+    // Defaults were used and speech is on: one line says so, once (ADR 0039). Only with `tts`.
+    let first_launch = cfg!(feature = "tts") && loaded.fresh && loaded.state.tts_enabled;
+    let shared = cv_core::shared_from(loaded.state);
     let frame_state: cv_core::FrameState = Arc::new(Mutex::new(None));
 
     // Enumerate monitors once at startup.
@@ -147,6 +150,15 @@ fn main() -> eframe::Result {
             }
         })
     };
+    // The speech thread reads the settings before it handles a request, on its first pass too, so
+    // this finds the engines made. With no usable voice nothing is said (ADR 0039).
+    #[cfg(feature = "tts")]
+    if first_launch {
+        eprintln!("[settings] first launch: speech is on");
+        speech.say(cv_core::Utterance::new(cv_core::Kind::Command, cv_core::wording::first_launch_spoken()));
+    }
+    #[cfg(not(feature = "tts"))]
+    let _ = first_launch;
 
     // Renderer thread: overlay window, reads frame_state + app state and drains its core events.
     // The guard stops it and restores the machine on return or panic; Ctrl+C and closing the
