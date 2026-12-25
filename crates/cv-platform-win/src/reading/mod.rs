@@ -25,6 +25,9 @@
 //! - A browser page that is not there yet is looked for again every 100 ms, for at most 2 s after
 //!   the key press (ADR 0035). `thread::park_timeout` waits for the next try, so every command is
 //!   still handled at once.
+//! - Focus speech that cuts reading off within 2 s of the key, with no key in between, is followed
+//!   by reading going on by itself, once, when the focus still leads to the same document as it was
+//!   (ADR 0049). Otherwise it stays paused, and nothing is said.
 //! - It changes nothing system-wide, and never moves the app's caret.
 
 mod map;
@@ -43,7 +46,7 @@ use std::{
 };
 
 use cv_core::{
-    AppId, CoreEvent, EventHub, HiddenText, ReadNote, ReadUnit, ScreenRect, SharedState, WordSpan,
+    AppId, CoreEvent, EventHub, HiddenText, ReadNote, ReadProgress, ReadUnit, ScreenRect, SharedState, WordSpan,
     reading::{Place, Press, ReadStep, Sentence, Session, Step, Unchanged, clean, first_word, step_lead, waiting_moves},
 };
 use windows::Win32::{
@@ -59,7 +62,9 @@ use crate::{
     focus::dialog::window_class,
     hover::read::Failed,
 };
-use map::{Cancel, NotReady, Order, READ_RETRY_EVERY, StepSaid, Voice, WaitLog, WaitStep, Walked, Went, WordBy};
+use map::{
+    Cancel, NotReady, NotResumed, Order, READ_RETRY_EVERY, StepSaid, Voice, WaitLog, WaitStep, Walked, Went, WordBy,
+};
 use read::{Found, Holder, Position, Reader, Trace};
 
 /// How long `shutdown` waits for the thread. A call blocked in a hung app can take up to about
@@ -206,6 +211,8 @@ struct Open {
     paused_caret: Option<Option<IUIAutomationTextRange>>,
     /// A step made this place, so reading goes on from the start of the sentence holding it.
     stepped: bool,
+    /// It has gone on by itself after a focus announcement since the key at `at` (ADR 0049).
+    resumed_after_focus: bool,
 }
 
 /// A chunk's place in the document, to resume from. No `Debug`: it holds text.
@@ -253,6 +260,7 @@ impl Open {
             spoken: VecDeque::new(),
             paused_caret: None,
             stepped: false,
+            resumed_after_focus: false,
         }
     }
 
@@ -444,8 +452,12 @@ impl ReaderThread {
             }
             for event in events {
                 if let CoreEvent::ReadingState { session, state, .. } = event {
+                    let was_reading = self.session.is_reading() && session == self.session.id();
                     self.pausing(|s| s.progress(session, state));
                     self.voice.heard(self.session.id(), session, state);
+                    if state == ReadProgress::CutOffByFocus && session == self.session.id() {
+                        self.after_focus(was_reading);
+                    }
                 }
             }
             if !self.is_spoken() || !self.follows() {
@@ -719,6 +731,42 @@ impl ReaderThread {
                 self.start_in(at, began, front, holder);
             }
         }
+    }
+
+    /// Focus speech cut the session off, which paused it. Reading goes on by itself when the
+    /// announcement came just after the key and everything is as it was (ADR 0049); otherwise it
+    /// stays paused. Nothing is said either way.
+    fn after_focus(&mut self, was_reading: bool) {
+        let Some(open) = &self.open else { return };
+        let since_key = open.at.elapsed();
+        let same_window = foreground_window() == open.window;
+        let outcome =
+            map::resumes_after_focus(was_reading, since_key, same_window, self.speech_on(), open.resumed_after_focus)
+                .and_then(|()| self.resume_after_focus());
+        log(|| map::resume_line(outcome, since_key));
+    }
+
+    /// Goes on at the sentence that was speaking, as the read key would, but only in the same
+    /// document as it was. Unlike [`resume`](Self::resume) it never starts afresh, waits for a
+    /// page or says a note: the old document is kept, paused.
+    fn resume_after_focus(&mut self) -> Result<(), NotResumed> {
+        let place = self.session.paused_place().ok_or(NotResumed::Changed)?;
+        let (front, holder) = self.find().map_err(|_| NotResumed::NoDocument)?;
+        let (Some(reader), Some(old)) = (&self.reader, &self.open) else { return Err(NotResumed::NoDocument) };
+        let unchanged = old.unchanged(&front, &holder);
+        if !(unchanged.window && unchanged.element && unchanged.caret) {
+            return Err(NotResumed::Changed);
+        }
+        let start = resume_at(reader, old, place)
+            .and_then(|start| if old.stepped { sentence_holding(reader, old, start) } else { Some(start) })
+            .ok_or(NotResumed::Changed)?;
+        let at = old.at;
+        // Everything is as it was, so this opens the new session.
+        self.session.resume(unchanged).ok_or(NotResumed::Changed)?;
+        let mut open = Open::new(at, &front, holder, start);
+        open.resumed_after_focus = true;
+        self.open = Some(open);
+        Ok(())
     }
 
     /// The step keys: moves by all of `steps` and speaks the unit it comes to. The first of them
