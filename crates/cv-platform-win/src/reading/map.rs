@@ -1,7 +1,8 @@
 //! The reader thread's rules that need no Windows call (ADR 0028): the limits, what may be read,
 //! how a chunk is made and cut, which word is looked up and how the app is scrolled to it (ADR 0030,
-//! 0032), when a browser page is waited for (ADR 0035), and the `[read]` log lines. The range
-//! guard's own rules are in range_guard/rules.rs (ADR 0031).
+//! 0032), when a browser page is waited for (ADR 0035), when reading goes on by itself after a
+//! focus announcement (ADR 0049), and the `[read]` log lines. The range guard's own rules are in
+//! range_guard/rules.rs (ADR 0031).
 
 use std::time::{Duration, Instant};
 
@@ -151,6 +152,68 @@ pub(super) fn wait_line(what: WaitLog) -> String {
             format!("[read] wait cancelled: {why}")
         }
     }
+}
+
+/// Why reading did not go on by itself after focus speech cut it off (ADR 0049).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum NotResumed {
+    /// A key or another window had paused it before the report came.
+    Paused,
+    /// More than [`READ_RETRY_FOR`] after the key.
+    Late,
+    /// Another window is in front, or none.
+    Window,
+    SpeechOff,
+    /// It has gone on by itself once since the key already.
+    Second,
+    /// The focus leads to no document that may be read.
+    NoDocument,
+    /// The window, the document or the caret is not as it was, or the place was not found.
+    Changed,
+}
+
+/// May reading go on by itself after focus speech cut it off (ADR 0049)? Only for an announcement
+/// that came just after the key, with nothing the user did in between. `was_reading`: the session
+/// was reading until this report, so no key and no other window paused it; `since_key`: since the
+/// press that started or resumed it; `already`: it has gone on this way since that press.
+pub(super) fn resumes_after_focus(
+    was_reading: bool,
+    since_key: Duration,
+    same_window: bool,
+    speech_on: bool,
+    already: bool,
+) -> Result<(), NotResumed> {
+    if !was_reading {
+        Err(NotResumed::Paused)
+    } else if since_key > READ_RETRY_FOR {
+        Err(NotResumed::Late)
+    } else if !same_window {
+        Err(NotResumed::Window)
+    } else if !speech_on {
+        Err(NotResumed::SpeechOff)
+    } else if already {
+        Err(NotResumed::Second)
+    } else {
+        Ok(())
+    }
+}
+
+/// The `[read]` line for what happened after focus speech cut reading off. `since_key` is from the
+/// key press. It takes no name or text, so it can never print one.
+pub(super) fn resume_line(outcome: Result<(), NotResumed>, since_key: Duration) -> String {
+    let why = match outcome {
+        Ok(()) => {
+            return format!("[read] resumed after a focus announcement, {} ms after the key", since_key.as_millis());
+        }
+        Err(NotResumed::Paused) => "paused",
+        Err(NotResumed::Late) => "late",
+        Err(NotResumed::Window) => "window",
+        Err(NotResumed::SpeechOff) => "speech off",
+        Err(NotResumed::Second) => "second time",
+        Err(NotResumed::NoDocument) => "no document",
+        Err(NotResumed::Changed) => "changed",
+    };
+    format!("[read] not resumed after a focus announcement: {why}")
 }
 
 /// How a chunk is made.
@@ -420,7 +483,7 @@ impl Voice {
                 self.waiting = self.waiting.filter(|w| w.index > index);
                 self.step = false;
             }
-            ReadProgress::CutOff => {
+            ReadProgress::CutOff | ReadProgress::CutOffByFocus => {
                 self.waiting = None;
                 self.step = false;
             }
@@ -759,6 +822,62 @@ mod tests {
         }
     }
 
+    // --- After a focus announcement (ADR 0049) ---
+
+    #[test]
+    fn resumes_within_2_s_of_the_key() {
+        for since in [ms(0), ms(25), READ_RETRY_FOR] {
+            assert_eq!(resumes_after_focus(true, since, true, true, false), Ok(()), "{since:?}");
+        }
+    }
+
+    #[test]
+    fn a_session_already_paused_is_not_resumed() {
+        assert_eq!(resumes_after_focus(false, ms(25), true, true, false), Err(NotResumed::Paused));
+        // It comes first: a key the user pressed decides, whatever else holds.
+        assert_eq!(resumes_after_focus(false, ms(3000), false, false, true), Err(NotResumed::Paused));
+    }
+
+    #[test]
+    fn late_is_not_resumed() {
+        let late = READ_RETRY_FOR + ms(1);
+        assert_eq!(resumes_after_focus(true, late, true, true, false), Err(NotResumed::Late));
+        assert_eq!(resumes_after_focus(true, ms(3000), false, false, true), Err(NotResumed::Late));
+    }
+
+    #[test]
+    fn another_window_is_not_resumed() {
+        assert_eq!(resumes_after_focus(true, ms(25), false, true, false), Err(NotResumed::Window));
+        assert_eq!(resumes_after_focus(true, ms(25), false, false, true), Err(NotResumed::Window));
+    }
+
+    #[test]
+    fn speech_off_is_not_resumed() {
+        assert_eq!(resumes_after_focus(true, ms(25), true, false, false), Err(NotResumed::SpeechOff));
+        assert_eq!(resumes_after_focus(true, ms(25), true, false, true), Err(NotResumed::SpeechOff));
+    }
+
+    #[test]
+    fn a_second_time_is_not_resumed() {
+        assert_eq!(resumes_after_focus(true, ms(25), true, true, true), Err(NotResumed::Second));
+    }
+
+    #[test]
+    fn resume_lines_have_only_numbers_and_reasons() {
+        for (outcome, line) in [
+            (Ok(()), "[read] resumed after a focus announcement, 420 ms after the key"),
+            (Err(NotResumed::Paused), "[read] not resumed after a focus announcement: paused"),
+            (Err(NotResumed::Late), "[read] not resumed after a focus announcement: late"),
+            (Err(NotResumed::Window), "[read] not resumed after a focus announcement: window"),
+            (Err(NotResumed::SpeechOff), "[read] not resumed after a focus announcement: speech off"),
+            (Err(NotResumed::Second), "[read] not resumed after a focus announcement: second time"),
+            (Err(NotResumed::NoDocument), "[read] not resumed after a focus announcement: no document"),
+            (Err(NotResumed::Changed), "[read] not resumed after a focus announcement: changed"),
+        ] {
+            assert_eq!(resume_line(outcome, ms(420)), line);
+        }
+    }
+
     #[test]
     fn a_button_in_a_browser_is_nothing() {
         for kind in [Some(UIA_ButtonControlTypeId), DOCUMENT, None] {
@@ -1011,6 +1130,18 @@ mod tests {
         voice.heard(3, 3, ReadProgress::Started(1));
         voice.heard(3, 3, ReadProgress::CutOff);
         assert_eq!(voice.take(), None);
+    }
+
+    #[test]
+    fn the_voice_takes_cut_off_by_focus_as_cut_off() {
+        let mut voice = Voice::default();
+        voice.heard(3, 3, ReadProgress::Started(1));
+        voice.heard(3, 3, ReadProgress::CutOffByFocus);
+        assert_eq!(voice.take(), None);
+        // One about another session changes nothing.
+        voice.heard(3, 3, ReadProgress::Started(1));
+        voice.heard(3, 2, ReadProgress::CutOffByFocus);
+        assert_eq!(voice.take(), Some(Heard { index: 1, span: None }));
     }
 
     #[test]

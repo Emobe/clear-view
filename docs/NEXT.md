@@ -1,10 +1,10 @@
 # Next
 
 State: ready
-Item: B-020 A read key pressed the moment a new browser window shows is cut off by the browser's focus announcement. It needs a new ADR before a fix: /flow:adr B-020. One bug at a time (your decision, 2026-12-25). Chosen by Claude as the next open bug in docs/BUGS.md; B-018 also needs a new ADR, and 13.2 waits for the UIAccess build (6.3 to 6.5, on hold), 13.3 and 13.4 are yours.
+Item: B-021 A blank browser page says "Nothing to read here" at once, not after 2 s. One bug at a time (your decision, 2026-12-25). Chosen by Claude as the next open bug in docs/BUGS.md; whether its fix follows ADR 0035 as written or needs a new ADR is for its plan to say. B-018 needs a new ADR, and 13.2 waits for the UIAccess build (6.3 to 6.5, on hold), 13.3 and 13.4 are yours.
 Branch: none
-ADR: none yet for B-020 (its earlier ADR 0046 was deleted unmerged on 2026-12-25; the number is not reused).
-Last approved: B-019, fix/B-019-blank-at-end-of-web-text-box (PR #170, not merged yet: /flow:merge 170), 2026-12-25. Before it: 13.1a, 13.1c, 13.1b and B-008, by you in chat on 2026-12-25, merged as PR #169.
+ADR: 0035 (Accepted) covers the wait B-021 is about.
+Last approved: B-020, fix/B-020-read-key-cut-by-focus (PR #171, not merged yet: /flow:merge 171), 2026-12-25, by your /flow:approve B-020 with no notes; ADR 0049 accepted the same day. 0028 and 0035 still need "partly superseded by 0049" on their Status lines, from you. Before it: B-019 (PR #170, merged), 2026-12-25.
 Stacking: off (your decision, 2026-12-25). It was on from 2026-12-24 on integration/13-speech.
 Integration branch: none
 
@@ -15,6 +15,13 @@ Probe run of 2026-12-25 (plan approved in chat; run by Claude at your request wi
 B-019 was built on 2026-12-25 from ADR 0048 and approved the same day (docs/BUGS.md "Fixed", docs/STATUS.md "Works"). The Status lines of 0038 ("partly superseded by 0047 and 0048") and 0047 ("superseded in part by 0048") are still yours to change or ask for.
 
 ## Verify
+
+## How B-020 got here
+
+- Built on 2026-12-25 from ADR 0049, gate passed, with `cargo build -p app --no-default-features`; the app was not run, so the fix is not seen in a browser. cv-core: `ReadProgress::CutOffByFocus` (events), reported by the `Focus` arm of `push_batch` through `close_session_as` (speech), `Session::progress` takes it as `CutOff`, `Session::paused_place` (reading). cv-platform-win `reading/`: `resumes_after_focus`, `NotResumed`, `resume_line` (map.rs), `Open.resumed_after_focus`, `after_focus`, `resume_after_focus` (mod.rs). cv-tts unchanged. CLAUDE.md names it; that takes effect in a new session.
+- The commit "fix(speech): the queue says when focus speech cut reading off" does not build alone; the next commit adds the match arm it needs.
+- Not decided by ADR 0049 and left open: the first step key in a new Brave window is still cut off by the announcement (B-020's last line).
+- 0028 and 0035 still need "partly superseded by 0049" on their Status lines, from you.
 
 ## How B-019 got here
 
