@@ -1,6 +1,6 @@
 # Next
 
-State: blocked-on-adr
+State: in-progress
 Item: B-018 Pausing reading can send the view to the caret when the caret did not move (minor). One bug at a time (your decision, 2026-12-25). The others open are B-016, B-006, B-007 and B-012, none blocks. 13.2 waits for the UIAccess build (6.3 to 6.5, on hold), 13.3 and 13.4 are yours.
 Branch: fix/B-018-caret-did-not-move
 ADR: 0051 (Accepted 2026-12-25: a caret at the same place from another source is not a move, the first sighting) and 0052 (Accepted 2026-12-25: a caret off every monitor counts as no caret, the second sighting), written 2026-12-25 by /flow:adr B-018. Each fixes one sighting and they can be accepted apart; the fix builds both. Both change only cv-platform-win caret/ (tracker.rs, and for 0052 read.rs and mod.rs). 0033 (Accepted) is not changed. If 0052 is accepted, 0008 needs "partly superseded by 0052" on its Status line, from you.
@@ -13,6 +13,10 @@ Started fresh on 2026-12-25 (your decision): the unapproved work on B-019, B-018
 Probe run of 2026-12-25 (plan approved in chat; run by Claude at your request with `scripts/verify`, self-test all PASS, 0 `timed out` lines; settings.json restored with the same hash). Numbers and table in docs/prototypes/caret-sources.md "The unit at the end of a web text box". Brave and Edge alike, End and Right at the end of a text input, a textarea and `abc` before a filled or empty password field, 16 of 16 keys: `fit unit-doc 1 1 1 1  caret-doc 1 1  unit-at-doc-end 1 0`. ADR 0047 needs `unit-at-doc-end 0 0`, so the fix was not written. Notepad: `unit-doc 0 1 1 0`, `unit-at-doc-end 0 0`, "blank" as before.
 
 B-019 was built on 2026-12-25 from ADR 0048 and approved the same day (docs/BUGS.md "Fixed", docs/STATUS.md "Works"). The Status lines of 0038 ("partly superseded by 0047 and 0048") and 0047 ("superseded in part by 0048") are still yours to change or ask for.
+
+## How B-018 got here
+
+- Plan approved in chat on 2026-12-25, with "don't verify yet without me asking". Cause, from the code: `Tracker::update` (caret/tracker.rs) compared rectangle, source and app, so a new source at the same place was a new `CaretMoved` (first sighting); `read_chain` (caret/read.rs) checked no rectangle against the monitors (second sighting). The fix is ADR 0051 and 0052 as written, in caret/tracker.rs, read.rs and mod.rs. No ADR change.
 
 ## How B-022 got here
 
