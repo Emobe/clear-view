@@ -1,4 +1,4 @@
-//! The caret text read (ADR 0021, 0038, roadmap 10.4c). When the typing gate lets a navigation key through
+//! The caret text read (ADR 0021, 0038, 0048, roadmap 10.4c). When the typing gate lets a navigation key through
 //! and asks for a `CaretRead`, the focus thread reads the character, word or line at the caret of
 //! the focused element, the same read the 10.4a probe measured:
 //!
@@ -12,6 +12,8 @@
 //! 4. A copy of the caret range collapsed to its start, `ExpandToEnclosingUnit` by the key's unit.
 //! 5. [`fit`]: in a browser that range can reach past the focused element, into a password field
 //!    next to it. It is cut to the element's `DocumentRange`; with nothing left there is no text.
+//!    A range that starts after the element's text ends is the end of the field, with no text,
+//!    when it is the unit at the document's end ([`at_end_unit`], ADR 0048); else it is outside.
 //! 6. The range guard (range_guard.rs, ADR 0031, 0037): a password field may also sit inside
 //!    the element's text. A refused range speaks nothing.
 //! 7. One `GetText` capped at `CARET_LINE_MAX` plus one character, so a cut can be told. The only
@@ -102,7 +104,8 @@ pub(super) enum Outcome {
     NoTextPattern,
     /// The Text pattern gave no caret or selection range.
     NoCaret,
-    /// The text at the caret lies outside the focused element (ADR 0038).
+    /// The text at the caret lies outside the focused element (ADR 0038), and is not the unit at
+    /// the end of its text (ADR 0048).
     Outside,
     /// The range guard refused it: some of it may be a password field's (ADR 0038).
     Refused,
@@ -215,6 +218,14 @@ pub(super) fn fit(
     Some(Fit { move_start: start_to_doc_start < 0, move_end: end_to_doc_end > 0 })
 }
 
+/// Whether a unit that starts after the document's end is the one at the end of the field (ADR
+/// 0048), from two `CompareEndpoints` answers against the same unit taken at the document's end:
+/// it ends where that one ends and does not start before it. A browser's text box answers so for
+/// End and Right at the end of its text (1, 0); there is no text there, which is "blank".
+pub(super) fn at_end_unit(start_to_start: i32, end_to_end: i32) -> bool {
+    start_to_start >= 0 && end_to_end == 0
+}
+
 /// The `[focus]` line for one read. It takes no text, so it can never print one.
 pub(super) fn log_line(unit: CaretUnit, exe: &str, outcome: Outcome, ms: u128) -> String {
     format!("[focus] caret {} in {exe}: {}, {ms} ms", unit.name(), outcome.name())
@@ -233,7 +244,7 @@ pub(super) fn read(
     active_verdict(caret.active)?;
 
     let range = unit_range(&caret.range, request.unit)?;
-    if !fit_to_document(&range, &caret.pattern)? {
+    if !fit_to_document(&range, &caret.pattern, request.unit)? {
         return Ok(String::new());
     }
     guarded_text(tools, &element, &caret.pattern, &range)
@@ -319,14 +330,30 @@ fn unit_range(
 }
 
 /// Cuts `range` to the focused element's own text ([`fit`]). False when nothing is left of it: the
-/// caret is at the end of the text, or the text is empty.
+/// caret is at the end of the text, or the text is empty. A range that starts after the document's
+/// end is also "nothing left" when it is the unit at the end of the field ([`at_end_unit`], ADR
+/// 0048); any other range outside the document is `Outside`. Nothing is read either way.
 fn fit_to_document(
     range: &IUIAutomationTextRange,
     pattern: &IUIAutomationTextPattern,
+    unit: CaretUnit,
 ) -> std::result::Result<bool, Outcome> {
     let document = timed(|| unsafe { pattern.DocumentRange() })?;
     let to = |end, document_end| timed(|| unsafe { range.CompareEndpoints(end, &document, document_end) });
-    let fit = fit(to(START, END)?, to(END, START)?, to(START, START)?, to(END, END)?).ok_or(Outcome::Outside)?;
+    let start_to_doc_end = to(START, END)?;
+    let Some(fit) = fit(start_to_doc_end, to(END, START)?, to(START, START)?, to(END, END)?) else {
+        if start_to_doc_end <= 0 {
+            // The range ends before the document starts.
+            return Err(Outcome::Outside);
+        }
+        // The same unit taken at the document's end.
+        let at_end = timed(|| unsafe { document.Clone() })?;
+        timed(|| unsafe { at_end.MoveEndpointByRange(START, &at_end, END) })?;
+        timed(|| unsafe { at_end.ExpandToEnclosingUnit(text_unit(unit)) })?;
+        let start_to_start = timed(|| unsafe { range.CompareEndpoints(START, &at_end, START) })?;
+        let end_to_end = timed(|| unsafe { range.CompareEndpoints(END, &at_end, END) })?;
+        return if at_end_unit(start_to_start, end_to_end) { Ok(false) } else { Err(Outcome::Outside) };
+    };
     if fit.move_start {
         timed(|| unsafe { range.MoveEndpointByRange(START, &document, START) })?;
     }
@@ -451,6 +478,30 @@ mod tests {
     fn fit_empty_field() {
         assert_eq!(fitted((10, 10), (10, 10)), moves(false, false));
         assert_eq!(fitted((10, 11), (10, 10)), moves(false, true));
+    }
+
+    #[test]
+    fn at_end_unit_same_unit() {
+        // Notepad's numbers, and what ADR 0047 expected.
+        assert!(at_end_unit(0, 0));
+    }
+
+    #[test]
+    fn at_end_unit_later_start_same_end() {
+        // Brave and Edge, End and Right at the end of a text box (measured 2026-12-25).
+        assert!(at_end_unit(1, 0));
+    }
+
+    #[test]
+    fn at_end_unit_earlier_start() {
+        assert!(!at_end_unit(-1, 0));
+    }
+
+    #[test]
+    fn at_end_unit_other_end() {
+        for (start, end) in [(1, 1), (0, 1), (1, -1), (0, -1)] {
+            assert!(!at_end_unit(start, end), "{start} {end}");
+        }
     }
 
     #[test]

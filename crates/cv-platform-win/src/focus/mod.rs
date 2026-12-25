@@ -33,7 +33,7 @@
 //!   (`AppState::nav_keys_wanted`). When it lets a navigation key through and asks for a
 //!   `CaretRead` (only while `AppState::caret_echo_on`), the thread reads the text at the caret
 //!   (caret_text.rs: same-call `IsPassword`, editable text only, same app, `isActive`, cut to the
-//!   focused element, then the range guard, ADR 0038) and publishes `CoreEvent::CaretText`. `CV_FOCUS_LOG=1` gives one `[focus] caret` line per read, never the
+//!   focused element, then the range guard, ADR 0038, 0048) and publishes `CoreEvent::CaretText`. `CV_FOCUS_LOG=1` gives one `[focus] caret` line per read, never the
 //!   text.
 //! - It changes nothing system-wide; its hooks are removed when it ends.
 
