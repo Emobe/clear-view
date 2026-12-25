@@ -1,16 +1,29 @@
 # Next
 
-State: in-progress
+State: blocked-on-adr
 Item: B-019 At the end of a web text box the caret says nothing where it used to say "blank". One bug at a time (your decision, 2026-12-25).
 Branch: fix/B-019-blank-at-end-of-web-text-box (new, cut from master on 2026-12-25)
-ADR: 0047 (Accepted, being built) "Blank" at the end of a web text box: compare with the unit at the field's end, after a `caret_probe` measurement.
+ADR: 0047 (Accepted) has to be raised again: its stop condition fired at the probe run of 2026-12-25. Decision needed: when is a Character unit that starts after the field's end "blank", now that it does not equal the unit taken at the field's end (same end, later start)? 0047 was: "Blank" at the end of a web text box: compare with the unit at the field's end, after a `caret_probe` measurement.
 Last approved: 13.1a, 13.1c, 13.1b and B-008, by you in chat on 2026-12-25, merged as PR #169.
 Stacking: off (your decision, 2026-12-25). It was on from 2026-12-24 on integration/13-speech.
 Integration branch: none
 
 Started fresh on 2026-12-25 (your decision): the unapproved work on B-019, B-018 and B-020, their ADRs 0044 to 0046 and the branch integration/13-speech were deleted, here and on GitHub. Where the notes below name them, they no longer exist; the numbers 0044 to 0046 are not reused. B-018 and B-020 each need a new ADR before a fix.
 
-Resume: plan approved in chat on 2026-12-25; Claude runs the probe and the Verify list (your decision the same day). Order: (1) the `caret_probe` line (numbers only), its own commit; (2) the probe run, numbers into docs/prototypes/caret-sources.md; (3) only if the browsers give `unit-doc <s-e>` 1 and `unit-at-doc-end` 0 0: `same_unit` and the new path in `fit_to_document`; else raise ADR 0047 again. /flow:step B-019 resumes.
+Probe run of 2026-12-25 (plan approved in chat; run by Claude at your request with `scripts/verify`, self-test all PASS, 0 `timed out` lines; settings.json restored with the same hash). Numbers and table in docs/prototypes/caret-sources.md "The unit at the end of a web text box". Brave and Edge alike, End and Right at the end of a text input, a textarea and `abc` before a filled or empty password field, 16 of 16 keys: `fit unit-doc 1 1 1 1  caret-doc 1 1  unit-at-doc-end 1 0`. ADR 0047 needs `unit-at-doc-end 0 0`, so the fix was not written. Notepad: `unit-doc 0 1 1 0`, `unit-at-doc-end 0 0`, "blank" as before.
+
+Options seen:
+1. "Blank" when the unit starts after the field's end and ends where the unit at the field's end ends (the `1 0` measured; a pure `same_end`). Same 5 calls as 0047, no text fetched.
+2. "Blank" for any unit that starts after the field's end (0047's option 1, named there as next). No new calls; a caret truly outside the field's text would say "blank".
+3. Check that no text lies between the field's end and the unit (0047's option 3): fetches text, changes Invariant 9.
+4. Leave it silent.
+
+Resume:
+- On this branch: `docs: start B-019`, then the probe commit (`caret_probe`'s `[key]` line with the numbers, gate passed). No fix code. crates/cv-platform-win/src/focus/caret_text.rs is untouched.
+- Next: /flow:adr B-019 for a new ADR (0048) that supersedes 0047's decision with these numbers; then /flow:approve, then /flow:step B-019.
+- The probe needs no further change; its run script is the untracked scripts/verify/t-probe-b019.ps1 (page: scripts/verify/pages/b019.html).
+- Not measured: XAML boxes, classic Edits, Word, the browser's and Explorer's address bars, Settings search.
+- Still to do when a fix is built: CLAUDE.md's focus thread line and Invariant 9 name the ADR; 0038's Status line "partly superseded" is yours.
 
 ## Test run of 2026-12-25
 
