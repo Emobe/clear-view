@@ -30,3 +30,19 @@ ADR 0028's stop condition: **passes**. Notepad's Paragraph is a paragraph, Line 
 6. The text before the start point is readable the same way (paragraph start to the point, guarded): 1.3 to 4.4 ms.
 
 Not measured: a chunk still over the cap after 8 lines (never happened; unit tests only), a refused range, Word (not installed), an article in a normal browser window with tabs.
+
+## A blank web page (B-021, 2026-12-25)
+
+Run by Claude at the owner's request with `scripts/verify` (self-test all PASS, 0 `timed out` lines) and `read_probe`'s new `document` line; clear-view was not running. Debug build, Brave and Edge, a new process and profile for each page. Pages: `about:blank`, `scripts/verify/pages/b021-empty.html` (an empty `<body>`), `b021-late.html` (empty, then one paragraph added by script after 7 s). The read key was pressed 1.8 s or more after the window showed.
+
+| Page state, focus on the Document | Presses | `CompareEndpoints` of the document range's own start and end | After it |
+|---|---|---|---|
+| Blank (`about:blank`, empty body, the late page before its text) | 20 (Brave 10, Edge 10) | fails with `0x80040201` (`UIA_E_ELEMENTNOTAVAILABLE`), 0.3 to 0.9 ms, every time | no caret, no visible range, scroll -1%; `Clone` of the range fails with the same code, which ends the block |
+| The late page after its text came | 2 (one each) | -1 (not empty) | read normally: 42 units, guard allowed |
+
+So ADR 0035's test for an empty document (the compare gives 0) never holds on a blank page in these browsers: the compare fails instead, without a timeout. The app's `is_empty` counts a failed compare as "not empty", `find` gives the document, and the next failing call (`Clone` at the document's start) is said as "Nothing to read here" at once. That is B-021's cause.
+
+Also seen:
+- With `about:blank` as the start page the focus is in the address bar (an Edit holding `about:blank`), not the page; the page takes a click.
+- The focused element was still the Pane, with no Document, 2 to 3 s after the window showed and after a click in the page: Brave's late page (1 of 1) and Edge's `about:blank` (the first of 5 presses). The app waits for that case already (ADR 0035, `not ready (pane)`), but only for 2 s after the key.
+- Not measured: the app itself on these pages (its log would not name the failing call), a page that is blank for under a second, Chrome, a blank frame inside a page, whether the failed compare also shows on a document that is gone for another reason (a tab being closed).

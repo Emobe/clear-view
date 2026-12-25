@@ -81,3 +81,4 @@ What gets easier, what gets harder, what to revisit and when.
 - 0047 "Blank" at the end of a web text box (Accepted; supersedes in part 0038: a unit that starts after the field's text ends is always `Outside`). 0044 to 0046 were deleted unmerged and are not reused.
 - 0048 "Blank" at the end of a web text box, from the measured numbers (Accepted; supersedes in part 0047: the test for "blank")
 - 0049 Reading goes on after a focus announcement that comes just after the read key (Accepted; supersedes in part 0028: a focus announcement pauses reading, for the first 2 s after the key; and 0035's consequence about that announcement)
+- 0050 A blank web page is a document that cannot be compared (Accepted with the fix for B-021; supersedes in part 0035: the test for an empty document)

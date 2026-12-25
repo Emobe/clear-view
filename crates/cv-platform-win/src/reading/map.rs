@@ -11,7 +11,7 @@ pub(super) use cv_core::reading::READ_CHUNK_MAX;
 use cv_core::{ReadProgress, ReadUnit, ScreenRect, WordSpan};
 use cv_core::reading::{ChunkEnd, READ_BLANK_MAX, ReadStep, clean, sentence_start, sentences};
 
-use windows::Win32::UI::Accessibility::{UIA_CONTROLTYPE_ID, UIA_PaneControlTypeId};
+use windows::Win32::UI::Accessibility::{UIA_CONTROLTYPE_ID, UIA_E_ELEMENTNOTAVAILABLE, UIA_PaneControlTypeId};
 
 use super::ReaderCommand;
 use crate::hover::read::Failed;
@@ -66,6 +66,30 @@ pub(super) enum WalkEnd {
     NoText,
     Edit,
     Document { empty: bool },
+}
+
+/// What comparing a document range's start with its end gave (ADR 0050).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Compared {
+    Order(i32),
+    /// The call failed with `UIA_E_ELEMENTNOTAVAILABLE`, which is what a blank web page answers.
+    NotAvailable,
+    /// The call failed in another way, without timing out.
+    Failed,
+}
+
+impl Compared {
+    /// From the code of a failure that was not a timeout.
+    pub(super) fn failed(code: i32) -> Self {
+        if code == UIA_E_ELEMENTNOTAVAILABLE as i32 { Self::NotAvailable } else { Self::Failed }
+    }
+}
+
+/// Whether a browser's document has nothing in it (ADR 0035, 0050): its range's ends are the same
+/// place, or the range can't be compared because the page is blank. Any other failure is "not
+/// empty", so the document is tried and its own failure is said.
+pub(super) fn document_empty(compared: Compared) -> bool {
+    matches!(compared, Compared::Order(0) | Compared::NotAvailable)
 }
 
 /// Why a browser's page can't be read yet.
@@ -812,6 +836,38 @@ mod tests {
         assert_eq!(not_ready(BROWSER_CLASS, PANE, PLAIN, WalkEnd::NoText), Some(NotReady::Pane));
         // The page is there: the Pane on the way to it does not matter.
         assert_eq!(not_ready(BROWSER_CLASS, PANE, PLAIN, WalkEnd::Document { empty: false }), None);
+    }
+
+    // --- A blank page (ADR 0050) ---
+
+    /// `UIA_E_ELEMENTNOTAVAILABLE`, as the browsers gave it (docs/prototypes/reading.md).
+    const NOT_AVAILABLE: i32 = 0x8004_0201_u32 as i32;
+
+    #[test]
+    fn a_document_that_compares_0_is_empty() {
+        assert!(document_empty(Compared::Order(0)));
+    }
+
+    #[test]
+    fn a_document_that_is_not_available_is_empty() {
+        assert_eq!(Compared::failed(NOT_AVAILABLE), Compared::NotAvailable);
+        assert!(document_empty(Compared::failed(NOT_AVAILABLE)));
+    }
+
+    #[test]
+    fn a_document_whose_compare_fails_otherwise_is_not_empty() {
+        // E_FAIL, E_UNEXPECTED, UIA_E_ELEMENTNOTENABLED, E_INVALIDARG.
+        for code in [0x8000_4005_u32, 0x8000_ffff, 0x8004_0200, 0x8007_0057] {
+            assert_eq!(Compared::failed(code as i32), Compared::Failed, "{code:#x}");
+            assert!(!document_empty(Compared::failed(code as i32)), "{code:#x}");
+        }
+    }
+
+    #[test]
+    fn a_document_with_text_is_not_empty() {
+        for order in [-1, 1, -42] {
+            assert!(!document_empty(Compared::Order(order)), "{order}");
+        }
     }
 
     #[test]

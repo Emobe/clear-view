@@ -9,6 +9,8 @@
 //! - `elem`: the focused element, then its control-view parents up to `READ_WALK`, until one is an
 //!   Edit or a Document with a Text pattern: steps, type, read-only, and every element's
 //!   `IsPassword`. If any of them does not say `IsPassword` false the block ends there.
+//! - `document`: the document range's start compared with its end, which is how the app tells an
+//!   empty document (ADR 0035, B-021): `empty`, `not empty`, or the error the call gave.
 //! - `start`: the five start points, each with ms, and the one the app's order picks: the caret
 //!   (`GetCaretRange`, else the start of `GetSelection()[0]`), the pointer (`RangeFromPoint`, only
 //!   when it is inside the element's rectangle), the visible part of a scrolled page, the first
@@ -458,12 +460,25 @@ mod probe {
             return Ok(None);
         }
         let document = call("DocumentRange", || unsafe { pattern.DocumentRange() })?;
+        let t = Instant::now();
+        let compare = soft(order(&document, START, &document, END))?;
+        println!("  document {}   {}", document_line(&compare), ms(t.elapsed()));
         Ok(Some(Holder {
             id: runtime_id(&element),
             element,
             pattern,
             document,
         }))
+    }
+
+    /// The `document` line (B-021): what comparing the document range's own ends gave, which is how
+    /// the app tells an empty document (ADR 0035). A number or an error, never text.
+    fn document_line(compare: &std::result::Result<i32, String>) -> String {
+        match compare {
+            Ok(0) => "empty (start to end 0)".into(),
+            Ok(n) => format!("not empty (start to end {n})"),
+            Err(why) => format!("can't say: {why}"),
+        }
     }
 
     // ── The start point ──────────────────────────────────────────────────────────
@@ -1717,6 +1732,16 @@ mod probe {
         use super::*;
 
         const NO: Option<bool> = Some(false);
+
+        #[test]
+        fn document_line_tells_empty_from_not_empty() {
+            assert_eq!(document_line(&Ok(0)), "empty (start to end 0)");
+            assert_eq!(document_line(&Ok(-1)), "not empty (start to end -1)");
+            assert_eq!(
+                document_line(&Err("error 0x80040201 (CompareEndpoints)".into())),
+                "can't say: error 0x80040201 (CompareEndpoints)"
+            );
+        }
 
         #[test]
         fn guard_verdict_depends_on_the_walk_limit() {

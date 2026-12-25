@@ -1,10 +1,10 @@
 # Next
 
 State: ready
-Item: B-021 A blank browser page says "Nothing to read here" at once, not after 2 s. One bug at a time (your decision, 2026-12-25). Chosen by Claude as the next open bug in docs/BUGS.md; whether its fix follows ADR 0035 as written or needs a new ADR is for its plan to say. B-018 needs a new ADR, and 13.2 waits for the UIAccess build (6.3 to 6.5, on hold), 13.3 and 13.4 are yours.
+Item: B-022 Another window coming to the front while reading waits for a blank page can say "Nothing to read here" (minor). One bug at a time (your decision, 2026-12-25). Chosen by Claude as the first open bug in docs/BUGS.md; the others open are B-018, B-016, B-006, B-007 and B-012, none blocks. Its cause is a guess so far, and it was seen with simulated keys only. 13.2 waits for the UIAccess build (6.3 to 6.5, on hold), 13.3 and 13.4 are yours.
 Branch: none
-ADR: 0035 (Accepted) covers the wait B-021 is about.
-Last approved: B-020, fix/B-020-read-key-cut-by-focus (PR #171, not merged yet: /flow:merge 171), 2026-12-25, by your /flow:approve B-020 with no notes; ADR 0049 accepted the same day. 0028 and 0035 still need "partly superseded by 0049" on their Status lines, from you. Before it: B-019 (PR #170, merged), 2026-12-25.
+ADR: 0035 (Accepted; superseded in part by 0050) covers the wait B-022 is about.
+Last approved: B-021, fix/B-021-blank-page-wait (PR #172, not merged yet: /flow:merge 172), 2026-12-25, by your /flow:approve B-021 with no notes; ADR 0050 was accepted with the fix's plan the same day. 0028 and 0035 still need "partly superseded by 0049" on their Status lines, from you. Before it: B-020 (PR #171, merged), 2026-12-25.
 Stacking: off (your decision, 2026-12-25). It was on from 2026-12-24 on integration/13-speech.
 Integration branch: none
 
@@ -13,6 +13,25 @@ Started fresh on 2026-12-25 (your decision): the unapproved work on B-019, B-018
 Probe run of 2026-12-25 (plan approved in chat; run by Claude at your request with `scripts/verify`, self-test all PASS, 0 `timed out` lines; settings.json restored with the same hash). Numbers and table in docs/prototypes/caret-sources.md "The unit at the end of a web text box". Brave and Edge alike, End and Right at the end of a text input, a textarea and `abc` before a filled or empty password field, 16 of 16 keys: `fit unit-doc 1 1 1 1  caret-doc 1 1  unit-at-doc-end 1 0`. ADR 0047 needs `unit-at-doc-end 0 0`, so the fix was not written. Notepad: `unit-doc 0 1 1 0`, `unit-at-doc-end 0 0`, "blank" as before.
 
 B-019 was built on 2026-12-25 from ADR 0048 and approved the same day (docs/BUGS.md "Fixed", docs/STATUS.md "Works"). The Status lines of 0038 ("partly superseded by 0047 and 0048") and 0047 ("superseded in part by 0048") are still yours to change or ask for.
+
+## How B-021 got here
+
+Plan approved in chat on 2026-12-25: a measurement first, because the code left two causes open. Cause found (docs/prototypes/reading.md "A blank web page"): on a blank page in Brave and Edge, `CompareEndpoints` of the document range's own ends fails with `0x80040201` (`UIA_E_ELEMENTNOTAVAILABLE`), 20 of 20 presses, never 0. `is_empty` (reading/read.rs) counts a failed compare as "not empty", so `find` gives the document and the next failed call (`Clone`) is said as "Nothing to read here" at once. Once the page has text the compare gives -1 and reading works.
+
+Options seen:
+1. In a browser, a Document whose range compare fails with `UIA_E_ELEMENTNOTAVAILABLE` is `NotReady::EmptyDocument`: the wait runs, each try starts from the focused element again with the password rule first, and after 2 s it says "Nothing to read here". Changes ADR 0035's test for empty and your reading 1 of it (a call that fails without timing out during the wait ends it) for this one call. No text is fetched.
+2. As 1, for any failure of that compare that is not a timeout. Simpler; waits 2 s in more cases nobody has measured.
+3. Leave it: a page that stays blank gets the right answer at once. Close B-021 and correct ADR 0035's "a blank page takes 2 s" and 12.6a's Verify point 4.
+
+Option 1 chosen: ADR 0050, accepted with the /flow:fix plan in chat on 2026-12-25.
+
+Built on 2026-12-25 from ADR 0050, gate passed, with `cargo build -p app --no-default-features`; the app was not run, so the wait on a blank page has not been seen. cv-platform-win `reading/`: `Compared`, `document_empty` (map.rs, four tests), `is_empty` (read.rs) makes the compare itself and keeps the error's code long enough to pick `NotAvailable` or `Failed`. Nothing else changed: no cv-core, cv-tts or app change. 0035's Status line says "superseded in part by 0050". CLAUDE.md names it; that takes effect in a new session.
+
+Resume:
+- The probe's run script is the untracked scripts/verify/t-probe-b021.ps1 (pages: scripts/verify/pages/b021-empty.html and b021-late.html).
+- Not measured: the app itself on these pages, a page blank for under a second, Chrome, whether the same failed compare shows for a document that is gone for another reason.
+- Approved on 2026-12-25; what the Verify run showed is in docs/STATUS.md "Works", and B-022 came out of it. The test scripts (`t-b021.ps1`, `t-b021-switch.ps1`, `t-probe-b021.ps1`, three `pages/b021-*.html`) are untracked in scripts/verify.
+- The build without speech is no longer built, run or listed (your decision, 2026-12-25). CLAUDE.md, the ADRs and the roadmap still ask for it until you change them.
 
 ## Verify
 

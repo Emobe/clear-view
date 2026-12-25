@@ -34,11 +34,13 @@ use windows::{
 
 use super::log;
 use super::map::{
-    self, CHUNK_LINES, LineBy, NotReady, READ_CHUNK_MAX, READ_WALK, START_ORDER, STEP_PARAGRAPH_MAX, Seen, StartAt,
+    self, CHUNK_LINES, Compared, LineBy, NotReady, READ_CHUNK_MAX, READ_WALK, START_ORDER, STEP_PARAGRAPH_MAX, Seen, StartAt,
     ScrollBy, Take, WalkEnd, Walked, WordBy, scroll_by, utf16_head, utf16_len, utf16_part,
 };
 use super::page::{self, OnScreen, PAGE_START_MAX, PageEnd, Scrolled};
 use crate::{
+    caret::UIA_TIMEOUT_MS,
+    focus::map::is_hung,
     hover::read::{
         Failed, bounding_rects, cached_password, cached_rect, runtime_id, screen_rect, timed, timed_opt,
     },
@@ -793,12 +795,18 @@ pub(super) fn same_place(a: &Range, b: &Range) -> bool {
     matches!(order(a, START, b, START), Ok(0))
 }
 
-/// Whether nothing is in `range`. `false` when the app can't say.
+/// Whether nothing is in a browser document's `range` (ADR 0035, 0050). A blank page's range can't
+/// be compared, which counts as empty; `false` when the call fails in any other way but a timeout.
 fn is_empty(range: &Range) -> Outcome<bool> {
-    match order(range, START, range, END) {
-        Err(Failed { hung: false }) => Ok(false),
-        order => Ok(order? == 0),
-    }
+    let started = Instant::now();
+    let compared = match unsafe { range.CompareEndpoints(START, range, END) } {
+        Ok(order) => Compared::Order(order),
+        Err(e) if is_hung(e.code().0, started.elapsed().as_millis() as u64, UIA_TIMEOUT_MS) => {
+            return Err(Failed { hung: true });
+        }
+        Err(e) => Compared::failed(e.code().0),
+    };
+    Ok(map::document_empty(compared))
 }
 
 /// An empty copy at one end of `range`.
