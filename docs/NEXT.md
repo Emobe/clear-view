@@ -1,9 +1,9 @@
 # Next
 
-State: blocked-on-adr (ADR 0049 is Accepted: /flow:step B-020 is next)
+State: in-progress
 Item: B-020 A read key pressed the moment a new browser window shows is cut off by the browser's focus announcement. One bug at a time (your decision, 2026-12-25). B-018 also needs a new ADR, and 13.2 waits for the UIAccess build (6.3 to 6.5, on hold), 13.3 and 13.4 are yours.
 Branch: fix/B-020-read-key-cut-by-focus
-ADR: 0049 (Accepted by your /flow:approve 0049 on 2026-12-25; proposed the same day, from the code, B-020's run and the test run of the deleted ADR 0046; nothing new was run). Next: /flow:step B-020. 0028 and 0035 need "partly superseded by 0049" on their Status lines, which are yours. It is ADR 0046's idea with a strict resume: reading goes on by itself only when the focus still leads to the same document; otherwise it stays paused and says nothing. Least sure: whether Brave's page is still the same element after its announcement (0049's second stop condition).
+ADR: 0049 (Accepted by your /flow:approve 0049 on 2026-12-25; proposed the same day, from the code, B-020's run and the test run of the deleted ADR 0046; nothing new was run). Plan approved in chat on 2026-12-25, with three readings: (1) "no key since the press" is "the session was still reading just before the report is applied"; (2) a report for an older session is ignored; (3) the resumed document keeps the old key time. 0028 and 0035 need "partly superseded by 0049" on their Status lines, which are yours. It is ADR 0046's idea with a strict resume: reading goes on by itself only when the focus still leads to the same document; otherwise it stays paused and says nothing. Least sure: whether Brave's page is still the same element after its announcement (0049's second stop condition).
 Last approved: B-019, fix/B-019-blank-at-end-of-web-text-box (PR #170, merged), 2026-12-25. Before it: 13.1a, 13.1c, 13.1b and B-008, by you in chat on 2026-12-25, merged as PR #169.
 Stacking: off (your decision, 2026-12-25). It was on from 2026-12-24 on integration/13-speech.
 Integration branch: none
