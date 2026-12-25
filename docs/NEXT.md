@@ -1,10 +1,10 @@
 # Next
 
-State: awaiting-approval
-Item: B-019 At the end of a web text box the caret says nothing where it used to say "blank". One bug at a time (your decision, 2026-12-25).
-Branch: fix/B-019-blank-at-end-of-web-text-box (new, cut from master on 2026-12-25)
-ADR: 0048 (Accepted by your /flow:approve 0048 on 2026-12-25; plan approved in chat on 2026-12-25, built on 2026-12-25, not tested by hand) "Blank" at the end of a web text box, from the measured numbers: as 0047, but "blank" when the unit at the caret ends where the unit at the field's end ends and does not start before it. 0047 (Accepted) stays for its probe; its test for "blank" (`same_unit`) is what 0048 replaces, after 0047's stop condition fired at the probe run of 2026-12-25.
-Last approved: 13.1a, 13.1c, 13.1b and B-008, by you in chat on 2026-12-25, merged as PR #169.
+State: ready
+Item: B-020 A read key pressed the moment a new browser window shows is cut off by the browser's focus announcement. It needs a new ADR before a fix: /flow:adr B-020. One bug at a time (your decision, 2026-12-25). Chosen by Claude as the next open bug in docs/BUGS.md; B-018 also needs a new ADR, and 13.2 waits for the UIAccess build (6.3 to 6.5, on hold), 13.3 and 13.4 are yours.
+Branch: none
+ADR: none yet for B-020 (its earlier ADR 0046 was deleted unmerged on 2026-12-25; the number is not reused).
+Last approved: B-019, fix/B-019-blank-at-end-of-web-text-box (PR #170, not merged yet: /flow:merge 170), 2026-12-25. Before it: 13.1a, 13.1c, 13.1b and B-008, by you in chat on 2026-12-25, merged as PR #169.
 Stacking: off (your decision, 2026-12-25). It was on from 2026-12-24 on integration/13-speech.
 Integration branch: none
 
@@ -12,20 +12,9 @@ Started fresh on 2026-12-25 (your decision): the unapproved work on B-019, B-018
 
 Probe run of 2026-12-25 (plan approved in chat; run by Claude at your request with `scripts/verify`, self-test all PASS, 0 `timed out` lines; settings.json restored with the same hash). Numbers and table in docs/prototypes/caret-sources.md "The unit at the end of a web text box". Brave and Edge alike, End and Right at the end of a text input, a textarea and `abc` before a filled or empty password field, 16 of 16 keys: `fit unit-doc 1 1 1 1  caret-doc 1 1  unit-at-doc-end 1 0`. ADR 0047 needs `unit-at-doc-end 0 0`, so the fix was not written. Notepad: `unit-doc 0 1 1 0`, `unit-at-doc-end 0 0`, "blank" as before.
 
-Built on 2026-12-25: `at_end_unit` and the new path in `fit_to_document` (crates/cv-platform-win/src/focus/caret_text.rs), four pure tests, CLAUDE.md's focus thread line and Invariant 9. Gate passed (build, clippy 0 warnings, tests, `cargo build -p app --no-default-features`). Nothing was run by hand: the repro has not been tried on this build. Next: test, then /flow:approve B-019, or /flow:step B-019 followed by what is wrong.
+B-019 was built on 2026-12-25 from ADR 0048 and approved the same day (docs/BUGS.md "Fixed", docs/STATUS.md "Works"). The Status lines of 0038 ("partly superseded by 0047 and 0048") and 0047 ("superseded in part by 0048") are still yours to change or ask for.
 
 ## Verify
-
-Speech and "Speak caret moves" on, `CV_FOCUS_LOG=1`, Brave and Edge (test page: scripts/verify/pages/b019.html, untracked).
-
-1. In a text input and in a textarea: End, then Right. "blank" each time; the log says `[focus] caret character ... : spoken`.
-2. `abc` straight before a filled password field: End and Right say "blank"; Down says the box's own text or nothing, never a bullet. The same with an empty password field. The password field's own keys give no caret read.
-3. Ctrl+Right at the end of a text input: note what the log says (not measured; `outside the field` there is not this fix's failure).
-4. As before: Notepad (the end of the text says "blank"), the browser's address bar, Explorer's address bar, Settings search.
-5. Speech off: no `[focus] caret` lines, the magnifier as before.
-6. The `cargo build -p app --no-default-features` build runs with no speech controls.
-
-Stop condition (ADR 0048): End or Right in point 1 still logs `outside the field`. Then raise ADR 0048 again; its option 3 is next.
 
 ## How B-019 got here
 

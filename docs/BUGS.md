@@ -4,14 +4,6 @@ Recorded with /flow:bug, or by /flow:step when found outside the item being buil
 
 ## Open
 
-### B-019 At the end of a web text box the caret says nothing where it used to say "blank"
-
-Found: 2026-12-24, during the full test of integration/reading (B-015)
-Severity: normal
-Area: cv-platform-win `focus/caret_text.rs` (`fit_to_document`, ADR 0038)
-Repro: Brave or Edge, a page with `<input type="text" value="some text">` or a `<textarea>`, speech on, speaking on caret moves on. Click in the box, press End, then Right. Nothing is spoken; the log says `[focus] caret ... : not spoken: outside the field`. A master build from before B-015, run the same day, says "blank" there. Seen every time in both browsers (debug build, simulated keys; speech judged from the log, not heard).
-Notes: Brought in by the fix for B-015, which cuts the range at the caret to the element's `DocumentRange`. ADR 0038 names this as its stop condition, so the ADR has to be raised again before a fix. Notepad, Explorer's address bar, the browser's address bar and editable page text (`contenteditable`) still say "blank". Nothing is spoken that should not be.
-
 ### B-020 A read key pressed the moment a new browser window shows is cut off by the browser's focus announcement
 
 Found: 2026-12-24, during the full test of integration/reading (12.6a)
@@ -69,6 +61,17 @@ Repro: a WinForms window (pwsh 7, `System.Windows.Forms.TextBox`, multiline) wit
 Notes: Cause unknown. In the second run a separate UI Automation client had already read the word at that point three times, so a slow first read does not explain it. The reader thread read the same text box in about 4 ms per chunk. Seen only in Claude's test window; no real program has shown it. Not checked on master, but B-010 changes only cv-tts.
 
 ## Fixed
+
+### B-019 At the end of a web text box the caret says nothing where it used to say "blank"
+
+Found: 2026-12-24, during the full test of integration/reading (B-015)
+Fixed: 2026-12-25, on fix/B-019-blank-at-end-of-web-text-box (ADR 0048, PR #170). Approved by your /flow:approve B-019 on 2026-12-25, with no notes.
+Severity: normal
+Area: cv-platform-win `focus/caret_text.rs` (`fit_to_document`, ADR 0038)
+Repro: Brave or Edge, a page with `<input type="text" value="some text">` or a `<textarea>`, speech on, speaking on caret moves on. Click in the box, press End, then Right. Nothing is spoken; the log says `[focus] caret ... : not spoken: outside the field`. A master build from before B-015, run the same day, says "blank" there. Seen every time in both browsers (debug build, simulated keys; speech judged from the log, not heard).
+Notes: Brought in by the fix for B-015, which cuts the range at the caret to the element's `DocumentRange`. ADR 0038 names this as its stop condition, so the ADR has to be raised again before a fix. Notepad, Explorer's address bar, the browser's address bar and editable page text (`contenteditable`) still say "blank". Nothing is spoken that should not be.
+
+Note (2026-12-25, the fix): a unit that starts after the field's text ends is compared with the same unit taken at the field's end; when it ends where that one ends and does not start before it (`at_end_unit` in `focus/caret_text.rs`), the read gives no text and the caret says "blank". No text is fetched on that path. Measured first with `caret_probe` (docs/prototypes/caret-sources.md "The unit at the end of a web text box"). Not measured: Ctrl+Right at the end of a web box, XAML boxes, classic Edits, Word.
 
 ### B-008 The MSAA dialog read never releases the child objects from AccessibleChildren
 
