@@ -1,12 +1,16 @@
 # Next
 
-State: ready
-Item: B-019 At the end of a web text box the caret says nothing where it used to say "blank". One bug at a time from here (your decision, 2026-12-25).
-Branch: none for the next item. This branch (step/13.1b-voice-cannot-be-used) holds the four approved items 13.1a, B-008, 13.1c and 13.1b, and nothing else: merge it to master (its PR). integration/13-speech also holds B-019, B-018 and B-020, which are not approved.
-ADR: 0039, 0041, 0042, 0043 (Accepted, built and approved). 0044, 0045 and 0046 (Accepted) are on integration/13-speech with their fixes; 0044 has to be raised again (below).
-Last approved: 13.1a, 13.1c, 13.1b and B-008, by you in chat on 2026-12-25 ("I approve the bugs that are fixed"), after Claude's test run of integration/13-speech the same day.
+State: blocked-on-adr
+Item: B-019 At the end of a web text box the caret says nothing where it used to say "blank". One bug at a time (your decision, 2026-12-25).
+Branch: fix/B-019-blank-at-end-of-web-text-box (new, cut from master on 2026-12-25)
+ADR: 0047 (Proposed) "Blank" at the end of a web text box: compare with the unit at the field's end, after a `caret_probe` measurement. Review it, then /flow:approve 0047.
+Last approved: 13.1a, 13.1c, 13.1b and B-008, by you in chat on 2026-12-25, merged as PR #169.
 Stacking: off (your decision, 2026-12-25). It was on from 2026-12-24 on integration/13-speech.
 Integration branch: none
+
+Started fresh on 2026-12-25 (your decision): the unapproved work on B-019, B-018 and B-020, their ADRs 0044 to 0046 and the branch integration/13-speech were deleted, here and on GitHub. Where the notes below name them, they no longer exist; the numbers 0044 to 0046 are not reused. B-018 and B-020 each need a new ADR before a fix.
+
+Resume: once 0047 is Accepted, /flow:step B-019. Its first commit is the `caret_probe` line (numbers only), which is run before the fix is written; the ADR says which numbers stop the build.
 
 ## Test run of 2026-12-25
 
