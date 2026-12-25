@@ -506,13 +506,18 @@ impl ReaderThread {
     fn try_again(&mut self) {
         let Some(mut waiting) = self.waiting.take() else { return };
         let began = Instant::now();
-        // The same reading of the foreground is searched, so it can't be another window's document.
         let Some(front) = foreground().filter(|front| front.hwnd.0 as isize == waiting.window) else {
             return log(|| map::wait_line(WaitLog::Cancelled(Cancel::Window)));
         };
         waiting.tries += 1;
         let at = waiting.at;
-        match self.find_in(&front) {
+        let found = self.find_in(&front);
+        // The search starts from the system's focused element, so another window that came to the
+        // front meanwhile may have answered it. Nothing of that answer is said or started (B-022).
+        if !map::answer_stands(waiting.window, foreground_window()) {
+            return log(|| map::wait_line(WaitLog::Cancelled(Cancel::Window)));
+        }
+        match found {
             Ok(found) => {
                 log(|| map::wait_line(WaitLog::Ready { tries: waiting.tries, took: at.elapsed() }));
                 match waiting.want {
