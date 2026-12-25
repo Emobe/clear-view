@@ -49,7 +49,7 @@ use windows::{
 };
 
 pub(crate) use read::{Foreground, exe_name, foreground};
-use read::read_chain;
+use read::{on_a_monitor, read_chain};
 use tracker::Tracker;
 
 /// UI Automation's connection and transaction timeouts, lowered from 2 s and 20 s so one hung
@@ -296,7 +296,7 @@ fn read_once(
     // Our own windows (the settings panel) have no caret to follow. Reading them would also
     // send WM_GETOBJECT to the main thread, which at exit is waiting for this one.
     let found = if fg.pid == own_pid { None } else { read_chain(uia, &fg) };
-    let outcome = tracker.update(at, app, found);
+    let outcome = tracker.update(at, app, found, on_a_monitor);
     if let Some(line) = outcome.log {
         eprintln!("{line}");
     }
