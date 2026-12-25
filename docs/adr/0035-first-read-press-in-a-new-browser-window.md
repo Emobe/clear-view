@@ -1,6 +1,6 @@
 # 0035: The first read press in a new browser window
 
-Status: Accepted
+Status: Accepted; superseded in part by 0050
 Date: 2026-12-22
 Item: 12.6
 Supersedes: in part 0028 (the Element rule "Anything else is `Nothing`", for a browser page that is not ready yet). 0029's start of a step session follows it. Everything else there stands.
