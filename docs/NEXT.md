@@ -1,10 +1,10 @@
 # Next
 
-State: ready
-Item: B-021 A blank browser page says "Nothing to read here" at once, not after 2 s. One bug at a time (your decision, 2026-12-25). Chosen by Claude as the next open bug in docs/BUGS.md; whether its fix follows ADR 0035 as written or needs a new ADR is for its plan to say. B-018 needs a new ADR, and 13.2 waits for the UIAccess build (6.3 to 6.5, on hold), 13.3 and 13.4 are yours.
-Branch: none
+State: in-progress
+Item: B-021 A blank browser page says "Nothing to read here" at once, not after 2 s. One bug at a time (your decision, 2026-12-25). Plan approved in chat on 2026-12-25: a measurement first (`read_probe` gains a `document` line, run on about:blank in Brave and Edge), because the code leaves two causes open; the fix follows from the numbers and may need a new ADR. B-018 needs a new ADR, and 13.2 waits for the UIAccess build (6.3 to 6.5, on hold), 13.3 and 13.4 are yours.
+Branch: fix/B-021-blank-page-wait
 ADR: 0035 (Accepted) covers the wait B-021 is about.
-Last approved: B-020, fix/B-020-read-key-cut-by-focus (PR #171, not merged yet: /flow:merge 171), 2026-12-25, by your /flow:approve B-020 with no notes; ADR 0049 accepted the same day. 0028 and 0035 still need "partly superseded by 0049" on their Status lines, from you. Before it: B-019 (PR #170, merged), 2026-12-25.
+Last approved: B-020, fix/B-020-read-key-cut-by-focus (PR #171, merged), 2026-12-25, by your /flow:approve B-020 with no notes; ADR 0049 accepted the same day. 0028 and 0035 still need "partly superseded by 0049" on their Status lines, from you. Before it: B-019 (PR #170, merged), 2026-12-25.
 Stacking: off (your decision, 2026-12-25). It was on from 2026-12-24 on integration/13-speech.
 Integration branch: none
 
