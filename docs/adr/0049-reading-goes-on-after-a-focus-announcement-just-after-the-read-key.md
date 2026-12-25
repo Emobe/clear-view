@@ -1,6 +1,6 @@
 # 0049: Reading goes on after a focus announcement that comes just after the read key
 
-Status: Proposed
+Status: Accepted
 Date: 2026-12-25
 Item: B-020 (docs/BUGS.md)
 Supersedes: in part 0028 ("a focus announcement" pauses reading, for the first 2 s after the key) and 0035 (its consequence "that announcement pauses the reading that just started")
