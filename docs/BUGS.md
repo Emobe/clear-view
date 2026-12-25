@@ -60,9 +60,20 @@ Notes: The log line was `[focus] uia timed out in 14672; skipped until the foreg
 
 Seen again (2026-12-24, with the test setup in scripts/verify on integration/reading): about a second after Ctrl+Alt+Shift+R with Windows 11 Notepad in front, when reading had started, the same line (`[focus] uia timed out in <pid>; skipped until the foreground changes`), then `[focus] typing gate: Notepad.exe class "Notepad": no echo: no control`. From then on arrow keys in Notepad gave no `[focus] caret` line and no speech until a browser window had been in front; a click in Notepad did not bring it back. In 4 of 4 runs where nothing else touched the mouse or keyboard (debug build, keys sent by a script, speech on, magnifier on, fullscreen 10x). Severity raised from minor for that. Not tried: a real keyboard, a release build, which UIA call timed out (the reader thread is reading the same window at that moment).
 
+### B-012 Mouse echo times out over a text box in a .NET window
+
+Found: 2026-12-22, during B-010
+Severity: minor
+Area: cv-platform-win `hover/read.rs` (not looked into)
+Repro: a WinForms window (pwsh 7, `System.Windows.Forms.TextBox`, multiline) with text, speech on, mouse echo Word, hover delay 100 ms. Move the focus to a button in it, then rest on a word in the box. The log gives `[hover] timed out (word) in pwsh.exe at 370,1008, 533 ms`, and the next rest in the window gives `hung`. Seen 2 of 2.
+Notes: Cause unknown. In the second run a separate UI Automation client had already read the word at that point three times, so a slow first read does not explain it. The reader thread read the same text box in about 4 ms per chunk. Seen only in Claude's test window; no real program has shown it. Not checked on master, but B-010 changes only cv-tts.
+
+## Fixed
+
 ### B-008 The MSAA dialog read never releases the child objects from AccessibleChildren
 
 Found: 2026-12-21, during B-002
+Fixed: 2026-12-24, on fix/B-008-accessible-children-release: not a bug, shown by a test; only comments changed. Approved by you in chat on 2026-12-25.
 Severity: minor
 Area: cv-platform-win `focus/dialog.rs` `MsaaSource::children` (ADR 0018)
 
@@ -75,16 +86,6 @@ Note (2026-12-21, during B-004, by reading; not fixed or closed here): this may 
 Note (2026-12-24, during B-009, by reading; not fixed or closed here): the `Drop` and its three-feature condition were read again in the windows 0.62.2 source, so this is very likely not a leak. The doc comment on `take_int_array` in crates/cv-platform-win/src/focus/inner.rs still says the `VARIANT` has no `Drop`, which is wrong; its `VariantClear` leaves `VT_EMPTY`, so the second clear on drop does nothing.
 
 Note (2026-12-24, branch fix/B-008-accessible-children-release, on the stack integration/13-speech; not approved): **not a leak, shown by a test.** `dropping_a_variant_releases_the_object_it_holds` (crates/cv-platform-win/src/focus/inner.rs) puts an object that counts its references into a `VARIANT`, drops a vector holding it as `MsaaSource::children` does, and the count goes from 1 to 0. So the code was right and only comments change: the one in `children` names the `Drop` and the test, and the one on `take_int_array` no longer says there is no `Drop`. No behaviour changes; the handle count by hand in the Repro was not run.
-
-### B-012 Mouse echo times out over a text box in a .NET window
-
-Found: 2026-12-22, during B-010
-Severity: minor
-Area: cv-platform-win `hover/read.rs` (not looked into)
-Repro: a WinForms window (pwsh 7, `System.Windows.Forms.TextBox`, multiline) with text, speech on, mouse echo Word, hover delay 100 ms. Move the focus to a button in it, then rest on a word in the box. The log gives `[hover] timed out (word) in pwsh.exe at 370,1008, 533 ms`, and the next rest in the window gives `hung`. Seen 2 of 2.
-Notes: Cause unknown. In the second run a separate UI Automation client had already read the word at that point three times, so a slow first read does not explain it. The reader thread read the same text box in about 4 ms per chunk. Seen only in Claude's test window; no real program has shown it. Not checked on master, but B-010 changes only cv-tts.
-
-## Fixed
 
 ### B-003 Mouse echo reads text inside a password field in Brave
 
