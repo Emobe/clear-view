@@ -139,6 +139,15 @@ pub(super) fn wait_step(now: Instant, pressed: Instant, next: Instant) -> WaitSt
     }
 }
 
+/// Whether what a try found may be used (ADR 0035 "What ends it", B-022). `waited` is the window the
+/// wait is for, `front` the foreground window read after the search, 0 for none. The search starts
+/// from the focused element of the whole system and takes tens of milliseconds, so an answer found
+/// while another window came to the front may be about that window, or about a browser that had
+/// already lost the focus. Such an answer is dropped, whatever it is.
+pub(super) fn answer_stands(waited: isize, front: isize) -> bool {
+    waited == front
+}
+
 /// What ended a wait before it had an answer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Cancel {
@@ -995,6 +1004,18 @@ mod tests {
     fn the_last_sleep_ends_at_the_2_s_mark() {
         let pressed = Instant::now();
         assert_eq!(wait_step(pressed + ms(1950), pressed, pressed + ms(2050)), WaitStep::Sleep(ms(50)));
+    }
+
+    #[test]
+    fn an_answer_found_while_another_window_came_forward_is_dropped() {
+        assert!(!answer_stands(0x1234, 0x5678));
+        // No foreground window at all, as while activation changes.
+        assert!(!answer_stands(0x1234, 0));
+    }
+
+    #[test]
+    fn an_answer_in_the_same_window_is_used() {
+        assert!(answer_stands(0x1234, 0x1234));
     }
 
     #[test]
