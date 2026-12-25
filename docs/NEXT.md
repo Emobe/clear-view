@@ -1,6 +1,6 @@
 # Next
 
-State: in-progress
+State: awaiting-approval
 Item: B-020 A read key pressed the moment a new browser window shows is cut off by the browser's focus announcement. One bug at a time (your decision, 2026-12-25). B-018 also needs a new ADR, and 13.2 waits for the UIAccess build (6.3 to 6.5, on hold), 13.3 and 13.4 are yours.
 Branch: fix/B-020-read-key-cut-by-focus
 ADR: 0049 (Accepted by your /flow:approve 0049 on 2026-12-25; proposed the same day, from the code, B-020's run and the test run of the deleted ADR 0046; nothing new was run). Plan approved in chat on 2026-12-25, with three readings: (1) "no key since the press" is "the session was still reading just before the report is applied"; (2) a report for an older session is ignored; (3) the resumed document keeps the old key time. 0028 and 0035 need "partly superseded by 0049" on their Status lines, which are yours. It is ADR 0046's idea with a strict resume: reading goes on by itself only when the focus still leads to the same document; otherwise it stays paused and says nothing. Least sure: whether Brave's page is still the same element after its announcement (0049's second stop condition).
@@ -15,6 +15,24 @@ Probe run of 2026-12-25 (plan approved in chat; run by Claude at your request wi
 B-019 was built on 2026-12-25 from ADR 0048 and approved the same day (docs/BUGS.md "Fixed", docs/STATUS.md "Works"). The Status lines of 0038 ("partly superseded by 0047 and 0048") and 0047 ("superseded in part by 0048") are still yours to change or ask for.
 
 ## Verify
+
+B-020 (branch fix/B-020-read-key-cut-by-focus, ADR 0049, PR #171). Speech on, `CV_READ_LOG=1 CV_TTS_LOG=1`.
+
+1. B-020's repro: 10 new Brave processes and 10 in Edge, Ctrl+Alt+Shift+R about 25 ms after the window comes to the front. In each, reading goes on by itself after the announcement (`[read] resumed after a focus announcement, N ms after the key`), or it was never cut.
+2. Brave, R, then F6 (address bar) within 1 s: reading stays paused, "Nothing to read here" is not said, and the log has a `[read] not resumed after a focus announcement: ...` line.
+3. R, then Tab 3 s later: paused (`late`). R, then a typed letter within 1 s with typing echo on: paused, no `resumed` line.
+4. R, then Ctrl within 1 s: silent, paused. R, then Alt+Tab within 1 s: paused, nothing read in the other window.
+5. Notepad: R reads as before (a scripted chord must mask its Alt, or the File menu takes the focus).
+6. Speech off, and `cargo run -p app --no-default-features`: the magnifier as before, no `[read]` reads.
+
+Stop conditions (ADR 0049): reading starts again after something you did to stop it, or a resume that did not happen says anything: raise ADR 0049 again. Verify 1 logs `not resumed: changed` in Brave or Edge: raise ADR 0049 again before loosening the rule.
+
+## How B-020 got here
+
+- Built on 2026-12-25 from ADR 0049, gate passed, with `cargo build -p app --no-default-features`; the app was not run, so the fix is not seen in a browser. cv-core: `ReadProgress::CutOffByFocus` (events), reported by the `Focus` arm of `push_batch` through `close_session_as` (speech), `Session::progress` takes it as `CutOff`, `Session::paused_place` (reading). cv-platform-win `reading/`: `resumes_after_focus`, `NotResumed`, `resume_line` (map.rs), `Open.resumed_after_focus`, `after_focus`, `resume_after_focus` (mod.rs). cv-tts unchanged. CLAUDE.md names it; that takes effect in a new session.
+- The commit "fix(speech): the queue says when focus speech cut reading off" does not build alone; the next commit adds the match arm it needs.
+- Not decided by ADR 0049 and left open: the first step key in a new Brave window is still cut off by the announcement (B-020's last line).
+- 0028 and 0035 still need "partly superseded by 0049" on their Status lines, from you.
 
 ## How B-019 got here
 
