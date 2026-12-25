@@ -1,16 +1,16 @@
 # Next
 
-State: blocked-on-adr
+State: in-progress
 Item: B-019 At the end of a web text box the caret says nothing where it used to say "blank". One bug at a time (your decision, 2026-12-25).
 Branch: fix/B-019-blank-at-end-of-web-text-box (new, cut from master on 2026-12-25)
-ADR: 0047 (Accepted by your /flow:approve 0047 on 2026-12-25, not built) "Blank" at the end of a web text box: compare with the unit at the field's end, after a `caret_probe` measurement. Next: /flow:step B-019.
+ADR: 0047 (Accepted, being built) "Blank" at the end of a web text box: compare with the unit at the field's end, after a `caret_probe` measurement.
 Last approved: 13.1a, 13.1c, 13.1b and B-008, by you in chat on 2026-12-25, merged as PR #169.
 Stacking: off (your decision, 2026-12-25). It was on from 2026-12-24 on integration/13-speech.
 Integration branch: none
 
 Started fresh on 2026-12-25 (your decision): the unapproved work on B-019, B-018 and B-020, their ADRs 0044 to 0046 and the branch integration/13-speech were deleted, here and on GitHub. Where the notes below name them, they no longer exist; the numbers 0044 to 0046 are not reused. B-018 and B-020 each need a new ADR before a fix.
 
-Resume: once 0047 is Accepted, /flow:step B-019. Its first commit is the `caret_probe` line (numbers only), which is run before the fix is written; the ADR says which numbers stop the build.
+Resume: plan approved in chat on 2026-12-25; Claude runs the probe and the Verify list (your decision the same day). Order: (1) the `caret_probe` line (numbers only), its own commit; (2) the probe run, numbers into docs/prototypes/caret-sources.md; (3) only if the browsers give `unit-doc <s-e>` 1 and `unit-at-doc-end` 0 0: `same_unit` and the new path in `fit_to_document`; else raise ADR 0047 again. /flow:step B-019 resumes.
 
 ## Test run of 2026-12-25
 
