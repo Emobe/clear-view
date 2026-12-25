@@ -162,6 +162,15 @@ impl SilenceKey {
 mod tests {
     use super::*;
 
+    /// The first-launch line names this key in words (ADR 0039), so it must not go stale.
+    #[test]
+    fn the_speech_key_label_matches_the_first_launch_line() {
+        let speech: Vec<_> = DEFAULT_BINDINGS.iter().filter(|b| b.action == Action::ToggleSpeech).collect();
+        assert_eq!(speech.len(), 1);
+        assert_eq!(speech[0].label, "Ctrl+Alt+Shift+S");
+        assert!(crate::wording::first_launch_spoken().contains("Control, Alt, Shift, S switches speech off"));
+    }
+
     #[test]
     fn no_two_bindings_share_a_chord() {
         for (i, a) in DEFAULT_BINDINGS.iter().enumerate() {

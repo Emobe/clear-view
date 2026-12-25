@@ -23,6 +23,16 @@ Hold **Ctrl + Alt + Shift** and press:
 
 Zoom goes from 1x to 20x. Below 4x each press changes it by 0.5, from 4x up by 1.
 
+## Speech
+
+clear-view speaks: the window and control you move to, what you type, the word under the mouse.
+
+Speech is **on** the first time you start clear-view. It says: "Clearview speech is on. Control, Alt, Shift, S switches speech off." You hear that once, on the first start only. At every later start with speech on it says "Clearview on.", so you know it is running.
+
+- **Ctrl + Alt + Shift + S** switches speech off, and on again. The choice is remembered.
+- Pressing **Ctrl** on its own stops what is being spoken.
+- If you used an earlier test version, speech stays as you left it. If it was never switched on, press Ctrl + Alt + Shift + S once.
+
 ## Settings window
 
 - **Zoom** and **Follow speed** sliders
