@@ -1,6 +1,6 @@
 # 0052: A caret off every monitor counts as no caret
 
-Status: Proposed
+Status: Accepted
 Date: 2026-12-25
 Item: B-018 (docs/BUGS.md), second sighting
 Supersedes: in part 0008 ("The first source that gives a non-empty rectangle wins": a caret rectangle that touches no monitor now counts as no caret). Adds to 0033, whose rules don't change.

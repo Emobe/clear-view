@@ -1,6 +1,6 @@
 # 0051: A caret at the same place from another source is not a move
 
-Status: Proposed
+Status: Accepted
 Date: 2026-12-25
 Item: B-018 (docs/BUGS.md), first sighting
 Supersedes: none. Extends 0008, which doesn't say when the caret thread publishes; the rule changed here is the code's (roadmap 4.4). Adds to 0033, whose rules don't change.
