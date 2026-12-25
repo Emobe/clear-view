@@ -144,6 +144,9 @@ pub enum ReadProgress {
     Finished(u32),
     /// Foreground speech, a silence or a new session ended it. Sent once per cut session or step.
     CutOff,
+    /// Focus speech ended the session (ADR 0049), in place of [`CutOff`](Self::CutOff). Never sent
+    /// for a step.
+    CutOffByFocus,
 }
 
 /// What reading says about itself (ADR 0028). The words are `wording::reading_note`.

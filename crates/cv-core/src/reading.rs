@@ -643,8 +643,14 @@ impl Session {
             }
             // Where the voice is inside a sentence changes nothing here (ADR 0030).
             ReadProgress::Word(..) => {}
-            ReadProgress::CutOff => self.pause(),
+            ReadProgress::CutOff | ReadProgress::CutOffByFocus => self.pause(),
         }
+    }
+
+    /// Where the read key would resume a paused session, without pressing it: nothing changes, and
+    /// a silence that interrupted reading is still remembered. `None` when it is not paused.
+    pub fn paused_place(&self) -> Option<Place> {
+        if self.mode == Mode::Paused { self.place() } else { None }
     }
 
     /// What to do now. Call it again after doing it, until it answers [`Step::Wait`].
@@ -1239,6 +1245,39 @@ mod tests {
         s.progress(1, ReadProgress::CutOff);
         assert!(!s.is_reading());
         assert_eq!(s.press(), Press::Resume(Place { chunk: 0, offset: 0 }));
+    }
+
+    #[test]
+    fn cut_off_by_focus_pauses_at_the_same_place() {
+        let mut s = reading("One. Two. Three.");
+        speak(&mut s, "One.", false);
+        speak(&mut s, "Two.", false);
+        finish(&mut s, 0);
+        s.progress(1, ReadProgress::CutOffByFocus);
+        assert!(!s.is_reading());
+        assert_eq!(s.step(), Step::Wait);
+        assert_eq!(s.press(), Press::Resume(Place { chunk: 0, offset: 5 }));
+    }
+
+    #[test]
+    fn paused_place_is_what_a_press_would_resume_and_keeps_interrupted() {
+        let mut s = reading("One. Two. Three.");
+        speak(&mut s, "One.", false);
+        assert_eq!(s.paused_place(), None, "it is reading");
+        s.progress(1, ReadProgress::CutOffByFocus);
+        let place = Place { chunk: 0, offset: 0 };
+        assert_eq!(s.paused_place(), Some(place));
+        assert_eq!(s.paused_place(), Some(place), "asking changes nothing");
+        assert_eq!(s.press(), Press::Resume(place));
+
+        // A silence that interrupted reading is still answered by the chord's R as a pause.
+        let mut s = reading("One. Two.");
+        speak(&mut s, "One.", false);
+        s.silence();
+        assert_eq!(s.paused_place(), Some(place));
+        assert_eq!(s.press(), Press::Stay);
+
+        assert_eq!(Session::new().paused_place(), None, "no session");
     }
 
     #[test]
