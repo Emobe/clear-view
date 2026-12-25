@@ -1,6 +1,6 @@
 # Next
 
-State: in-progress
+State: awaiting-approval
 Item: B-021 A blank browser page says "Nothing to read here" at once, not after 2 s. One bug at a time (your decision, 2026-12-25). B-018 needs a new ADR, and 13.2 waits for the UIAccess build (6.3 to 6.5, on hold), 13.3 and 13.4 are yours.
 Branch: fix/B-021-blank-page-wait
 ADR: 0050 (Accepted with the fix, by your approval of the /flow:fix plan in chat, 2026-12-25): a browser Document whose range compare fails with `UIA_E_ELEMENTNOTAVAILABLE` counts as empty and is waited for. It supersedes in part 0035, which stands otherwise.
@@ -23,15 +23,27 @@ Options seen:
 2. As 1, for any failure of that compare that is not a timeout. Simpler; waits 2 s in more cases nobody has measured.
 3. Leave it: a page that stays blank gets the right answer at once. Close B-021 and correct ADR 0035's "a blank page takes 2 s" and 12.6a's Verify point 4.
 
+Option 1 chosen: ADR 0050, accepted with the /flow:fix plan in chat on 2026-12-25.
+
+Built on 2026-12-25 from ADR 0050, gate passed, with `cargo build -p app --no-default-features`; the app was not run, so the wait on a blank page has not been seen. cv-platform-win `reading/`: `Compared`, `document_empty` (map.rs, four tests), `is_empty` (read.rs) makes the compare itself and keeps the error's code long enough to pick `NotAvailable` or `Failed`. Nothing else changed: no cv-core, cv-tts or app change. 0035's Status line says "superseded in part by 0050". CLAUDE.md names it; that takes effect in a new session.
+
 Resume:
-- On this branch: `docs: start B-021`, the probe commit (`read_probe`'s `document` line and its test, gate passed), the numbers. No fix code: crates/cv-platform-win/src/reading/ is untouched.
-- Next: /flow:adr B-021, then /flow:approve with its number, then /flow:step B-021 (the fix only; the probe is done).
-- The run script is the untracked scripts/verify/t-probe-b021.ps1 (pages: scripts/verify/pages/b021-empty.html and b021-late.html).
+- The probe's run script is the untracked scripts/verify/t-probe-b021.ps1 (pages: scripts/verify/pages/b021-empty.html and b021-late.html).
 - Not measured: the app itself on these pages, a page blank for under a second, Chrome, whether the same failed compare shows for a document that is gone for another reason.
 - docs/BUGS.md's B-021 entry does not name the cause yet; it has mixed line endings and was left alone.
 - After `cargo build -p app --no-default-features` the exe in target\debug is the build without speech: run `cargo build` again before `scripts/verify`.
 
 ## Verify
+
+B-021 (branch fix/B-021-blank-page-wait, ADR 0050). Run with `CV_READ_LOG=1`, speech on.
+
+1. Brave on `about:blank`, click in the page, Ctrl+Alt+Shift+R. The log has `[read] not ready (empty document)`, then `[read] gave up after N tries` at about 2000 ms, then "Nothing to read here". The same in Edge.
+2. During those 2 s: Ctrl gives `[read] wait cancelled: silence` and nothing is said; Alt+Tab gives `wait cancelled: window` and nothing is said; R again starts a fresh 2 s.
+3. scripts/verify/pages/b021-late.html with its delay changed from 7000 to 1000, R while the page is still blank: `not ready (empty document)`, then `ready after N tries`, and the text is read.
+4. A step key (Ctrl+Alt+Shift+Right) on the blank page: the same wait, then "Nothing to read here".
+5. A normal web page and Notepad read at once as before, with no `not ready` line. A page with the focus in a password field says "Password field" at once.
+6. Speech off: R on the blank page gives no `[read]` line; Z, Up and Down work as before.
+7. `cargo run -p app --no-default-features`: the magnifier works, no `[read]` lines.
 
 ## How B-020 got here
 
