@@ -1,6 +1,6 @@
 # 0048: "Blank" at the end of a web text box, from the measured numbers
 
-Status: Proposed
+Status: Accepted
 Date: 2026-12-25
 Item: B-019 (docs/BUGS.md)
 Supersedes: in part 0047 (the test for "blank": both compares 0, `same_unit`); through it still in part 0038 (step 3)
