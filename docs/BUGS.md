@@ -4,14 +4,6 @@ Recorded with /flow:bug, or by /flow:step when found outside the item being buil
 
 ## Open
 
-### B-020 A read key pressed the moment a new browser window shows is cut off by the browser's focus announcement
-
-Found: 2026-12-24, during the full test of integration/reading (12.6a)
-Severity: normal
-Area: cv-platform-win `reading/mod.rs` (the wait for a page, ADR 0035), cv-core `reading::Session` (what pauses a session)
-Repro: clear-view running with speech on. Start a new Brave process on a page and press Ctrl+Alt+Shift+R about 25 ms after its window comes to the front. Reading starts, then the focus announcement for the new window (68 characters here: the document's name and its file URL) cuts it off and the session is paused with no key pressed. Brave 10 of 10, Edge 2 of 12 (in Edge's other presses reading waited for the page and was queued behind the announcement). A press 0.3 s or 1 s after the window reads normally (Brave 6 of 6, Edge 2 of 2). The first step key is cut off the same way in Brave. Debug build, keys sent by a script.
-Notes: 12.6a's Verify list says this result means ADR 0035 has to be raised again. The wait itself works: Edge logged `not ready (pane)` then `ready after 2 tries` in 142 to 189 ms. Whether a person can press the key that early was not tried.
-
 ### B-021 A blank browser page says "Nothing to read here" at once, not after 2 s
 
 Found: 2026-12-24, during the full test of integration/reading (12.6a)
@@ -61,6 +53,17 @@ Repro: a WinForms window (pwsh 7, `System.Windows.Forms.TextBox`, multiline) wit
 Notes: Cause unknown. In the second run a separate UI Automation client had already read the word at that point three times, so a slow first read does not explain it. The reader thread read the same text box in about 4 ms per chunk. Seen only in Claude's test window; no real program has shown it. Not checked on master, but B-010 changes only cv-tts.
 
 ## Fixed
+
+### B-020 A read key pressed the moment a new browser window shows is cut off by the browser's focus announcement
+
+Found: 2026-12-24, during the full test of integration/reading (12.6a)
+Fixed: 2026-12-25, on fix/B-020-read-key-cut-by-focus (ADR 0049, PR #171). Approved by your /flow:approve B-020 on 2026-12-25, with no notes.
+Severity: normal
+Area: cv-platform-win `reading/mod.rs` (the wait for a page, ADR 0035), cv-core `reading::Session` (what pauses a session)
+Repro: clear-view running with speech on. Start a new Brave process on a page and press Ctrl+Alt+Shift+R about 25 ms after its window comes to the front. Reading starts, then the focus announcement for the new window (68 characters here: the document's name and its file URL) cuts it off and the session is paused with no key pressed. Brave 10 of 10, Edge 2 of 12 (in Edge's other presses reading waited for the page and was queued behind the announcement). A press 0.3 s or 1 s after the window reads normally (Brave 6 of 6, Edge 2 of 2). The first step key is cut off the same way in Brave. Debug build, keys sent by a script.
+Notes: 12.6a's Verify list says this result means ADR 0035 has to be raised again. The wait itself works: Edge logged `not ready (pane)` then `ready after 2 tries` in 142 to 189 ms. Whether a person can press the key that early was not tried.
+
+Note (2026-12-25, the fix): the speech queue reports `ReadProgress::CutOffByFocus` when focus speech ends a reading session, and the reader thread then goes on by itself, once, within 2 s of the key, only when the focus still leads to the same document with the caret where it was; otherwise it stays paused and says nothing (`map::resumes_after_focus`, `resume_after_focus` in `reading/mod.rs`). Still open, not decided by ADR 0049: the first step key in a new Brave window is cut off the same way.
 
 ### B-019 At the end of a web text box the caret says nothing where it used to say "blank"
 

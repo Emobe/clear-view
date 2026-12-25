@@ -1,10 +1,10 @@
 # Next
 
-State: awaiting-approval
-Item: B-020 A read key pressed the moment a new browser window shows is cut off by the browser's focus announcement. One bug at a time (your decision, 2026-12-25). B-018 also needs a new ADR, and 13.2 waits for the UIAccess build (6.3 to 6.5, on hold), 13.3 and 13.4 are yours.
-Branch: fix/B-020-read-key-cut-by-focus
-ADR: 0049 (Accepted by your /flow:approve 0049 on 2026-12-25; proposed the same day, from the code, B-020's run and the test run of the deleted ADR 0046; nothing new was run). Plan approved in chat on 2026-12-25, with three readings: (1) "no key since the press" is "the session was still reading just before the report is applied"; (2) a report for an older session is ignored; (3) the resumed document keeps the old key time. 0028 and 0035 need "partly superseded by 0049" on their Status lines, which are yours. It is ADR 0046's idea with a strict resume: reading goes on by itself only when the focus still leads to the same document; otherwise it stays paused and says nothing. Least sure: whether Brave's page is still the same element after its announcement (0049's second stop condition).
-Last approved: B-019, fix/B-019-blank-at-end-of-web-text-box (PR #170, merged), 2026-12-25. Before it: 13.1a, 13.1c, 13.1b and B-008, by you in chat on 2026-12-25, merged as PR #169.
+State: ready
+Item: B-021 A blank browser page says "Nothing to read here" at once, not after 2 s. One bug at a time (your decision, 2026-12-25). Chosen by Claude as the next open bug in docs/BUGS.md; whether its fix follows ADR 0035 as written or needs a new ADR is for its plan to say. B-018 needs a new ADR, and 13.2 waits for the UIAccess build (6.3 to 6.5, on hold), 13.3 and 13.4 are yours.
+Branch: none
+ADR: 0035 (Accepted) covers the wait B-021 is about.
+Last approved: B-020, fix/B-020-read-key-cut-by-focus (PR #171, not merged yet: /flow:merge 171), 2026-12-25, by your /flow:approve B-020 with no notes; ADR 0049 accepted the same day. 0028 and 0035 still need "partly superseded by 0049" on their Status lines, from you. Before it: B-019 (PR #170, merged), 2026-12-25.
 Stacking: off (your decision, 2026-12-25). It was on from 2026-12-24 on integration/13-speech.
 Integration branch: none
 
@@ -15,17 +15,6 @@ Probe run of 2026-12-25 (plan approved in chat; run by Claude at your request wi
 B-019 was built on 2026-12-25 from ADR 0048 and approved the same day (docs/BUGS.md "Fixed", docs/STATUS.md "Works"). The Status lines of 0038 ("partly superseded by 0047 and 0048") and 0047 ("superseded in part by 0048") are still yours to change or ask for.
 
 ## Verify
-
-B-020 (branch fix/B-020-read-key-cut-by-focus, ADR 0049, PR #171). Speech on, `CV_READ_LOG=1 CV_TTS_LOG=1`.
-
-1. B-020's repro: 10 new Brave processes and 10 in Edge, Ctrl+Alt+Shift+R about 25 ms after the window comes to the front. In each, reading goes on by itself after the announcement (`[read] resumed after a focus announcement, N ms after the key`), or it was never cut.
-2. Brave, R, then F6 (address bar) within 1 s: reading stays paused, "Nothing to read here" is not said, and the log has a `[read] not resumed after a focus announcement: ...` line.
-3. R, then Tab 3 s later: paused (`late`). R, then a typed letter within 1 s with typing echo on: paused, no `resumed` line.
-4. R, then Ctrl within 1 s: silent, paused. R, then Alt+Tab within 1 s: paused, nothing read in the other window.
-5. Notepad: R reads as before (a scripted chord must mask its Alt, or the File menu takes the focus).
-6. Speech off, and `cargo run -p app --no-default-features`: the magnifier as before, no `[read]` reads.
-
-Stop conditions (ADR 0049): reading starts again after something you did to stop it, or a resume that did not happen says anything: raise ADR 0049 again. Verify 1 logs `not resumed: changed` in Brave or Edge: raise ADR 0049 again before loosening the rule.
 
 ## How B-020 got here
 
