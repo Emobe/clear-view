@@ -3,7 +3,7 @@
 State: blocked-on-adr
 Item: B-019 At the end of a web text box the caret says nothing where it used to say "blank". One bug at a time (your decision, 2026-12-25).
 Branch: fix/B-019-blank-at-end-of-web-text-box (new, cut from master on 2026-12-25)
-ADR: 0047 (Accepted) has to be raised again: its stop condition fired at the probe run of 2026-12-25. Decision needed: when is a Character unit that starts after the field's end "blank", now that it does not equal the unit taken at the field's end (same end, later start)? 0047 was: "Blank" at the end of a web text box: compare with the unit at the field's end, after a `caret_probe` measurement.
+ADR: 0048 (Proposed 2026-12-25) "Blank" at the end of a web text box, from the measured numbers: as 0047, but "blank" when the unit at the caret ends where the unit at the field's end ends and does not start before it. Review it, then /flow:approve 0048, then /flow:step B-019. 0047 (Accepted) stays for its probe; its test for "blank" (`same_unit`) is what 0048 replaces, after 0047's stop condition fired at the probe run of 2026-12-25.
 Last approved: 13.1a, 13.1c, 13.1b and B-008, by you in chat on 2026-12-25, merged as PR #169.
 Stacking: off (your decision, 2026-12-25). It was on from 2026-12-24 on integration/13-speech.
 Integration branch: none
@@ -20,7 +20,7 @@ Options seen:
 
 Resume:
 - On this branch: `docs: start B-019`, then the probe commit (`caret_probe`'s `[key]` line with the numbers, gate passed). No fix code. crates/cv-platform-win/src/focus/caret_text.rs is untouched.
-- Next: /flow:adr B-019 for a new ADR (0048) that supersedes 0047's decision with these numbers; then /flow:approve, then /flow:step B-019.
+- ADR 0048 proposed on 2026-12-25 from those numbers and the code; nothing new was run. Next: /flow:approve 0048, then /flow:step B-019 (the fix only: `at_end_unit` and the new path in `fit_to_document`; the probe is done).
 - The probe needs no further change; its run script is the untracked scripts/verify/t-probe-b019.ps1 (page: scripts/verify/pages/b019.html).
 - Not measured: XAML boxes, classic Edits, Word, the browser's and Explorer's address bars, Settings search.
 - Still to do when a fix is built: CLAUDE.md's focus thread line and Invariant 9 name the ADR; 0038's Status line "partly superseded" is yours.
