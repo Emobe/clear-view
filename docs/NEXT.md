@@ -1,6 +1,6 @@
 # Next
 
-State: in-progress
+State: awaiting-approval
 Item: B-022 Another window coming to the front while reading waits for a blank page can say "Nothing to read here" (minor). One bug at a time (your decision, 2026-12-25). The others open are B-018, B-016, B-006, B-007 and B-012, none blocks. 13.2 waits for the UIAccess build (6.3 to 6.5, on hold), 13.3 and 13.4 are yours.
 Branch: fix/B-022-window-change-during-wait
 ADR: 0035 (Accepted; superseded in part by 0050). The code did not follow its "What ends it" table; no ADR change.
@@ -13,6 +13,15 @@ Started fresh on 2026-12-25 (your decision): the unapproved work on B-019, B-018
 Probe run of 2026-12-25 (plan approved in chat; run by Claude at your request with `scripts/verify`, self-test all PASS, 0 `timed out` lines; settings.json restored with the same hash). Numbers and table in docs/prototypes/caret-sources.md "The unit at the end of a web text box". Brave and Edge alike, End and Right at the end of a text input, a textarea and `abc` before a filled or empty password field, 16 of 16 keys: `fit unit-doc 1 1 1 1  caret-doc 1 1  unit-at-doc-end 1 0`. ADR 0047 needs `unit-at-doc-end 0 0`, so the fix was not written. Notepad: `unit-doc 0 1 1 0`, `unit-at-doc-end 0 0`, "blank" as before.
 
 B-019 was built on 2026-12-25 from ADR 0048 and approved the same day (docs/BUGS.md "Fixed", docs/STATUS.md "Works"). The Status lines of 0038 ("partly superseded by 0047 and 0048") and 0047 ("superseded in part by 0048") are still yours to change or ask for.
+
+## How B-022 got here
+
+- Plan approved in chat on 2026-12-25. Cause, from the code and the log: `try_again` (reading/mod.rs) compared the foreground window only before `find_in`, whose search starts from the system's focused element and takes 15 to 46 ms; an answer found while another window came forward was said or started without a second look. Which of the three ways to `Nothing` it was (no focused element, no document from it, a call that failed without timing out) is not proven; all three went out the same way.
+- Fix: the foreground window is read again after the search (`map::answer_stands`, two tests); if it is not the waited window the answer is dropped, whatever it is, with `[read] wait cancelled: window`. The code now follows ADR 0035 "What ends it"; no ADR change.
+- Built on 2026-12-25, gate passed; the app was not run, so the fix is not seen in a browser.
+- Left alone: the first search at the key press has the same gap; a window that changes after the second check can still slip through.
+- If it still shows: the focus leaves the document while the browser is still in front. That needs a decision (for example one more try before "Nothing to read here"), so a new plan with an ADR.
+- Nothing new was looked up in Microsoft's docs: no new Windows call (`GetForegroundWindow` was already used by the wait).
 
 ## How B-021 got here
 
