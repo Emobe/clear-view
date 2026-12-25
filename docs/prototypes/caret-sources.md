@@ -104,3 +104,28 @@ For 10.4b and 10.4c:
 - Most reads take under 6 ms, with spikes up to about 54 ms. All well under the 500 ms UIA timeout.
 
 Not measured: your admin Notepad (Finding 41 says no keys reach clear-view there anyway); Word (not installed); `[key]` lines in a Brave field, Explorer's address bar and Settings search (no navigation key was pressed there, so only the once-a-second reads).
+
+## The unit at the end of a web text box (B-019, ADR 0047)
+
+Measured 2026-12-25 by Claude with `scripts/verify` (simulated keys), `caret_probe` debug build, Brave and Edge with a new profile each, Windows 11 Notepad. The `[key]` line's numbers, read 100 ms after the key: -1 earlier, 0 same place, 1 later. `R` is the key's unit at the caret, `D` the focused element's `DocumentRange`, `E` the same unit expanded from `D`'s end. `unit-doc` is `R` to `D` (start-end, end-start, start-start, end-end), `caret-doc` the caret's start to `D`'s start and end, `unit-at-doc-end` is `R` to `E` (start-start, end-end).
+
+Page: `<input type="text" value="some text">`, `<textarea>area text</textarea>`, `<input value="abc">` with `<input type="password" value="secret">` straight after it, and the same with an empty password field. Brave and Edge gave the same numbers on every line.
+
+| Where | Key (unit) | unit-doc | caret-doc | unit-at-doc-end |
+|---|---|---|---|---|
+| Text input, textarea, `abc` before a filled or an empty password field: caret at the end | End, Right (Character) | 1 1 1 1 | 1 1 | **1 0** |
+| Text input, textarea: caret at the end | Down (Line) | -1 1 0 1 | 1 1 | 0 1 |
+| `abc` before a filled or an empty password field: caret at the end | Down (Line) | -1 1 0 1 | 1 1 | 0 0 |
+| Text input, one before the end | Left (Character) | -1 1 1 1 | 1 -1 | -1 -1 |
+| Text input, at the start | Home (Character) | -1 1 0 -1 | 0 -1 | -1 -1 |
+| The password field itself, caret at the end (no text shown) | End (Character) | 1 1 1 1 | 1 1 | 1 0 |
+| Notepad, end of the text | End, Right (Character) | 0 1 1 0 | 1 0 | 0 0 |
+| Notepad, end of the text | Ctrl+End, Down (Line) | -1 1 1 0 | 1 0 | 0 0 |
+
+What it shows:
+
+- ADR 0047 expected `unit-doc` 1 and `unit-at-doc-end` 0 0 in the browsers. The first holds, the second does not: it is 1 0 in all 16 End and Right keys at the end of a box. That is the ADR's stop condition, so the fix was not written.
+- At the end of a web box the caret itself starts after `D`'s end (`caret-doc` 1 1), not at it. The Character unit there also starts after `D`'s end, and it ends where `E` ends: `E` starts earlier (at `D`'s end, or before it) and the two share their end.
+- The Line unit at the end of a box overlaps `D` (`unit-doc` -1 1 0 1), so Down goes down ADR 0038's cut path and was never part of this bug. Before a password field the line reaches into that field; the cut and the range guard deal with it.
+- Notepad's Character unit at the end of the text starts exactly at `D`'s end (`unit-doc` 0), which `fit` keeps: "blank", as before.
+- The probe (not the app) printed the Character unit's text at the end of each box as a line break.

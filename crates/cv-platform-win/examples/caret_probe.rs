@@ -22,7 +22,10 @@
 //! A `[key]` line follows each press of a navigation key (arrows, Home, End, Page Up, Page Down,
 //! seen with `GetAsyncKeyState`; no other key is looked at): where the caret was at the press, at
 //! 100 ms (`HOLD`) and at 300 ms, whether it had moved by 100 ms and stayed put after, and the text
-//! ADR 0021's table would speak for that key, read at 100 ms.
+//! ADR 0021's table would speak for that key, read at 100 ms. The line ends with ADR 0047's
+//! numbers (B-019), -1, 0 or 1 and no text: how that unit lies to the element's `DocumentRange`
+//! (`fit unit-doc <s-e> <e-s> <s-s> <e-e>`), the caret's start to it (`caret-doc <s-s> <s-e>`), and
+//! the unit against the same unit taken at the document's end (`unit-at-doc-end <s-s> <e-e>`).
 //!
 //! The output holds the text of the fields you visit: use test text, and keep the log out of git.
 //!
@@ -659,6 +662,8 @@ mod probe {
         }
 
         struct Caret {
+            /// The Text pattern the caret came from, for its `DocumentRange`.
+            pattern: IUIAutomationTextPattern,
             range: IUIAutomationTextRange,
             method: &'static str,
             /// `isActive` from `GetCaretRange`; `None` on the `GetSelection` path.
@@ -719,6 +724,7 @@ mod probe {
                 let mut active = BOOL(0);
                 return match unsafe { pattern.GetCaretRange(&mut active) } {
                     Ok(range) => Ok(Caret {
+                        pattern: (*pattern).clone(),
                         range,
                         method: "GetCaretRange",
                         active: Some(active.as_bool()),
@@ -736,7 +742,7 @@ mod probe {
                 }
                 let range = unsafe { ranges.GetElement(0) }
                     .map_err(|e| format!("{} (TextPattern selection range)", describe(&e)))?;
-                return Ok(Caret { range, method: "GetSelection[0]", active: None });
+                return Ok(Caret { pattern, range, method: "GetSelection[0]", active: None });
             }
             Err("none (focused element has no text pattern)".into())
         }
@@ -757,6 +763,49 @@ mod probe {
             let text = unsafe { range.GetText(unit.cap() as i32 + 1) }
                 .map_err(|e| format!("{} (GetText)", describe(&e)))?;
             Ok(quote(&text.to_string(), unit.cap()))
+        }
+
+        /// How the key's unit at the caret (`R`) lies to the focused element's `DocumentRange`
+        /// (`D`), to the caret itself, and to the same unit taken at `D`'s end (`E`): ADR 0047's
+        /// measurement. Numbers only (-1 earlier, 0 same place, 1 later), `<s-e>` being `R`'s
+        /// start against the other range's end; no text is read, so it is printed for a
+        /// password field too.
+        fn fit_numbers(caret: &Caret, unit: Unit) -> String {
+            use TextPatternRangeEndpoint_End as END;
+            use TextPatternRangeEndpoint_Start as START;
+            let run = || -> windows::core::Result<String> {
+                let order = |a: &IUIAutomationTextRange, a_end, b: &IUIAutomationTextRange, b_end| {
+                    unsafe { a.CompareEndpoints(a_end, b, b_end) }.map(i32::signum)
+                };
+                let d = unsafe { caret.pattern.DocumentRange() }?;
+                let r = unsafe { caret.range.Clone() }?;
+                unsafe { r.MoveEndpointByRange(END, &r, START) }?;
+                unsafe { r.ExpandToEnclosingUnit(unit.uia()) }?;
+                let e = unsafe { d.Clone() }?;
+                unsafe { e.MoveEndpointByRange(START, &e, END) }?;
+                unsafe { e.ExpandToEnclosingUnit(unit.uia()) }?;
+                let c = &caret.range;
+                Ok(fit_line(
+                    [
+                        order(&r, START, &d, END)?,
+                        order(&r, END, &d, START)?,
+                        order(&r, START, &d, START)?,
+                        order(&r, END, &d, END)?,
+                    ],
+                    [order(c, START, &d, START)?, order(c, START, &d, END)?],
+                    [order(&r, START, &e, START)?, order(&r, END, &e, END)?],
+                ))
+            };
+            run().unwrap_or_else(|e| format!("fit error {}", describe(&e)))
+        }
+
+        /// The `fit` part of a `[key]` line, from the compares alone.
+        pub(super) fn fit_line(unit_doc: [i32; 4], caret_doc: [i32; 2], unit_at_doc_end: [i32; 2]) -> String {
+            let [se, es, ss, ee] = unit_doc;
+            format!(
+                "fit unit-doc {se} {es} {ss} {ee}  caret-doc {} {}  unit-at-doc-end {} {}",
+                caret_doc[0], caret_doc[1], unit_at_doc_end[0], unit_at_doc_end[1]
+            )
         }
 
         /// The block's text line: the element, the caret method, the three units (or why there
@@ -932,13 +981,16 @@ mod probe {
             let at = ms_since(pressed);
             let spoken = match unit {
                 None => "nothing (Shift: ADR 0021 speaks no selection)".to_string(),
-                Some(_) if !shown(focused.password) => withheld(focused.password).to_string(),
+                Some(unit) if !shown(focused.password) => {
+                    format!("{}  {}", withheld(focused.password), fit_numbers(&caret, unit))
+                }
                 Some(unit) => format!(
-                    "{} {}  ({}, {})",
+                    "{} {}  ({}, {})  {}",
                     unit.name(),
                     unit_text(&caret.range, unit).unwrap_or_else(|e| e),
                     element_about(&focused),
-                    caret_about(&caret)
+                    caret_about(&caret),
+                    fit_numbers(&caret, unit)
                 ),
             };
             (Ok(caret.range), at, spoken)
@@ -1031,6 +1083,14 @@ mod probe {
         #[cfg(test)]
         mod tests {
             use super::*;
+
+            #[test]
+            fn the_fit_line_holds_numbers_only() {
+                assert_eq!(
+                    fit_line([1, 1, 1, 1], [0, -1], [0, 0]),
+                    "fit unit-doc 1 1 1 1  caret-doc 0 -1  unit-at-doc-end 0 0"
+                );
+            }
 
             #[test]
             fn text_is_shown_only_when_is_password_is_false() {

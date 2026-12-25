@@ -78,3 +78,5 @@ What gets easier, what gets harder, what to revisit and when.
 - 0041 A voice that cannot be used (Accepted; supersedes in part 0012: a voice the engine will not take, and the no-voices note)
 - 0042 The launch line is not cut off by focus speech (Accepted; supersedes in part 0039: the line's kind, and 0013: the `Focus` row of the kind table)
 - 0043 A spoken line at every start (Accepted; supersedes in part 0039: only a first launch says a line)
+- 0047 "Blank" at the end of a web text box (Accepted; supersedes in part 0038: a unit that starts after the field's text ends is always `Outside`). 0044 to 0046 were deleted unmerged and are not reused.
+- 0048 "Blank" at the end of a web text box, from the measured numbers (Accepted; supersedes in part 0047: the test for "blank")

@@ -1,12 +1,35 @@
 # Next
 
 State: ready
-Item: B-019 At the end of a web text box the caret says nothing where it used to say "blank". One bug at a time from here (your decision, 2026-12-25).
-Branch: none for the next item. This branch (step/13.1b-voice-cannot-be-used) holds the four approved items 13.1a, B-008, 13.1c and 13.1b, and nothing else: merge it to master (its PR). integration/13-speech also holds B-019, B-018 and B-020, which are not approved.
-ADR: 0039, 0041, 0042, 0043 (Accepted, built and approved). 0044, 0045 and 0046 (Accepted) are on integration/13-speech with their fixes; 0044 has to be raised again (below).
-Last approved: 13.1a, 13.1c, 13.1b and B-008, by you in chat on 2026-12-25 ("I approve the bugs that are fixed"), after Claude's test run of integration/13-speech the same day.
+Item: B-020 A read key pressed the moment a new browser window shows is cut off by the browser's focus announcement. It needs a new ADR before a fix: /flow:adr B-020. One bug at a time (your decision, 2026-12-25). Chosen by Claude as the next open bug in docs/BUGS.md; B-018 also needs a new ADR, and 13.2 waits for the UIAccess build (6.3 to 6.5, on hold), 13.3 and 13.4 are yours.
+Branch: none
+ADR: none yet for B-020 (its earlier ADR 0046 was deleted unmerged on 2026-12-25; the number is not reused).
+Last approved: B-019, fix/B-019-blank-at-end-of-web-text-box (PR #170, not merged yet: /flow:merge 170), 2026-12-25. Before it: 13.1a, 13.1c, 13.1b and B-008, by you in chat on 2026-12-25, merged as PR #169.
 Stacking: off (your decision, 2026-12-25). It was on from 2026-12-24 on integration/13-speech.
 Integration branch: none
+
+Started fresh on 2026-12-25 (your decision): the unapproved work on B-019, B-018 and B-020, their ADRs 0044 to 0046 and the branch integration/13-speech were deleted, here and on GitHub. Where the notes below name them, they no longer exist; the numbers 0044 to 0046 are not reused. B-018 and B-020 each need a new ADR before a fix.
+
+Probe run of 2026-12-25 (plan approved in chat; run by Claude at your request with `scripts/verify`, self-test all PASS, 0 `timed out` lines; settings.json restored with the same hash). Numbers and table in docs/prototypes/caret-sources.md "The unit at the end of a web text box". Brave and Edge alike, End and Right at the end of a text input, a textarea and `abc` before a filled or empty password field, 16 of 16 keys: `fit unit-doc 1 1 1 1  caret-doc 1 1  unit-at-doc-end 1 0`. ADR 0047 needs `unit-at-doc-end 0 0`, so the fix was not written. Notepad: `unit-doc 0 1 1 0`, `unit-at-doc-end 0 0`, "blank" as before.
+
+B-019 was built on 2026-12-25 from ADR 0048 and approved the same day (docs/BUGS.md "Fixed", docs/STATUS.md "Works"). The Status lines of 0038 ("partly superseded by 0047 and 0048") and 0047 ("superseded in part by 0048") are still yours to change or ask for.
+
+## Verify
+
+## How B-019 got here
+
+Options seen:
+1. "Blank" when the unit starts after the field's end and ends where the unit at the field's end ends (the `1 0` measured; a pure `same_end`). Same 5 calls as 0047, no text fetched.
+2. "Blank" for any unit that starts after the field's end (0047's option 1, named there as next). No new calls; a caret truly outside the field's text would say "blank".
+3. Check that no text lies between the field's end and the unit (0047's option 3): fetches text, changes Invariant 9.
+4. Leave it silent.
+
+Resume:
+- On this branch: `docs: start B-019`, then the probe commit (`caret_probe`'s `[key]` line with the numbers, gate passed). No fix code. crates/cv-platform-win/src/focus/caret_text.rs is untouched.
+- ADR 0048 proposed on 2026-12-25 from those numbers and the code; nothing new was run. Accepted the same day. Next: /flow:step B-019 (the fix only: `at_end_unit` and the new path in `fit_to_document`; the probe is done).
+- The probe needs no further change; its run script is the untracked scripts/verify/t-probe-b019.ps1 (page: scripts/verify/pages/b019.html).
+- Not measured: XAML boxes, classic Edits, Word, the browser's and Explorer's address bars, Settings search.
+- Still open: the Status lines of 0038 ("partly superseded by 0047 and 0048") and 0047 ("superseded in part by 0048") are yours to change or ask for.
 
 ## Test run of 2026-12-25
 
