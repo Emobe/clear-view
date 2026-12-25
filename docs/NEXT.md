@@ -1,10 +1,10 @@
 # Next
 
-State: ready
-Item: B-022 Another window coming to the front while reading waits for a blank page can say "Nothing to read here" (minor). One bug at a time (your decision, 2026-12-25). Chosen by Claude as the first open bug in docs/BUGS.md; the others open are B-018, B-016, B-006, B-007 and B-012, none blocks. Its cause is a guess so far, and it was seen with simulated keys only. 13.2 waits for the UIAccess build (6.3 to 6.5, on hold), 13.3 and 13.4 are yours.
-Branch: none
-ADR: 0035 (Accepted; superseded in part by 0050) covers the wait B-022 is about.
-Last approved: B-021, fix/B-021-blank-page-wait (PR #172, not merged yet: /flow:merge 172), 2026-12-25, by your /flow:approve B-021 with no notes; ADR 0050 was accepted with the fix's plan the same day. 0028 and 0035 still need "partly superseded by 0049" on their Status lines, from you. Before it: B-020 (PR #171, merged), 2026-12-25.
+State: in-progress
+Item: B-022 Another window coming to the front while reading waits for a blank page can say "Nothing to read here" (minor). One bug at a time (your decision, 2026-12-25). The others open are B-018, B-016, B-006, B-007 and B-012, none blocks. 13.2 waits for the UIAccess build (6.3 to 6.5, on hold), 13.3 and 13.4 are yours.
+Branch: fix/B-022-window-change-during-wait
+ADR: 0035 (Accepted; superseded in part by 0050). The code did not follow its "What ends it" table; no ADR change.
+Last approved: B-021, fix/B-021-blank-page-wait (PR #172, merged), 2026-12-25, by your /flow:approve B-021 with no notes; ADR 0050 was accepted with the fix's plan the same day. 0028 and 0035 still need "partly superseded by 0049" on their Status lines, from you. Before it: B-020 (PR #171, merged), 2026-12-25.
 Stacking: off (your decision, 2026-12-25). It was on from 2026-12-24 on integration/13-speech.
 Integration branch: none
 
