@@ -1,9 +1,9 @@
 # Next
 
-State: blocked-on-adr
+State: in-progress
 Item: B-019 At the end of a web text box the caret says nothing where it used to say "blank". One bug at a time (your decision, 2026-12-25).
 Branch: fix/B-019-blank-at-end-of-web-text-box (new, cut from master on 2026-12-25)
-ADR: 0048 (Accepted by your /flow:approve 0048 on 2026-12-25, not built) "Blank" at the end of a web text box, from the measured numbers: as 0047, but "blank" when the unit at the caret ends where the unit at the field's end ends and does not start before it. Next: /flow:step B-019. 0047 (Accepted) stays for its probe; its test for "blank" (`same_unit`) is what 0048 replaces, after 0047's stop condition fired at the probe run of 2026-12-25.
+ADR: 0048 (Accepted by your /flow:approve 0048 on 2026-12-25; plan approved in chat on 2026-12-25, being built) "Blank" at the end of a web text box, from the measured numbers: as 0047, but "blank" when the unit at the caret ends where the unit at the field's end ends and does not start before it. 0047 (Accepted) stays for its probe; its test for "blank" (`same_unit`) is what 0048 replaces, after 0047's stop condition fired at the probe run of 2026-12-25.
 Last approved: 13.1a, 13.1c, 13.1b and B-008, by you in chat on 2026-12-25, merged as PR #169.
 Stacking: off (your decision, 2026-12-25). It was on from 2026-12-24 on integration/13-speech.
 Integration branch: none
