@@ -1,6 +1,6 @@
 # Next
 
-State: in-progress
+State: awaiting-approval
 Item: B-018 Pausing reading can send the view to the caret when the caret did not move (minor). One bug at a time (your decision, 2026-12-25). The others open are B-016, B-006, B-007 and B-012, none blocks. 13.2 waits for the UIAccess build (6.3 to 6.5, on hold), 13.3 and 13.4 are yours.
 Branch: fix/B-018-caret-did-not-move
 ADR: 0051 (Accepted 2026-12-25: a caret at the same place from another source is not a move, the first sighting) and 0052 (Accepted 2026-12-25: a caret off every monitor counts as no caret, the second sighting), written 2026-12-25 by /flow:adr B-018. Each fixes one sighting and they can be accepted apart; the fix builds both. Both change only cv-platform-win caret/ (tracker.rs, and for 0052 read.rs and mod.rs). 0033 (Accepted) is not changed. If 0052 is accepted, 0008 needs "partly superseded by 0052" on its Status line, from you.
@@ -17,6 +17,7 @@ B-019 was built on 2026-12-25 from ADR 0048 and approved the same day (docs/BUGS
 ## How B-018 got here
 
 - Plan approved in chat on 2026-12-25, with "don't verify yet without me asking". Cause, from the code: `Tracker::update` (caret/tracker.rs) compared rectangle, source and app, so a new source at the same place was a new `CaretMoved` (first sighting); `read_chain` (caret/read.rs) checked no rectangle against the monitors (second sighting). The fix is ADR 0051 and 0052 as written, in caret/tracker.rs, read.rs and mod.rs. No ADR change.
+- Built on 2026-12-25, gate passed (build, clippy 0 warnings, tests); the app was not run and the Verify list is not run yet (you asked to wait). `Tracker::update` compares rectangle, app and kind (focus rectangle or caret) and takes `on_a_monitor`; `read::on_a_monitor` asks `MonitorFromRect` with `MONITOR_DEFAULTTONULL`. New log line `[caret] off screen in <exe>`, once per foreground change. 8 of the new tests failed before the fix, all pass after. PR #174.
 
 ## How B-022 got here
 
@@ -48,6 +49,16 @@ Resume:
 - The build without speech is no longer built, run or listed (your decision, 2026-12-25). CLAUDE.md, the ADRs and the roadmap still ask for it until you change them.
 
 ## Verify
+
+B-018, magnifier on at 10x, `CV_TRACK_LOG=1`. Not run yet.
+
+1. The repro, 10 pauses: Notepad, read past the bottom of the window, scroll away with the wheel, wait until it has scrolled back, pause with Ctrl+Alt+Shift+R. The view never leaves the words for a caret that did not move, and no `[caret] published` line repeats the rectangle before it.
+2. A step that scrolls Notepad, then Ctrl within 0.1 s, 5 times: the view stays on the last word; the log has `[caret] off screen in Notepad.exe` or no new caret.
+3. Scroll Notepad with the wheel until the caret is out of view: the view stays. Type a letter: the view goes to the caret when it is back.
+4. Typing and arrow keys in Notepad, Brave, Explorer's address bar and Windows Terminal, on a second monitor too if one is connected: the caret is followed as before, and there is no `off screen` line.
+5. Speech off: checks 3 and 4 give the same result, and typing in Notepad gives the same `[track]` lines as on master.
+
+Stop conditions: for 0051, the jump still happens with two `published` rectangles that differ by a pixel or in size; for 0052, an `off screen` line for a caret that can be seen.
 
 ## How B-020 got here
 
