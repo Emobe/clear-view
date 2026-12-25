@@ -1,6 +1,6 @@
 # 0047: "Blank" at the end of a web text box
 
-Status: Proposed
+Status: Accepted
 Date: 2026-12-25
 Item: B-019 (docs/BUGS.md)
 Supersedes: in part 0038 (step 3: a unit that starts after the field's text ends is always `Outside` and silent)
