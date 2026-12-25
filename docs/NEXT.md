@@ -1,10 +1,10 @@
 # Next
 
-State: ready
-Item: B-020 A read key pressed the moment a new browser window shows is cut off by the browser's focus announcement. It needs a new ADR before a fix: /flow:adr B-020. One bug at a time (your decision, 2026-12-25). Chosen by Claude as the next open bug in docs/BUGS.md; B-018 also needs a new ADR, and 13.2 waits for the UIAccess build (6.3 to 6.5, on hold), 13.3 and 13.4 are yours.
-Branch: none
-ADR: none yet for B-020 (its earlier ADR 0046 was deleted unmerged on 2026-12-25; the number is not reused).
-Last approved: B-019, fix/B-019-blank-at-end-of-web-text-box (PR #170, not merged yet: /flow:merge 170), 2026-12-25. Before it: 13.1a, 13.1c, 13.1b and B-008, by you in chat on 2026-12-25, merged as PR #169.
+State: blocked-on-adr
+Item: B-020 A read key pressed the moment a new browser window shows is cut off by the browser's focus announcement. One bug at a time (your decision, 2026-12-25). B-018 also needs a new ADR, and 13.2 waits for the UIAccess build (6.3 to 6.5, on hold), 13.3 and 13.4 are yours.
+Branch: fix/B-020-read-key-cut-by-focus
+ADR: 0049 (Proposed on 2026-12-25, from the code, B-020's run and the test run of the deleted ADR 0046; nothing new was run). Review it, then /flow:approve 0049, or set Status: Rejected yourself. If accepted: /flow:step B-020, and 0028 and 0035 need "partly superseded by 0049" on their Status lines, which are yours. It is ADR 0046's idea with a strict resume: reading goes on by itself only when the focus still leads to the same document; otherwise it stays paused and says nothing. Least sure: whether Brave's page is still the same element after its announcement (0049's second stop condition).
+Last approved: B-019, fix/B-019-blank-at-end-of-web-text-box (PR #170, merged), 2026-12-25. Before it: 13.1a, 13.1c, 13.1b and B-008, by you in chat on 2026-12-25, merged as PR #169.
 Stacking: off (your decision, 2026-12-25). It was on from 2026-12-24 on integration/13-speech.
 Integration branch: none
 

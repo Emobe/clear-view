@@ -80,3 +80,4 @@ What gets easier, what gets harder, what to revisit and when.
 - 0043 A spoken line at every start (Accepted; supersedes in part 0039: only a first launch says a line)
 - 0047 "Blank" at the end of a web text box (Accepted; supersedes in part 0038: a unit that starts after the field's text ends is always `Outside`). 0044 to 0046 were deleted unmerged and are not reused.
 - 0048 "Blank" at the end of a web text box, from the measured numbers (Accepted; supersedes in part 0047: the test for "blank")
+- 0049 Reading goes on after a focus announcement that comes just after the read key (Proposed; supersedes in part 0028: a focus announcement pauses reading, for the first 2 s after the key; and 0035's consequence about that announcement)
