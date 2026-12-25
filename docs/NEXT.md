@@ -44,6 +44,14 @@ Resume:
 
 ## Verify
 
+B-022, speech on, `CV_READ_LOG=1`:
+
+1. Edge on `about:blank`, click in the page, Ctrl+Alt+Shift+R, then Alt+Tab to another window within a second. Nothing is said; the log has `[read] not ready (empty document)` then `[read] wait cancelled: window`, and no `[read] note Nothing`. 6 times, then the same in Brave. (`scripts/verify/t-b021-switch.ps1` does this with simulated keys: before the fix Edge said it 2 of 6.)
+2. The same page, R, and wait without switching: "Nothing to read here" after 2 s (`gave up`).
+3. A page that gets its text late (`scripts/verify/pages/b021-late.html`), R: it is read with one press (`ready after N tries`).
+4. During the wait: Ctrl cancels silently; R again starts a fresh wait.
+5. Speech off: R does nothing, and the magnifier behaves as before.
+
 ## How B-020 got here
 
 - Built on 2026-12-25 from ADR 0049, gate passed, with `cargo build -p app --no-default-features`; the app was not run, so the fix is not seen in a browser. cv-core: `ReadProgress::CutOffByFocus` (events), reported by the `Focus` arm of `push_batch` through `close_session_as` (speech), `Session::progress` takes it as `CutOff`, `Session::paused_place` (reading). cv-platform-win `reading/`: `resumes_after_focus`, `NotResumed`, `resume_line` (map.rs), `Open.resumed_after_focus`, `after_focus`, `resume_after_focus` (mod.rs). cv-tts unchanged. CLAUDE.md names it; that takes effect in a new session.
