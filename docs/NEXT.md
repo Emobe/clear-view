@@ -1,10 +1,10 @@
 # Next
 
-State: ready
-Item: B-018 Pausing reading can send the view to the caret when the caret did not move (minor). One bug at a time (your decision, 2026-12-25). Chosen by Claude as the first open bug in docs/BUGS.md; the others open are B-016, B-006, B-007 and B-012, none blocks. It needs a new ADR before a fix (ADR 0033 covers the area; the earlier ADR for it was deleted unapproved). 13.2 waits for the UIAccess build (6.3 to 6.5, on hold), 13.3 and 13.4 are yours.
-Branch: none
-ADR: none yet for B-018; 0033 (Accepted) covers caret events while following.
-Last approved: B-022, fix/B-022-window-change-during-wait (PR #173, not merged yet: /flow:merge 173), 2026-12-25, by your /flow:approve B-022 with no notes; no ADR change. 0028 and 0035 still need "partly superseded by 0049" on their Status lines, from you. Before it: B-021 (PR #172, merged), 2026-12-25.
+State: blocked-on-adr
+Item: B-018 Pausing reading can send the view to the caret when the caret did not move (minor). One bug at a time (your decision, 2026-12-25). The others open are B-016, B-006, B-007 and B-012, none blocks. 13.2 waits for the UIAccess build (6.3 to 6.5, on hold), 13.3 and 13.4 are yours.
+Branch: fix/B-018-caret-did-not-move
+ADR: 0051 (Proposed: a caret at the same place from another source is not a move, the first sighting) and 0052 (Proposed: a caret off every monitor counts as no caret, the second sighting), written 2026-12-25 by /flow:adr B-018. Each fixes one sighting and they can be accepted apart; the fix builds whichever are Accepted. Both change only cv-platform-win caret/ (tracker.rs, and for 0052 read.rs and mod.rs). 0033 (Accepted) is not changed. If 0052 is accepted, 0008 needs "partly superseded by 0052" on its Status line, from you.
+Last approved: B-022, fix/B-022-window-change-during-wait (PR #173, merged), 2026-12-25, by your /flow:approve B-022 with no notes; no ADR change. 0028 and 0035 still need "partly superseded by 0049" on their Status lines, from you. Before it: B-021 (PR #172, merged), 2026-12-25.
 Stacking: off (your decision, 2026-12-25). It was on from 2026-12-24 on integration/13-speech.
 Integration branch: none
 
