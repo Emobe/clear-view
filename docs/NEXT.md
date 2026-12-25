@@ -1,10 +1,10 @@
 # Next
 
-State: awaiting-approval
-Item: B-021 A blank browser page says "Nothing to read here" at once, not after 2 s. One bug at a time (your decision, 2026-12-25). B-018 needs a new ADR, and 13.2 waits for the UIAccess build (6.3 to 6.5, on hold), 13.3 and 13.4 are yours.
-Branch: fix/B-021-blank-page-wait
-ADR: 0050 (Accepted with the fix, by your approval of the /flow:fix plan in chat, 2026-12-25): a browser Document whose range compare fails with `UIA_E_ELEMENTNOTAVAILABLE` counts as empty and is waited for. It supersedes in part 0035, which stands otherwise.
-Last approved: B-020, fix/B-020-read-key-cut-by-focus (PR #171, merged), 2026-12-25, by your /flow:approve B-020 with no notes; ADR 0049 accepted the same day. 0028 and 0035 still need "partly superseded by 0049" on their Status lines, from you. Before it: B-019 (PR #170, merged), 2026-12-25.
+State: ready
+Item: B-022 Another window coming to the front while reading waits for a blank page can say "Nothing to read here" (minor). One bug at a time (your decision, 2026-12-25). Chosen by Claude as the first open bug in docs/BUGS.md; the others open are B-018, B-016, B-006, B-007 and B-012, none blocks. Its cause is a guess so far, and it was seen with simulated keys only. 13.2 waits for the UIAccess build (6.3 to 6.5, on hold), 13.3 and 13.4 are yours.
+Branch: none
+ADR: 0035 (Accepted; superseded in part by 0050) covers the wait B-022 is about.
+Last approved: B-021, fix/B-021-blank-page-wait (PR #172, not merged yet: /flow:merge 172), 2026-12-25, by your /flow:approve B-021 with no notes; ADR 0050 was accepted with the fix's plan the same day. 0028 and 0035 still need "partly superseded by 0049" on their Status lines, from you. Before it: B-020 (PR #171, merged), 2026-12-25.
 Stacking: off (your decision, 2026-12-25). It was on from 2026-12-24 on integration/13-speech.
 Integration branch: none
 
@@ -30,29 +30,10 @@ Built on 2026-12-25 from ADR 0050, gate passed, with `cargo build -p app --no-de
 Resume:
 - The probe's run script is the untracked scripts/verify/t-probe-b021.ps1 (pages: scripts/verify/pages/b021-empty.html and b021-late.html).
 - Not measured: the app itself on these pages, a page blank for under a second, Chrome, whether the same failed compare shows for a document that is gone for another reason.
-- docs/BUGS.md's B-021 entry does not name the cause yet; it has mixed line endings and was left alone.
-- After `cargo build -p app --no-default-features` the exe in target\debug is the build without speech: run `cargo build` again before `scripts/verify`.
+- Approved on 2026-12-25; what the Verify run showed is in docs/STATUS.md "Works", and B-022 came out of it. The test scripts (`t-b021.ps1`, `t-b021-switch.ps1`, `t-probe-b021.ps1`, three `pages/b021-*.html`) are untracked in scripts/verify.
+- The build without speech is no longer built, run or listed (your decision, 2026-12-25). CLAUDE.md, the ADRs and the roadmap still ask for it until you change them.
 
 ## Verify
-
-B-021 (branch fix/B-021-blank-page-wait, ADR 0050). Run with `CV_READ_LOG=1`, speech on.
-
-1. Brave on `about:blank`, click in the page, Ctrl+Alt+Shift+R. The log has `[read] not ready (empty document)`, then `[read] gave up after N tries` at about 2000 ms, then "Nothing to read here". The same in Edge.
-2. During those 2 s: Ctrl gives `[read] wait cancelled: silence` and nothing is said; Alt+Tab gives `wait cancelled: window` and nothing is said; R again starts a fresh 2 s.
-3. scripts/verify/pages/b021-late.html with its delay changed from 7000 to 1000, R while the page is still blank: `not ready (empty document)`, then `ready after N tries`, and the text is read.
-4. A step key (Ctrl+Alt+Shift+Right) on the blank page: the same wait, then "Nothing to read here".
-5. A normal web page and Notepad read at once as before, with no `not ready` line. A page with the focus in a password field says "Password field" at once.
-6. Speech off: R on the blank page gives no `[read]` line; Z, Up and Down work as before.
-
-**Run by Claude at your request on 2026-12-25** with `scripts/verify` (debug build, fullscreen 10x, Brave and Edge with a new process and profile for each page; self-test passed earlier the same day, 0 `timed out` lines; judged from the log, speech not heard; settings.json restored with the same hash, exit code 0 and the cursor shown every time).
-- 1 passes: Edge `not ready (empty document)`, `gave up after 19 tries, 2006 ms`, "Nothing to read here". Brave's first press found the focus still on the Pane (`not ready (pane)`, gave up at 2006 ms); its later presses logged `not ready (empty document)`.
-- 2: Ctrl cancels silently in both (`wait cancelled: silence`); R again cancels and starts a fresh wait that gives up at about 2000 ms. Another window to the front: Brave 6 of 6 `wait cancelled: window`; **Edge 2 of 6 said "Nothing to read here" instead** (4 of 6 cancelled). Recorded as B-022 (minor); it is the wait's own rule from ADR 0035, not this fix.
-- 3 passes, with scripts/verify/pages/b021-click.html in place of the changed late page (blank until 1.5 s after a click): both browsers `not ready (empty document)`, `ready after 9 tries, 872 ms`, then both sentences and "End of text".
-- 4 passes: the step key waits and gives up at about 2000 ms in both.
-- 5 passes: a normal page and Notepad start a session with no `not ready` line; the focused password field says "Password field".
-- 6 passes: no `[read]` or `[tts] speak` line for R or a step on the blank page, Z hid and showed the overlay, zoom 10 was 11 after Up, Up, Down.
-- Not tried: Chrome, a real keyboard, a page blank for under a second without a click. The test scripts (`t-b021.ps1`, `t-b021-switch.ps1`, `t-probe-b021.ps1`, three `pages/b021-*.html`) are untracked in scripts/verify.
-- The build without speech is no longer built, run or listed (your decision, 2026-12-25). CLAUDE.md, the ADRs and the roadmap still ask for it until you change them.
 
 ## How B-020 got here
 

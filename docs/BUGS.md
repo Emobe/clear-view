@@ -12,14 +12,6 @@ Area: cv-platform-win `reading/mod.rs` (`try_again`, `wait`; ADR 0035 "What ends
 Repro: Edge on about:blank, click in the page, speech on, Ctrl+Alt+Shift+R, then bring another window to the front about 0.7 s later. ADR 0035 says the wait is cancelled and nothing is said. Seen with `scripts/verify` (simulated keys, the window brought forward by `SetForegroundWindow`): Edge 2 of 6 logged `[read] not ready (empty document)` then `[read] note Nothing`, with no `wait cancelled: window`; the other 4 and Brave 6 of 6 were cancelled silently.
 Notes: Probably a try that ran while the browser was still the foreground window but its focus had already left the document, so `find` answered `Nothing`, which ADR 0035 says ends the wait and is said. Not checked with a real Alt+Tab. Before B-021's fix a blank page never waited, so this could only show while a Pane was waited for.
 
-### B-021 A blank browser page says "Nothing to read here" at once, not after 2 s
-
-Found: 2026-12-24, during the full test of integration/reading (12.6a)
-Severity: minor
-Area: cv-platform-win `reading/read.rs` (`is_empty`, `page_start`), `reading/map.rs` (`not_ready`, ADR 0035)
-Repro: Brave or Edge on about:blank, speech on, Ctrl+Alt+Shift+R. "Nothing to read here" is said at once; the log says `page start: scrolled -1%, none` and no `not ready` line. ADR 0035 and 12.6a's Verify point 4 expect an empty document to be waited for up to 2 s, with Ctrl or another window cancelling the wait.
-Notes: The document is not counted as empty here, so the wait never starts and its cancelling could not be tested. The answer given is the right one for a page that stays blank; what is lost is the wait for a page that is blank only for a moment. Not tried: a page that fills in after a second.
-
 ### B-018 Pausing reading can send the view to the caret when the caret did not move
 
 Found: 2026-12-22, during 12.4b
@@ -61,6 +53,17 @@ Repro: a WinForms window (pwsh 7, `System.Windows.Forms.TextBox`, multiline) wit
 Notes: Cause unknown. In the second run a separate UI Automation client had already read the word at that point three times, so a slow first read does not explain it. The reader thread read the same text box in about 4 ms per chunk. Seen only in Claude's test window; no real program has shown it. Not checked on master, but B-010 changes only cv-tts.
 
 ## Fixed
+
+### B-021 A blank browser page says "Nothing to read here" at once, not after 2 s
+
+Found: 2026-12-24, during the full test of integration/reading (12.6a)
+Fixed: 2026-12-25, on fix/B-021-blank-page-wait (ADR 0050, PR #172). Approved by your /flow:approve B-021 on 2026-12-25, with no notes.
+Severity: minor
+Area: cv-platform-win `reading/read.rs` (`is_empty`, `page_start`), `reading/map.rs` (`not_ready`, ADR 0035)
+Repro: Brave or Edge on about:blank, speech on, Ctrl+Alt+Shift+R. "Nothing to read here" is said at once; the log says `page start: scrolled -1%, none` and no `not ready` line. ADR 0035 and 12.6a's Verify point 4 expect an empty document to be waited for up to 2 s, with Ctrl or another window cancelling the wait.
+Notes: The document is not counted as empty here, so the wait never starts and its cancelling could not be tested. The answer given is the right one for a page that stays blank; what is lost is the wait for a page that is blank only for a moment. Not tried: a page that fills in after a second.
+
+Note (2026-12-25, the fix): on a blank page the compare of the document range's own ends fails with `0x80040201` (`UIA_E_ELEMENTNOTAVAILABLE`), 20 of 20 presses in Brave and Edge, and never gives 0, so `is_empty` took the document for one with text and the next failed call was said at once (docs/prototypes/reading.md "A blank web page"). By ADR 0050 that failure now counts as an empty document (`map::document_empty`), so the wait runs. B-022 was found in the test of it.
 
 ### B-020 A read key pressed the moment a new browser window shows is cut off by the browser's focus announcement
 
