@@ -1,9 +1,9 @@
 # Next
 
-State: blocked-on-adr
+State: in-progress
 Item: B-021 A blank browser page says "Nothing to read here" at once, not after 2 s. One bug at a time (your decision, 2026-12-25). B-018 needs a new ADR, and 13.2 waits for the UIAccess build (6.3 to 6.5, on hold), 13.3 and 13.4 are yours.
 Branch: fix/B-021-blank-page-wait
-ADR: none yet for the fix. 0035 (Accepted) defines an empty document as one whose range compares 0, which never happens on a blank page. Decision needed: whether a browser Document whose range cannot be compared (`UIA_E_ELEMENTNOTAVAILABLE`, no timeout) counts as a page that is not ready, and is waited for.
+ADR: 0050 (Accepted with the fix, by your approval of the /flow:fix plan in chat, 2026-12-25): a browser Document whose range compare fails with `UIA_E_ELEMENTNOTAVAILABLE` counts as empty and is waited for. It supersedes in part 0035, which stands otherwise.
 Last approved: B-020, fix/B-020-read-key-cut-by-focus (PR #171, merged), 2026-12-25, by your /flow:approve B-020 with no notes; ADR 0049 accepted the same day. 0028 and 0035 still need "partly superseded by 0049" on their Status lines, from you. Before it: B-019 (PR #170, merged), 2026-12-25.
 Stacking: off (your decision, 2026-12-25). It was on from 2026-12-24 on integration/13-speech.
 Integration branch: none
