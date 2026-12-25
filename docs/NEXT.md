@@ -1,10 +1,10 @@
 # Next
 
-State: awaiting-approval
-Item: B-022 Another window coming to the front while reading waits for a blank page can say "Nothing to read here" (minor). One bug at a time (your decision, 2026-12-25). The others open are B-018, B-016, B-006, B-007 and B-012, none blocks. 13.2 waits for the UIAccess build (6.3 to 6.5, on hold), 13.3 and 13.4 are yours.
-Branch: fix/B-022-window-change-during-wait
-ADR: 0035 (Accepted; superseded in part by 0050). The code did not follow its "What ends it" table; no ADR change.
-Last approved: B-021, fix/B-021-blank-page-wait (PR #172, merged), 2026-12-25, by your /flow:approve B-021 with no notes; ADR 0050 was accepted with the fix's plan the same day. 0028 and 0035 still need "partly superseded by 0049" on their Status lines, from you. Before it: B-020 (PR #171, merged), 2026-12-25.
+State: ready
+Item: B-018 Pausing reading can send the view to the caret when the caret did not move (minor). One bug at a time (your decision, 2026-12-25). Chosen by Claude as the first open bug in docs/BUGS.md; the others open are B-016, B-006, B-007 and B-012, none blocks. It needs a new ADR before a fix (ADR 0033 covers the area; the earlier ADR for it was deleted unapproved). 13.2 waits for the UIAccess build (6.3 to 6.5, on hold), 13.3 and 13.4 are yours.
+Branch: none
+ADR: none yet for B-018; 0033 (Accepted) covers caret events while following.
+Last approved: B-022, fix/B-022-window-change-during-wait (PR #173, not merged yet: /flow:merge 173), 2026-12-25, by your /flow:approve B-022 with no notes; no ADR change. 0028 and 0035 still need "partly superseded by 0049" on their Status lines, from you. Before it: B-021 (PR #172, merged), 2026-12-25.
 Stacking: off (your decision, 2026-12-25). It was on from 2026-12-24 on integration/13-speech.
 Integration branch: none
 
@@ -18,7 +18,7 @@ B-019 was built on 2026-12-25 from ADR 0048 and approved the same day (docs/BUGS
 
 - Plan approved in chat on 2026-12-25. Cause, from the code and the log: `try_again` (reading/mod.rs) compared the foreground window only before `find_in`, whose search starts from the system's focused element and takes 15 to 46 ms; an answer found while another window came forward was said or started without a second look. Which of the three ways to `Nothing` it was (no focused element, no document from it, a call that failed without timing out) is not proven; all three went out the same way.
 - Fix: the foreground window is read again after the search (`map::answer_stands`, two tests); if it is not the waited window the answer is dropped, whatever it is, with `[read] wait cancelled: window`. The code now follows ADR 0035 "What ends it"; no ADR change.
-- Built on 2026-12-25, gate passed.
+- Built on 2026-12-25, gate passed. Approved on 2026-12-25; the Verify run is in docs/STATUS.md "Works".
 - Verify list run by Claude on 2026-12-25 at your request, with `scripts/verify` (self-test all PASS; untracked `t-b022.ps1` and `t-b022-more.ps1`; debug build, simulated keys, Notepad brought forward by `SetForegroundWindow` 0.7 s after the key; 0 `timed out` lines; settings.json restored with the same hash). Step 1: Edge 18 of 18 and Brave 6 of 6 logged `wait cancelled: window` and no note (before the fix Edge said it 2 of 6). Step 2: `gave up after 19 tries`, then `note Nothing`, both browsers. Step 3 (`pages/b021-click.html`): `ready after 9 tries`, read to `note End`, both. Step 4: Ctrl gave `wait cancelled: silence`; R again a fresh wait, both. Step 5, speech off: no `[read]` or `[tts] speak` line, Z hides and shows the overlay, exit 0 with the cursor shown. Not judged: speech was not heard, and a real Alt+Tab was not tried.
 - Left alone: the first search at the key press has the same gap; a window that changes after the second check can still slip through.
 - If it still shows: the focus leaves the document while the browser is still in front. That needs a decision (for example one more try before "Nothing to read here"), so a new plan with an ADR.
@@ -44,14 +44,6 @@ Resume:
 - The build without speech is no longer built, run or listed (your decision, 2026-12-25). CLAUDE.md, the ADRs and the roadmap still ask for it until you change them.
 
 ## Verify
-
-B-022, speech on, `CV_READ_LOG=1`:
-
-1. Edge on `about:blank`, click in the page, Ctrl+Alt+Shift+R, then Alt+Tab to another window within a second. Nothing is said; the log has `[read] not ready (empty document)` then `[read] wait cancelled: window`, and no `[read] note Nothing`. 6 times, then the same in Brave. (`scripts/verify/t-b021-switch.ps1` does this with simulated keys: before the fix Edge said it 2 of 6.)
-2. The same page, R, and wait without switching: "Nothing to read here" after 2 s (`gave up`).
-3. A page that gets its text late (`scripts/verify/pages/b021-late.html`), R: it is read with one press (`ready after N tries`).
-4. During the wait: Ctrl cancels silently; R again starts a fresh wait.
-5. Speech off: R does nothing, and the magnifier behaves as before.
 
 ## How B-020 got here
 

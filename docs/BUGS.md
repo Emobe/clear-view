@@ -4,14 +4,6 @@ Recorded with /flow:bug, or by /flow:step when found outside the item being buil
 
 ## Open
 
-### B-022 Another window coming to the front while reading waits for a blank page can say "Nothing to read here"
-
-Found: 2026-12-25, during B-021
-Severity: minor
-Area: cv-platform-win `reading/mod.rs` (`try_again`, `wait`; ADR 0035 "What ends it")
-Repro: Edge on about:blank, click in the page, speech on, Ctrl+Alt+Shift+R, then bring another window to the front about 0.7 s later. ADR 0035 says the wait is cancelled and nothing is said. Seen with `scripts/verify` (simulated keys, the window brought forward by `SetForegroundWindow`): Edge 2 of 6 logged `[read] not ready (empty document)` then `[read] note Nothing`, with no `wait cancelled: window`; the other 4 and Brave 6 of 6 were cancelled silently.
-Notes: Probably a try that ran while the browser was still the foreground window but its focus had already left the document, so `find` answered `Nothing`, which ADR 0035 says ends the wait and is said. Not checked with a real Alt+Tab. Before B-021's fix a blank page never waited, so this could only show while a Pane was waited for.
-
 ### B-018 Pausing reading can send the view to the caret when the caret did not move
 
 Found: 2026-12-22, during 12.4b
@@ -53,6 +45,17 @@ Repro: a WinForms window (pwsh 7, `System.Windows.Forms.TextBox`, multiline) wit
 Notes: Cause unknown. In the second run a separate UI Automation client had already read the word at that point three times, so a slow first read does not explain it. The reader thread read the same text box in about 4 ms per chunk. Seen only in Claude's test window; no real program has shown it. Not checked on master, but B-010 changes only cv-tts.
 
 ## Fixed
+
+### B-022 Another window coming to the front while reading waits for a blank page can say "Nothing to read here"
+
+Found: 2026-12-25, during B-021
+Fixed: 2026-12-25, on fix/B-022-window-change-during-wait (PR #173; no ADR change, the code now follows ADR 0035). Approved by your /flow:approve B-022 on 2026-12-25, with no notes.
+Severity: minor
+Area: cv-platform-win `reading/mod.rs` (`try_again`, `wait`; ADR 0035 "What ends it")
+Repro: Edge on about:blank, click in the page, speech on, Ctrl+Alt+Shift+R, then bring another window to the front about 0.7 s later. ADR 0035 says the wait is cancelled and nothing is said. Seen with `scripts/verify` (simulated keys, the window brought forward by `SetForegroundWindow`): Edge 2 of 6 logged `[read] not ready (empty document)` then `[read] note Nothing`, with no `wait cancelled: window`; the other 4 and Brave 6 of 6 were cancelled silently.
+Notes: Probably a try that ran while the browser was still the foreground window but its focus had already left the document, so `find` answered `Nothing`, which ADR 0035 says ends the wait and is said. Not checked with a real Alt+Tab. Before B-021's fix a blank page never waited, so this could only show while a Pane was waited for.
+
+Note (2026-12-25, the fix): `try_again` compared the foreground window only before the search for the page. The search starts from the system's focused element and takes 15 to 46 ms, so a window that came forward meanwhile could answer it, and that answer was said. The window is now read again after the search (`map::answer_stands`), and an answer found while it changed is dropped with `wait cancelled: window`. Which of the three ways to `Nothing` it was is not proven. Left alone: the first search at the key press has the same gap.
 
 ### B-021 A blank browser page says "Nothing to read here" at once, not after 2 s
 
