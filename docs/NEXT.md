@@ -1,10 +1,10 @@
 # Next
 
-State: ready
-Item: B-016 Reading may tell a filled password field from an empty one (normal). One bug at a time (your decision, 2026-12-25). Chosen by Claude as the first open bug in docs/BUGS.md; the others open are B-006, B-007 and B-012, none blocks. Its repro has never been tried, so start by finding out what an empty field gives in Brave; if the two sound different, a fix that changes what reading says needs a new ADR first. 13.2 waits for the UIAccess build (6.3 to 6.5, on hold), 13.3 and 13.4 are yours.
-Branch: none
-ADR: none yet for B-016; 0028, 0029 and 0031 (Accepted) cover the area.
-Last approved: B-018, fix/B-018-caret-did-not-move (PR #174, not merged yet: /flow:merge 174), 2026-12-26, by your /flow:approve B-018 with no notes; ADR 0051 and 0052 were accepted on 2026-12-25. 0008 needs "partly superseded by 0052" on its Status line, and 0028 and 0035 still need "partly superseded by 0049", all from you. Before it: B-022 (PR #173, merged), 2026-12-25.
+State: in-progress
+Item: B-016 Reading may tell a filled password field from an empty one (normal). One bug at a time (your decision, 2026-12-25). Open after it: B-006, B-007 and B-012, none blocks. 13.2 waits for the UIAccess build (6.3 to 6.5, on hold), 13.3 and 13.4 are yours.
+Branch: fix/B-016-password-field-filled-or-empty
+ADR: 0053 (Accepted with the plan for B-016, 2026-12-26)
+Last approved: B-018, fix/B-018-caret-did-not-move (PR #174, merged), 2026-12-26, by your /flow:approve B-018 with no notes; ADR 0051 and 0052 were accepted on 2026-12-25. 0008 needs "partly superseded by 0052" on its Status line, and 0028 and 0035 still need "partly superseded by 0049", all from you. Before it: B-022 (PR #173, merged), 2026-12-25.
 Stacking: off (your decision, 2026-12-25). It was on from 2026-12-24 on integration/13-speech.
 Integration branch: none
 
