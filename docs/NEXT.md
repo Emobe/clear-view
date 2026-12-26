@@ -16,7 +16,7 @@ B-019 was built on 2026-12-25 from ADR 0048 and approved the same day (docs/BUGS
 
 ## Verify B-016
 
-Not run yet: the owner asked to wait (2026-12-26). Brave and Edge, speech on, `CV_READ_LOG=1`, a page with text before and after each field.
+Run by Claude on 2026-12-26 at the owner's request; results below the list. Brave and Edge, speech on, `CV_READ_LOG=1`, a page with text before and after each field.
 
 1. A filled and an empty password field with `aria-label`, stepped by word, both ways: the same speech, no "Part not read".
 2. The same with `<label>`, a placeholder, no label, and two fields in a row: filled and empty sound the same.
@@ -27,6 +27,15 @@ Not run yet: the owner asked to wait (2026-12-26). Brave and Edge, speech on, `C
 7. Speech off: the magnifier behaves as before.
 
 If 3 or 4 differs, the bug is wider than this fix: raise ADR 0053 again.
+
+**Result: steps pass, reading with R fails one case, so B-016 is only partly fixed.** Debug builds, new browser profiles, simulated keys, judged from the log (speech not heard); self-test all PASS, 0 `timed out` lines, settings.json restored with the same hash. Master was built beside it as the comparison.
+
+- The bug is real: on master, in Brave and Edge, by word, a filled `aria-label` field says "Part not read" and an empty one nothing. In a row of four one-character boxes with `aria-label` the number of "Part not read" was the number of filled boxes (0, 2, 4; Brave).
+- 1, 2, 4, 5: with the fix, filled and empty (and part filled) give the same steps in all four units, both ways, in both browsers. The filled case at the end of the page says "End of text" like the empty one.
+- **3 fails for R:** a password field with an `aria-label` that is a paragraph of its own. Empty: "Part not read", then reading stops, nothing after the field is read and there is no "End of text". Filled: reads on to the end. Same in Brave and Edge, and on master, so it is older than this fix. With no label or a placeholder both read on. Log: `chunk by line: REFUSED`, `the chunk by next line did not advance`, `ended`. Likely cause (not proven): `map::next_line` takes "next line" because its end compares as after the position, but the place it gives for the next chunk is not after it, so "rest" is never tried. A leftover of B-017.
+- 6: Notepad and a fixed copy of the Wikipedia article (`action=render`): the same 35 and 50 steps on both builds. The live article differed between two loads, so it was not used.
+- 7: speech off: no `[read]` or `[tts] speak` line, Z hides and shows the overlay, exit 0, cursor shown.
+- Scripts (untracked): scripts/verify/`t-b016.ps1`, `t-b016-read.ps1`, `t-b016-same.ps1`, `pages/b016.html`. `t-b016-read.ps1` shows the failing case in about a minute.
 
 ## How B-016 got here
 
