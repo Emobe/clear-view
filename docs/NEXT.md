@@ -1,6 +1,6 @@
 # Next
 
-State: in-progress
+State: awaiting-approval
 Item: B-016 Reading may tell a filled password field from an empty one (normal). One bug at a time (your decision, 2026-12-25). Open after it: B-006, B-007 and B-012, none blocks. 13.2 waits for the UIAccess build (6.3 to 6.5, on hold), 13.3 and 13.4 are yours.
 Branch: fix/B-016-password-field-filled-or-empty
 ADR: 0053 (Accepted with the plan for B-016, 2026-12-26)
@@ -13,6 +13,26 @@ Started fresh on 2026-12-25 (your decision): the unapproved work on B-019, B-018
 Probe run of 2026-12-25 (plan approved in chat; run by Claude at your request with `scripts/verify`, self-test all PASS, 0 `timed out` lines; settings.json restored with the same hash). Numbers and table in docs/prototypes/caret-sources.md "The unit at the end of a web text box". Brave and Edge alike, End and Right at the end of a text input, a textarea and `abc` before a filled or empty password field, 16 of 16 keys: `fit unit-doc 1 1 1 1  caret-doc 1 1  unit-at-doc-end 1 0`. ADR 0047 needs `unit-at-doc-end 0 0`, so the fix was not written. Notepad: `unit-doc 0 1 1 0`, `unit-at-doc-end 0 0`, "blank" as before.
 
 B-019 was built on 2026-12-25 from ADR 0048 and approved the same day (docs/BUGS.md "Fixed", docs/STATUS.md "Works"). The Status lines of 0038 ("partly superseded by 0047 and 0048") and 0047 ("superseded in part by 0048") are still yours to change or ask for.
+
+## Verify B-016
+
+Not run yet: the owner asked to wait (2026-12-26). Brave and Edge, speech on, `CV_READ_LOG=1`, a page with text before and after each field.
+
+1. A filled and an empty password field with `aria-label`, stepped by word, both ways: the same speech, no "Part not read".
+2. The same with `<label>`, a placeholder, no label, and two fields in a row: filled and empty sound the same.
+3. The same fields by line, sentence and paragraph, and with R: "Part not read" for both.
+4. Rows of four one-character boxes (empty, two filled, full): the same in every unit.
+5. A field last on the page, by word: "End of text" for both.
+6. Notepad and Wikipedia by word: as before.
+7. Speech off: the magnifier behaves as before.
+
+If 3 or 4 differs, the bug is wider than this fix: raise ADR 0053 again.
+
+## How B-016 got here
+
+- Plan approved in chat on 2026-12-26 with ADR 0053, with "don't test it yet": no app, browser or probe was run. Cause, from the code and Chromium's `main` (not seen in a browser): a filled field is one word, which is refused and said as "Part not read"; an empty one with an `aria-label` has no word start, so a step by word goes past it in silence.
+- Fix: by word, a unit inside a password field is passed over like a blank one. `RangeFacts::inside_password` (range_guard/rules.rs), `Seen::in_password` and `map::passed_over` (reading/). A word refused because it can't be told still says "Part not read". This changes your decision of 2026-12-22 that "Part not read" stays when stepping, for words only.
+- Gate passed on 2026-12-26. The new test failed before the fix and passes after.
 
 ## How B-018 got here
 
