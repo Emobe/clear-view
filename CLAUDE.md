@@ -85,7 +85,8 @@ cargo test --workspace
 
 For the Verify list of a bug fix and for any run of it on the desktop. Where they differ from a rule for steps, such as the run with speech off, these win for bug fixes.
 
-- Test the new build only. If the bug does not show there, it is fixed. Never build or run an old one to compare.
+- Before any code, and before the plan: check that the bug shows in the current build, once, the reported case only. If it does not show, stop and say so. A failing unit test does not replace this when the cause rests on what another program does.
+- After the fix: test the new build only. If the bug does not show there, it is fixed. Never build or run an old one to compare.
 - One browser when the browsers share an engine: Brave stands for Edge and Chrome, which are all Chromium.
 - Test the bug itself and what the fix touches, nothing else. Notepad, Wikipedia, speech off and the other step units only when the fix touches them; unit tests cover the other combinations.
 - Something unexpected: one quick check that it is real, then stop and say so. It gets its own bug or plan.
