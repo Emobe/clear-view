@@ -82,3 +82,5 @@ What gets easier, what gets harder, what to revisit and when.
 - 0048 "Blank" at the end of a web text box, from the measured numbers (Accepted; supersedes in part 0047: the test for "blank")
 - 0049 Reading goes on after a focus announcement that comes just after the read key (Accepted; supersedes in part 0028: a focus announcement pauses reading, for the first 2 s after the key; and 0035's consequence about that announcement)
 - 0050 A blank web page is a document that cannot be compared (Accepted with the fix for B-021; supersedes in part 0035: the test for an empty document)
+- 0051 A caret at the same place from another source is not a move (Accepted; extends 0008, adds to 0033, supersedes nothing)
+- 0052 A caret off every monitor counts as no caret (Accepted; supersedes in part 0008: the first source with a non-empty rectangle wins)

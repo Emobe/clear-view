@@ -4,14 +4,6 @@ Recorded with /flow:bug, or by /flow:step when found outside the item being buil
 
 ## Open
 
-### B-018 Pausing reading can send the view to the caret when the caret did not move
-
-Found: 2026-12-22, during 12.4b
-Severity: minor
-Area: cv-platform-win `caret/tracker.rs`, cv-core `tracking.rs` (ADR 0033)
-Repro (seen once in 7 pauses): Notepad, reading past the bottom of the window, scroll away with the wheel, wait until it has scrolled back, pause with Ctrl+Alt+Shift+R. The view left the words for the caret.
-Notes: The caret was published again at the same place, because msaa answered where uia had answered before, and a new source counts as a change. It came just after reading ended, so nothing held it. Seen again on 2026-12-22 with a step (12.4c): Ctrl within 0.1 s of a step that scrolled Notepad; the caret was then out of view, Notepad gave it through gui as 1x1 at (106, -31225), and the view went there, off the screen, until the next word or mouse movement. Likely fix: when only the source changes and the rectangle does not, the view stays; that adds to ADR 0033, so it needs an ADR first.
-
 ### B-016 Reading may tell a filled password field from an empty one
 
 Found: 2026-12-22, during B-013
@@ -45,6 +37,17 @@ Repro: a WinForms window (pwsh 7, `System.Windows.Forms.TextBox`, multiline) wit
 Notes: Cause unknown. In the second run a separate UI Automation client had already read the word at that point three times, so a slow first read does not explain it. The reader thread read the same text box in about 4 ms per chunk. Seen only in Claude's test window; no real program has shown it. Not checked on master, but B-010 changes only cv-tts.
 
 ## Fixed
+
+### B-018 Pausing reading can send the view to the caret when the caret did not move
+
+Found: 2026-12-22, during 12.4b
+Fixed: 2026-12-26, on fix/B-018-caret-did-not-move (ADR 0051 and 0052, PR #174). Approved by your /flow:approve B-018 on 2026-12-26, with no notes.
+Severity: minor
+Area: cv-platform-win `caret/tracker.rs`, cv-core `tracking.rs` (ADR 0033)
+Repro (seen once in 7 pauses): Notepad, reading past the bottom of the window, scroll away with the wheel, wait until it has scrolled back, pause with Ctrl+Alt+Shift+R. The view left the words for the caret.
+Notes: The caret was published again at the same place, because msaa answered where uia had answered before, and a new source counts as a change. It came just after reading ended, so nothing held it. Seen again on 2026-12-22 with a step (12.4c): Ctrl within 0.1 s of a step that scrolled Notepad; the caret was then out of view, Notepad gave it through gui as 1x1 at (106, -31225), and the view went there, off the screen, until the next word or mouse movement. Likely fix: when only the source changes and the rectangle does not, the view stays; that adds to ADR 0033, so it needs an ADR first.
+
+Note (2026-12-25, the fix): `Tracker::update` compared rectangle, source and app, so a new source at the same place was a new `CaretMoved`; it now compares rectangle, app and kind (focus rectangle or caret), by ADR 0051. A caret off every monitor now counts as no caret (`read::on_a_monitor`, `[caret] off screen in <exe>`), by ADR 0052. The Verify list was not run by Claude, so neither sighting is seen fixed in the app.
 
 ### B-022 Another window coming to the front while reading waits for a blank page can say "Nothing to read here"
 

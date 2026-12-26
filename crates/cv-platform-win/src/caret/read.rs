@@ -9,7 +9,7 @@ use cv_core::{CaretSource, ScreenRect};
 use windows::{
     Win32::{
         Foundation::{CloseHandle, HWND, POINT, RECT},
-        Graphics::Gdi::ClientToScreen,
+        Graphics::Gdi::{ClientToScreen, MONITOR_DEFAULTTONULL, MonitorFromRect},
         System::{
             Com::SAFEARRAY,
             Ole::{SafeArrayDestroy, SafeArrayGetElement, SafeArrayGetLBound, SafeArrayGetUBound},
@@ -110,6 +110,27 @@ pub(super) fn read_chain(uia: Option<&IUIAutomation>, fg: &Foreground) -> Option
         }
     }
     None
+}
+
+/// Whether `rect` touches any monitor (ADR 0052). A caret an app reports far outside the
+/// screen, as Notepad does after a scroll, touches none. Asks Windows each time, so a display
+/// change needs no message here.
+pub(super) fn on_a_monitor(rect: ScreenRect) -> bool {
+    let rc = to_rect(rect);
+    // Physical pixels: this process is Per-Monitor v2.
+    !unsafe { MonitorFromRect(&rc, MONITOR_DEFAULTTONULL) }.is_invalid()
+}
+
+/// A `ScreenRect` as a `RECT` to ask a monitor for: a width or height of 0 counts as 1, so a
+/// caret with no width still has an area, and the far edges stop at `i32::MAX`.
+fn to_rect(rect: ScreenRect) -> RECT {
+    let span = |n: u32| n.clamp(1, i32::MAX as u32) as i32;
+    RECT {
+        left: rect.left,
+        top: rect.top,
+        right: rect.left.saturating_add(span(rect.width)),
+        bottom: rect.top.saturating_add(span(rect.height)),
+    }
 }
 
 /// A screen `RECT` as a `ScreenRect`; `None` when it has no area at all.
@@ -368,5 +389,20 @@ mod tests {
     fn caret_after_does_not_overflow() {
         let r = caret_after(&[rect(i32::MAX, 0, u32::MAX, 10)]).unwrap();
         assert_eq!(r.left, i32::MAX);
+    }
+
+    #[test]
+    fn to_rect_gives_an_empty_side_one_pixel() {
+        // The caret Notepad gave through gui after a scroll (B-018), and one with no width.
+        let rc = to_rect(rect(106, -31225, 1, 1));
+        assert_eq!((rc.left, rc.top, rc.right, rc.bottom), (106, -31225, 107, -31224));
+        let rc = to_rect(rect(10, 20, 0, 19));
+        assert_eq!((rc.left, rc.top, rc.right, rc.bottom), (10, 20, 11, 39));
+    }
+
+    #[test]
+    fn to_rect_does_not_overflow() {
+        let rc = to_rect(rect(i32::MAX, 5, u32::MAX, u32::MAX));
+        assert_eq!((rc.right, rc.bottom), (i32::MAX, i32::MAX));
     }
 }

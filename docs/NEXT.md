@@ -1,10 +1,10 @@
 # Next
 
 State: ready
-Item: B-018 Pausing reading can send the view to the caret when the caret did not move (minor). One bug at a time (your decision, 2026-12-25). Chosen by Claude as the first open bug in docs/BUGS.md; the others open are B-016, B-006, B-007 and B-012, none blocks. It needs a new ADR before a fix (ADR 0033 covers the area; the earlier ADR for it was deleted unapproved). 13.2 waits for the UIAccess build (6.3 to 6.5, on hold), 13.3 and 13.4 are yours.
+Item: B-016 Reading may tell a filled password field from an empty one (normal). One bug at a time (your decision, 2026-12-25). Chosen by Claude as the first open bug in docs/BUGS.md; the others open are B-006, B-007 and B-012, none blocks. Its repro has never been tried, so start by finding out what an empty field gives in Brave; if the two sound different, a fix that changes what reading says needs a new ADR first. 13.2 waits for the UIAccess build (6.3 to 6.5, on hold), 13.3 and 13.4 are yours.
 Branch: none
-ADR: none yet for B-018; 0033 (Accepted) covers caret events while following.
-Last approved: B-022, fix/B-022-window-change-during-wait (PR #173, not merged yet: /flow:merge 173), 2026-12-25, by your /flow:approve B-022 with no notes; no ADR change. 0028 and 0035 still need "partly superseded by 0049" on their Status lines, from you. Before it: B-021 (PR #172, merged), 2026-12-25.
+ADR: none yet for B-016; 0028, 0029 and 0031 (Accepted) cover the area.
+Last approved: B-018, fix/B-018-caret-did-not-move (PR #174, not merged yet: /flow:merge 174), 2026-12-26, by your /flow:approve B-018 with no notes; ADR 0051 and 0052 were accepted on 2026-12-25. 0008 needs "partly superseded by 0052" on its Status line, and 0028 and 0035 still need "partly superseded by 0049", all from you. Before it: B-022 (PR #173, merged), 2026-12-25.
 Stacking: off (your decision, 2026-12-25). It was on from 2026-12-24 on integration/13-speech.
 Integration branch: none
 
@@ -13,6 +13,11 @@ Started fresh on 2026-12-25 (your decision): the unapproved work on B-019, B-018
 Probe run of 2026-12-25 (plan approved in chat; run by Claude at your request with `scripts/verify`, self-test all PASS, 0 `timed out` lines; settings.json restored with the same hash). Numbers and table in docs/prototypes/caret-sources.md "The unit at the end of a web text box". Brave and Edge alike, End and Right at the end of a text input, a textarea and `abc` before a filled or empty password field, 16 of 16 keys: `fit unit-doc 1 1 1 1  caret-doc 1 1  unit-at-doc-end 1 0`. ADR 0047 needs `unit-at-doc-end 0 0`, so the fix was not written. Notepad: `unit-doc 0 1 1 0`, `unit-at-doc-end 0 0`, "blank" as before.
 
 B-019 was built on 2026-12-25 from ADR 0048 and approved the same day (docs/BUGS.md "Fixed", docs/STATUS.md "Works"). The Status lines of 0038 ("partly superseded by 0047 and 0048") and 0047 ("superseded in part by 0048") are still yours to change or ask for.
+
+## How B-018 got here
+
+- Plan approved in chat on 2026-12-25, with "don't verify yet without me asking". Cause, from the code: `Tracker::update` (caret/tracker.rs) compared rectangle, source and app, so a new source at the same place was a new `CaretMoved` (first sighting); `read_chain` (caret/read.rs) checked no rectangle against the monitors (second sighting). The fix is ADR 0051 and 0052 as written, in caret/tracker.rs, read.rs and mod.rs. No ADR change.
+- Built on 2026-12-25, gate passed (build, clippy 0 warnings, tests); the app was not run and Claude did not run the Verify list (you asked to wait). Approved on 2026-12-26 with no notes. `Tracker::update` compares rectangle, app and kind (focus rectangle or caret) and takes `on_a_monitor`; `read::on_a_monitor` asks `MonitorFromRect` with `MONITOR_DEFAULTTONULL`. New log line `[caret] off screen in <exe>`, once per foreground change. 8 of the new tests failed before the fix, all pass after. PR #174.
 
 ## How B-022 got here
 
