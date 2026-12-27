@@ -261,6 +261,20 @@ impl eframe::App for ClearViewApp {
                     );
                 }
 
+                // Sharpening (ADR 0058) works on the Bilinear and Bicubic picture only. The saved
+                // values are kept while it is greyed out.
+                ui.add_space(4.0);
+                ui.add_enabled_ui(s.interpolation.can_sharpen(), |ui| {
+                    ui.checkbox(&mut s.sharpen_text, "Sharpen text edges");
+                    ui.add_enabled_ui(s.sharpen_text, |ui| {
+                        ui.add(
+                            egui::Slider::new(&mut s.sharpen_strength, 0.0..=1.0)
+                                .step_by(0.05)
+                                .text("Strength"),
+                        );
+                    });
+                });
+
                 ui.add_space(8.0);
 
                 // Pointer in the magnified view (ADR 0010). Off: the circle, which has no settings.
@@ -507,6 +521,8 @@ fn apply_changes(live: &mut AppState, before: &AppState, after: &AppState) {
         smooth_speed,
         interpolation,
         edge_threshold,
+        sharpen_text,
+        sharpen_strength,
         display_mode,
         panel_size,
         panel_follows_monitor,
@@ -683,6 +699,15 @@ mod tests {
     fn the_speech_detail_is_copied() {
         let before = AppState::default();
         let after = AppState { tts_verbosity: cv_core::Verbosity::Full, ..before.clone() };
+        let mut live = AppState { enabled: true, ..before.clone() };
+        apply_changes(&mut live, &before, &after);
+        assert_eq!(live, AppState { enabled: true, ..after });
+    }
+
+    #[test]
+    fn the_sharpening_settings_are_copied() {
+        let before = AppState::default();
+        let after = AppState { sharpen_text: true, sharpen_strength: 0.6, ..before.clone() };
         let mut live = AppState { enabled: true, ..before.clone() };
         apply_changes(&mut live, &before, &after);
         assert_eq!(live, AppState { enabled: true, ..after });
