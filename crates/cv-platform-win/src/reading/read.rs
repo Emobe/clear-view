@@ -22,7 +22,7 @@ use windows::{
                 TextPatternRangeEndpoint_End as END, TextPatternRangeEndpoint_Start as START, TextUnit,
                 TextUnit_Character, TextUnit_Line, TextUnit_Paragraph, TextUnit_Word,
                 UIA_BoundingRectanglePropertyId, UIA_ControlTypePropertyId, UIA_DocumentControlTypeId,
-                UIA_EditControlTypeId, UIA_IsPasswordPropertyId, UIA_ProcessIdPropertyId,
+                UIA_EditControlTypeId, UIA_FrameworkIdPropertyId, UIA_IsPasswordPropertyId, UIA_ProcessIdPropertyId,
                 UIA_RuntimeIdPropertyId, UIA_ScrollItemPatternId, UIA_ScrollVerticalScrollPercentPropertyId,
                 UIA_TextPattern2Id, UIA_TextPatternId,
             },
@@ -42,7 +42,7 @@ use crate::{
     caret::UIA_TIMEOUT_MS,
     focus::map::is_hung,
     hover::read::{
-        Failed, bounding_rects, cached_password, cached_rect, runtime_id, screen_rect, timed, timed_opt,
+        Failed, bounding_rects, cached_password, cached_rect, point_crashes, runtime_id, screen_rect, timed, timed_opt,
     },
     range_guard::{TextElement, Tools, guard, rules::range_allowed},
 };
@@ -177,6 +177,8 @@ impl Reader {
             UIA_IsPasswordPropertyId,
             UIA_RuntimeIdPropertyId,
             UIA_BoundingRectanglePropertyId,
+            // For `point_crashes` (ADR 0054).
+            UIA_FrameworkIdPropertyId,
         ] {
             unsafe { request.AddProperty(property) }?;
         }
@@ -714,8 +716,12 @@ fn first_selection(holder: &Holder) -> Outcome<Option<Range>> {
     collapsed(&first, START).map(Some)
 }
 
-/// The text nearest the pointer, only while the pointer is inside the document's rectangle.
+/// The text nearest the pointer, only while the pointer is inside the document's rectangle. `None` in
+/// a .NET text box, where asking for it crashes the program (ADR 0054).
 fn at_pointer(holder: &Holder) -> Outcome<Option<Range>> {
+    if point_crashes(&holder.element) {
+        return Ok(None);
+    }
     let mut pt = POINT::default();
     if unsafe { GetPhysicalCursorPos(&mut pt) }.is_err() {
         return Ok(None);
