@@ -1,6 +1,6 @@
 # 0059: Remove ClearType colour fringes
 
-Status: Proposed
+Status: Accepted
 Date: 2026-12-27
 Item: 6.10 (from free text: text smoothing at high zoom)
 Supersedes: none

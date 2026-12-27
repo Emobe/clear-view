@@ -1,6 +1,6 @@
 # 0058: Sharpen text edges from their grey pixels
 
-Status: Proposed
+Status: Accepted
 Date: 2026-12-27
 Item: 6.9 (from free text: text smoothing at high zoom)
 Supersedes: in part 0006: a multi-pass pipeline as the next step if cleanEdge fails on anti-aliased text
