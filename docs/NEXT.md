@@ -1,9 +1,9 @@
 # Next
 
-State: ready
-Item: B-012 Mouse echo times out over a text box in a .NET window (minor). The only open bug. It still shows in the current build (2026-12-27, 2 of 2, docs/BUGS.md), so CLAUDE.md's check before a fix is done. The cause is found (docs/BUGS.md); a plan with a new ADR (0054) was given in chat and waits for your approval. No code yet. B-006 was closed as not reproducible on 2026-12-27 (your decision; docs/BUGS.md), on fix/B-006-first-rest-after-magnifier-on, docs only; B-007 the same day. 13.2 waits for the UIAccess build (6.3 to 6.5, on hold), 13.3 and 13.4 are yours.
-Branch: fix/B-012-dotnet-text-box-timeout (the cause in docs/BUGS.md only, no code)
-ADR: none yet for B-012; 0022, 0024, 0026 and 0031 (Accepted) cover the read and the hung rule.
+State: in-progress
+Item: B-012 Mouse echo times out over a text box in a .NET window (minor). The only open bug. It still shows in the current build (2026-12-27, 2 of 2, docs/BUGS.md), so CLAUDE.md's check before a fix is done. The cause is found (docs/BUGS.md); the plan was approved in chat on 2026-12-27, with ADR 0054. B-006 was closed as not reproducible on 2026-12-27 (your decision; docs/BUGS.md), on fix/B-006-first-rest-after-magnifier-on, docs only; B-007 the same day. 13.2 waits for the UIAccess build (6.3 to 6.5, on hold), 13.3 and 13.4 are yours.
+Branch: fix/B-012-dotnet-text-box-timeout
+ADR: 0054 (Accepted with the plan); 0022, 0024, 0026 and 0031 (Accepted) cover the rest of the read.
 Last approved: B-016, fix/B-016-password-field-filled-or-empty (PR #175, merged), 2026-12-27, by your /flow:approve B-016 with no notes; ADR 0053 was accepted with its plan. Still yours: the Status lines of 0008 ("partly superseded by 0052") and of 0028 and 0035 ("partly superseded by 0049"). Before it: B-018 (PR #174, merged), 2026-12-26.
 Stacking: off (your decision, 2026-12-25). It was on from 2026-12-24 on integration/13-speech.
 Integration branch: none
