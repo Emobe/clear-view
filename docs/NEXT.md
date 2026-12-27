@@ -1,6 +1,6 @@
 # Next
 
-State: awaiting-approval
+State: in-progress
 Item: B-016 Reading may tell a filled password field from an empty one (normal). One bug at a time (your decision, 2026-12-25). Open after it: B-006, B-007 and B-012, none blocks. 13.2 waits for the UIAccess build (6.3 to 6.5, on hold), 13.3 and 13.4 are yours.
 Branch: fix/B-016-password-field-filled-or-empty
 ADR: 0053 (Accepted with the plan for B-016, 2026-12-26)
