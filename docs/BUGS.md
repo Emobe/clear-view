@@ -14,6 +14,8 @@ Notes: Cause unknown. In the second run a separate UI Automation client had alre
 
 Still shows in the current build (2026-12-27, master at f4b7453, debug build, simulated keys and pointer, `scripts/verify/t-b012.ps1` with `pages/b012-form.ps1`): 2 of 2 fresh windows. With the focus on the button, the first rest on a word gave `[hover] timed out (word) in pwsh.exe at 340,240, 532 ms`; the next three rests, one of them on the button, gave `hung`, 0 ms. The `hung` part is ADR 0022's rule: a timed-out root is skipped until the pointer rests over another one. Which call times out is not known yet.
 
+Cause (2026-12-27, measured with a temporary probe on a hidden desktop, and seen in the Windows event log): `RangeFromPoint` (hover/read.rs `text_at`) on a .NET `TextBox` crashes inside the other program, in its UIAutomationCore.dll (0xc0000005). COM catches it, but the program's window stands still while Windows writes a crash report, once for each start of the program; our call times out. Later calls fail at once (0x80010105). It is a WinForms bug, open: https://github.com/dotnet/winforms/issues/15043 (no fragment root for the text box). The event log has one such report for each of the two windows of the run above. `at_pointer` in reading/read.rs makes the same call. A .NET `RichTextBox` is not affected, and a .NET Framework `TextBox` has no Text pattern, so it is never asked.
+
 ## Closed, not reproducible
 
 ### B-006 The first mouse echo rest after turning the magnifier on gives nothing
