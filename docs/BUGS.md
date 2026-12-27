@@ -11,6 +11,8 @@ Severity: minor
 Repro: Notepad with text, speech on, mouse echo Word. Turn the magnifier on with Ctrl+Alt+Shift+Z, then rest on a word. The rest gives `[hover] none`; the next rests on other words are read and spoken. Seen 2 of 2: docked top ("bird" at (194,152)) and fullscreen ("horse" at (238,792)).
 Notes: Cause unknown.
 
+Not seen in the current build (2026-12-27, master at f4b7453, debug build, new Notepad window for each mode, speech on, mouse echo Word, delay 300 ms, simulated keys and pointer, `scripts/verify/t-b006.ps1`): magnifier on, three rests, off, on, two rests, once in fullscreen and once docked top. All 10 rests gave `[hover] text (word) in Notepad.exe`, 8 to 14 ms, the 4 first rests after switching on included; no `timed out` line. Speech was not heard. Not tried: a release build, a real mouse. Why it gave `none` on 2026-12-21 is still unknown: the log did not give the reason then, it does now (B-006a). From the code: the hover thread's read does not look at whether the magnifier is on.
+
 ### B-012 Mouse echo times out over a text box in a .NET window
 
 Found: 2026-12-22, during B-010
