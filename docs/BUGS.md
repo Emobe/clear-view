@@ -4,14 +4,6 @@ Recorded with /flow:bug, or by /flow:step when found outside the item being buil
 
 ## Open
 
-### B-016 Reading may tell a filled password field from an empty one
-
-Found: 2026-12-22, during B-013
-Severity: normal
-Area: cv-platform-win `reading/` and `range_guard.rs` (ADR 0028, 0029, 0031)
-Repro (not tried; it may not happen): B-013's test page in PR #148, speech on. Read with Ctrl+Alt+Shift+R and step by all four units over the "Empty" field and the filled ones, then over the rows of four empty, two filled and four full boxes. A filled field must not sound different from an empty one.
-Notes: Text the guard refuses says "Part not read"; blank text is passed over with nothing said. A filled field is refused. What an empty one gives in Brave is not known: if it is blank text, the two sound different. The owner's rule (2026-12-22): name and role may be spoken, nothing of the value, its length included. Whether a field is filled was added to that in the B-013 plan.
-
 ### B-006 The first mouse echo rest after turning the magnifier on gives nothing
 
 Found: 2026-12-21, during 11.5
@@ -37,6 +29,17 @@ Repro: a WinForms window (pwsh 7, `System.Windows.Forms.TextBox`, multiline) wit
 Notes: Cause unknown. In the second run a separate UI Automation client had already read the word at that point three times, so a slow first read does not explain it. The reader thread read the same text box in about 4 ms per chunk. Seen only in Claude's test window; no real program has shown it. Not checked on master, but B-010 changes only cv-tts.
 
 ## Fixed
+
+### B-016 Reading may tell a filled password field from an empty one
+
+Found: 2026-12-22, during B-013
+Fixed: 2026-12-27, on fix/B-016-password-field-filled-or-empty (ADR 0053, PR #175). Approved by your /flow:approve B-016 on 2026-12-27, with no notes.
+Severity: normal
+Area: cv-platform-win `reading/` and `range_guard.rs` (ADR 0028, 0029, 0031)
+Repro (not tried; it may not happen): B-013's test page in PR #148, speech on. Read with Ctrl+Alt+Shift+R and step by all four units over the "Empty" field and the filled ones, then over the rows of four empty, two filled and four full boxes. A filled field must not sound different from an empty one.
+Notes: Text the guard refuses says "Part not read"; blank text is passed over with nothing said. A filled field is refused. What an empty one gives in Brave is not known: if it is blank text, the two sound different. The owner's rule (2026-12-22): name and role may be spoken, nothing of the value, its length included. Whether a field is filled was added to that in the B-013 plan.
+
+Note (2026-12-27, the fix): it was real, in two ways, both at an empty field with an `aria-label`. By word: a filled field said "Part not read" and an empty one nothing; a step by word now passes over a word inside a password field in silence (ADR 0053). With R: reading stopped at an empty field that was a paragraph of its own or the last thing on the page, and went on past a filled one. An end that a browser gives there can move back when the range is copied, so `line_from` now compares the copy and the document's range is copied once when it is found (`reading/read.rs`).
 
 ### B-018 Pausing reading can send the view to the caret when the caret did not move
 

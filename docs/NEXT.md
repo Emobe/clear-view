@@ -1,10 +1,10 @@
 # Next
 
-State: awaiting-approval
-Item: B-016 Reading may tell a filled password field from an empty one (normal). One bug at a time (your decision, 2026-12-25). Open after it: B-006, B-007 and B-012, none blocks. 13.2 waits for the UIAccess build (6.3 to 6.5, on hold), 13.3 and 13.4 are yours.
-Branch: fix/B-016-password-field-filled-or-empty
-ADR: 0053 (Accepted with the plan for B-016, 2026-12-26)
-Last approved: B-018, fix/B-018-caret-did-not-move (PR #174, merged), 2026-12-26, by your /flow:approve B-018 with no notes; ADR 0051 and 0052 were accepted on 2026-12-25. 0008 needs "partly superseded by 0052" on its Status line, and 0028 and 0035 still need "partly superseded by 0049", all from you. Before it: B-022 (PR #173, merged), 2026-12-25.
+State: ready
+Item: B-007 The focus thread times out on UIA in Notepad after the read key, and caret speech stops there (normal). One bug at a time (your decision, 2026-12-25). Chosen by Claude as the open bug with the highest severity; the others open are B-006 and B-012, both minor, none blocks. Its cause is unknown, and it was seen with simulated keys only: check first that it shows in the current build (CLAUDE.md "Testing a bug fix"). 13.2 waits for the UIAccess build (6.3 to 6.5, on hold), 13.3 and 13.4 are yours.
+Branch: none
+ADR: none yet for B-007; 0015, 0021 and 0038 (Accepted) cover the area.
+Last approved: B-016, fix/B-016-password-field-filled-or-empty (PR #175, not merged yet: /flow:merge 175), 2026-12-27, by your /flow:approve B-016 with no notes; ADR 0053 was accepted with its plan. Still yours: the Status lines of 0008 ("partly superseded by 0052") and of 0028 and 0035 ("partly superseded by 0049"). Before it: B-018 (PR #174, merged), 2026-12-26.
 Stacking: off (your decision, 2026-12-25). It was on from 2026-12-24 on integration/13-speech.
 Integration branch: none
 
@@ -14,21 +14,6 @@ Probe run of 2026-12-25 (plan approved in chat; run by Claude at your request wi
 
 B-019 was built on 2026-12-25 from ADR 0048 and approved the same day (docs/BUGS.md "Fixed", docs/STATUS.md "Works"). The Status lines of 0038 ("partly superseded by 0047 and 0048") and 0047 ("superseded in part by 0048") are still yours to change or ask for.
 
-## Verify B-016
-
-Run by Claude on 2026-12-26 and 2026-12-27 at your request; all three pass. Speech on, `CV_READ_LOG=1`, Brave (it stands for Edge and Chrome), a page with a filled and then an empty password field.
-
-1. Step by word over a field with an `aria-label`: filled and empty sound the same, no "Part not read".
-2. Press R before a field that is a paragraph of its own: "Part not read" for both, then the text after it, then "End of text". The same with an `aria-label`, a placeholder or no label.
-3. Press R on a page with fields inside text, two in a row, and one last on the page: the same for filled and empty, and "End of text".
-
-**Results.** Debug builds, new browser profiles, simulated keys, judged from the log: speech was not heard. settings.json restored with the same hash, 0 `timed out` lines.
-
-- 1 (2026-12-26, Brave and Edge): the same in all four units, both ways, also for rows of one-character boxes. Not run again after the change of 2026-12-27, which touches reading with R; steps use the copied range only to find where they start.
-- 2 and 3 (2026-12-27, Brave only): 10 of 10 page loads read to `note End`, filled and empty with the same sentences and the same notes.
-- Before the fix of 2026-12-27: an empty `aria-label` field in its own paragraph stopped reading, 2 of 2 runs.
-- Script (untracked): `scripts/verify/t-b016-read.ps1` with `pages/b016.html`, about two minutes; `-Views own,lastown` is the short run.
-
 ## How B-016 got here
 
 - Plan approved in chat on 2026-12-26 with ADR 0053, with "don't test it yet": no app, browser or probe was run. Cause, from the code and Chromium's `main` (not seen in a browser): a filled field is one word, which is refused and said as "Part not read"; an empty one with an `aria-label` has no word start, so a step by word goes past it in silence.
@@ -36,7 +21,7 @@ Run by Claude on 2026-12-26 and 2026-12-27 at your request; all three pass. Spee
 - Gate passed on 2026-12-26. The new test failed before the fix and passes after.
 - Reading with R (2026-12-27, plan approved in chat; no ADR change, ADR 0028 already says to go on past a refused line). It stopped at an empty `aria-label` field. Cause, measured in Brave: **an end that a browser gives at an empty password field can move back when the range is copied.** `line_from` compared the end before copying it (past the position), but the next chunk starts at the copy (at the position), so "next line" was taken, nothing advanced and "rest" was never tried. It now compares the copy.
 - The run of the plan's third check then showed a second place with the same cause: with such a field last on the page, the end of the document's range was past every place reading could get to, so the end was not seen, reading ended as failed and the sentence waiting to be spoken was dropped. The document's range is now copied once when it is found (`Reader::find`). This was not in the plan as approved.
-- No unit test: both rest on what the browser answers. Gate passed on 2026-12-27.
+- No unit test: both rest on what the browser answers. Gate passed on 2026-12-27. Approved on 2026-12-27; the Verify run is in docs/STATUS.md "Works". The script is untracked: `scripts/verify/t-b016-read.ps1` with `pages/b016.html`.
 
 ## How B-018 got here
 
