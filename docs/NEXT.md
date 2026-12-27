@@ -1,9 +1,9 @@
 # Next
 
-State: ready
-Item: 6.4 UIAccess manifest and build script (ADR 0055), after /flow:merge 6. 6.3 is decided by ADR 0055, 0056 and 0057 and has no code of its own; it is not in the Done list yet. Then 6.5a (you: licence and certificate), 6.5b, 6.6, 6.7 (you), 6.8 (you). 13.3 (you), the clean install test with speech, is still open and can be done together with 6.7; 13.2 follows 6.6.
-Branch: adr/6-uiaccess-signing-installer
-ADR: 0055 for 6.4, 0056 for 6.5a and 6.5b, 0057 for 6.6 (all Accepted)
+State: in-progress
+Item: 6.4 UIAccess manifest and build script (ADR 0055). 6.3 is decided by ADR 0055, 0056 and 0057 and has no code of its own; it is not in the Done list yet. After 6.4: 6.5a (you: licence and certificate), 6.5b, 6.6, 6.7 (you), 6.8 (you). 13.3 (you), the clean install test with speech, is still open and can be done together with 6.7; 13.2 follows 6.6.
+Branch: step/6.4-uiaccess-build
+ADR: 0055 (Accepted); the test certificate from 0056 (Accepted)
 Last approved: B-012, fix/B-012-dotnet-text-box-timeout (PR #178, merged), 2026-12-27, by your /flow:approve B-012 with no notes; ADR 0054 was accepted with its plan. Still yours: the Status lines of 0008 ("partly superseded by 0052") and of 0028 and 0035 ("partly superseded by 0049"). Before it: B-016 (PR #175, merged), 2026-12-27.
 Stacking: off (your decision, 2026-12-25). It was on from 2026-12-24 on integration/13-speech.
 Integration branch: none
