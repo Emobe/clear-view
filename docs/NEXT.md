@@ -1,10 +1,10 @@
 # Next
 
 State: ready
-Item: B-007 The focus thread times out on UIA in Notepad after the read key, and caret speech stops there (normal). One bug at a time (your decision, 2026-12-25). Chosen by Claude as the open bug with the highest severity; the others open are B-006 and B-012, both minor, none blocks. Its cause is unknown, and it was seen with simulated keys only: check first that it shows in the current build (CLAUDE.md "Testing a bug fix"). 13.2 waits for the UIAccess build (6.3 to 6.5, on hold), 13.3 and 13.4 are yours.
-Branch: none
+Item: B-007 The focus thread times out on UIA in Notepad after the read key, and caret speech stops there (normal). One bug at a time (your decision, 2026-12-25). Chosen by Claude as the open bug with the highest severity; the others open are B-006 and B-012, both minor, none blocks. **It did not show in the current build on 2026-12-27, 0 of 6 (docs/BUGS.md), so no fix was planned: yours to decide** whether to close it as not reproducible, leave it open and go on to B-006 or B-012, or change ADR 0015's rule that one timeout silences a window until the foreground changes. 13.2 waits for the UIAccess build (6.3 to 6.5, on hold), 13.3 and 13.4 are yours.
+Branch: fix/B-007-focus-timeout-notepad (this note and the bug entry only, no code)
 ADR: none yet for B-007; 0015, 0021 and 0038 (Accepted) cover the area.
-Last approved: B-016, fix/B-016-password-field-filled-or-empty (PR #175, not merged yet: /flow:merge 175), 2026-12-27, by your /flow:approve B-016 with no notes; ADR 0053 was accepted with its plan. Still yours: the Status lines of 0008 ("partly superseded by 0052") and of 0028 and 0035 ("partly superseded by 0049"). Before it: B-018 (PR #174, merged), 2026-12-26.
+Last approved: B-016, fix/B-016-password-field-filled-or-empty (PR #175, merged), 2026-12-27, by your /flow:approve B-016 with no notes; ADR 0053 was accepted with its plan. Still yours: the Status lines of 0008 ("partly superseded by 0052") and of 0028 and 0035 ("partly superseded by 0049"). Before it: B-018 (PR #174, merged), 2026-12-26.
 Stacking: off (your decision, 2026-12-25). It was on from 2026-12-24 on integration/13-speech.
 Integration branch: none
 
