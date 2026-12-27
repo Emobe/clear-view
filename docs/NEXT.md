@@ -1,6 +1,6 @@
 # Next
 
-State: in-progress
+State: awaiting-approval
 Item: 14.2a Measure again: `text_probe` finds the text by walking the element tree, with the stricter check (first part of 14.2, split by ADR 0064). Then 14.2b Core. Also open and not waiting for this: 6.8 (you), one week of normal use by the tester with the plain tester build (`cargo build --release`). The defaults for sharpening (6.9) and fringe removal (6.10) are not picked yet; both are off.
 Branch: step/14.2a-find-lines
 ADR: 0064 and 0065 (Accepted 2026-12-27). Plan approved in chat on 2026-12-27.
@@ -22,7 +22,18 @@ B-019 was built on 2026-12-25 from ADR 0048 and approved the same day (docs/BUGS
 
 ## Verify
 
-Nothing waits for a test.
+Nothing to try in the app: it did not change.
+
+1. Read docs/prototypes/redrawn-text.md "Third run", its "Result" first. Speed, passwords and the page's own font pass. The similar font meets ADR 0065's stop rule: 2 of 3497 wrong texts passed on BBC News, and it allows none.
+2. Decide on the similar font (14.5): drop it, or keep it with a stricter rule. It keeps 28% of BBC News at 100% and 11% at 150%.
+3. Decide whether Phase 14 goes on with the page's own font. If so, ADR 0064 needs a change before 14.2b, by `/flow:adr`: links are dropped, and the nine points can miss a whole view.
+
+## How 14.2a got here
+
+- Plan approved in chat on 2026-12-27, with these readings: the 300 ms is judged for each page, scale and scroll place, with finding the text element counted; two texts are alike by the share of characters both have in order; the 1% is judged over all pages, once for each scale.
+- Built: `text_probe` walks the element tree (`examples/common/text_walk.rs`), the limits of ADR 0065 in `text_check.rs`, `--scroll`, `--secret`, `--around` and `--accept-parent`. It no longer uses the app's range guard, so range_guard.rs lost the `#[path]` that was there for it. No change to what the app does.
+- `--accept-parent` is not in ADR 0064. It measures what reading links would cost and is off unless asked for.
+- Phase 15 (UI remake) and Phase 16 (compare with ZoomText) were added to the roadmap on the same branch, at your request.
 
 ## How 14.1 got here
 
