@@ -1,9 +1,9 @@
 # Next
 
-State: blocked-on-adr
+State: in-progress
 Item: 14.2a Measure again: `text_probe` finds the text by walking the element tree, with the stricter check (first part of 14.2, split by ADR 0064). Then 14.2b Core. Also open and not waiting for this: 6.8 (you), one week of normal use by the tester with the plain tester build (`cargo build --release`). The defaults for sharpening (6.9) and fringe removal (6.10) are not picked yet; both are off.
 Branch: step/14.2a-find-lines
-ADR: 0064 and 0065 (Accepted 2026-12-27). Next: `/flow:step 14.2a`.
+ADR: 0064 and 0065 (Accepted 2026-12-27). Plan approved in chat on 2026-12-27.
 Last approved: 14.1, step/14.1-text-probe (PR #186), 2026-12-27, by your /flow:approve with no notes. Before it: 6.10, step/6.10-remove-fringes (PR #183), 2026-12-27, by your /flow:approve with no notes. Before it: 6.9, step/6.9-sharpen-text (PR #182), 2026-12-27, by your /flow:approve with no notes. Before it: 6.4, step/6.4-uiaccess-build (PR #180), 2026-12-27, by your /flow:approve with no notes. The signed exe has not been run: docs/STATUS.md "Needs your run", commands in PR #180. Before it: B-012, fix/B-012-dotnet-text-box-timeout (PR #178, merged), 2026-12-27, by your /flow:approve B-012 with no notes; ADR 0054 was accepted with its plan. Still yours: the Status lines of 0008 ("partly superseded by 0052") and of 0028 and 0035 ("partly superseded by 0049").
 Stacking: off (your decision, 2026-12-25). It was on from 2026-12-24 on integration/13-speech.
 Integration branch: none
