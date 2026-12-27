@@ -1,6 +1,6 @@
 # Next
 
-State: in-progress
+State: awaiting-approval
 Item: 6.10 Remove ClearType colour fringes. Then 6.8 (you). Pick the defaults for sharpening (6.9) and fringe removal together.
 Branch: step/6.10-remove-fringes
 ADR: 0059 (Accepted 2026-12-27); it builds on 0058
@@ -18,7 +18,21 @@ B-019 was built on 2026-12-25 from ADR 0048 and approved the same day (docs/BUGS
 
 ## Verify
 
-Nothing to verify.
+On branch step/6.10-remove-fringes:
+
+1. At 10x and 20x with Bicubic, on small browser text with "Sharpen text edges" on, switch "Remove colour fringes from text" on and off. Purple, blue and orange stems turn near black. Then try it with sharpening off.
+2. Coloured text, icons and thin coloured lines with it on: they stay coloured but may be duller. Is that acceptable?
+3. Bilinear, Sharp and Smooth edges: the checkbox is never greyed out and works in each. It is still set after a restart.
+4. Say which defaults you want: sharpening on or off, its strength, and fringe removal on or off.
+
+## How 6.10 got here
+
+- Plan approved in chat on 2026-12-27. Built as ADR 0059 says, with one addition: the switch is tested once around each filter's texel reads, not in `load_texel` for every texel.
+- Why: per texel, Bicubic at 3840x2160 went from 0.34 to 0.72 ms with the switch off. Compiling the whole filter twice instead fixed that but took pipeline creation from 1.4 to 4.3 s. As built: 2.0 s, so about half a second more at each start.
+- Bench, RTX 3070, 10x (ms; master in brackets): Bicubic 0.36 (0.34), sharpened 0.96 to 1.01 (0.94 to 0.95), fringes removed 0.77 to 0.80, both 1.81 to 1.87. Smooth edges 1.23 to 2.13 (1.07 to 1.82), fringes removed 1.74 to 2.52. All under the ADR's 3 ms.
+- Switch off: 576 offscreen renders (all modes and colour filters, sharpening 0, 0.6 and 1) byte for byte master's. Run once.
+- GDI+ ClearType text (Segoe UI 13 px, 10x, Bicubic) through the real shader, strongest colour out of 255: plain 211, sharpened 191, fringes removed 78, both 57. Black text becomes near black, with a grey stem in "t" and "u" and faint tints; blue text stays blue. Not browser text.
+- The app itself was not run.
 
 ## How 6.9 got here
 
