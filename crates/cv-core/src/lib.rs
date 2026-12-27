@@ -83,6 +83,12 @@ impl Interpolation {
             Self::CleanEdge => 3,
         }
     }
+
+    /// Whether `AppState::sharpen_text` does anything in this mode (ADR 0058): it works on the
+    /// blended picture, which Sharp and Smooth edges don't make.
+    pub fn can_sharpen(self) -> bool {
+        matches!(self, Self::Bilinear | Self::Bicubic)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -187,6 +193,11 @@ pub struct AppState {
     /// cleanEdge colour similarity threshold (0–1): RGB distance at or below which two texels
     /// count as the same shape. Only used by `Interpolation::CleanEdge`.
     pub edge_threshold: f32,
+    /// Sharpen text edges from their grey pixels (ADR 0058). Only affects `Interpolation::Bilinear`
+    /// and `Interpolation::Bicubic`. Old files load it off.
+    pub sharpen_text: bool,
+    /// How much of the sharpened picture is used (0–1), while `sharpen_text` is on.
+    pub sharpen_strength: f32,
     pub display_mode: DisplayMode,
     /// Panel size as a percentage of the relevant screen dimension
     /// (`PANEL_SIZE_MIN`–`PANEL_SIZE_MAX`). Ignored in Fullscreen mode.
@@ -265,6 +276,8 @@ impl Default for AppState {
             smooth_speed: 0.15,
             interpolation: Interpolation::default(),
             edge_threshold: 0.1,
+            sharpen_text: false,
+            sharpen_strength: 1.0,
             display_mode: DisplayMode::Fullscreen,
             panel_size: 50,
             panel_follows_monitor: false,
@@ -294,6 +307,12 @@ impl Default for AppState {
 }
 
 impl AppState {
+    /// How strongly the magnified view sharpens text edges (ADR 0058): `sharpen_strength` while
+    /// `sharpen_text` is on and the interpolation is one the filter works on, else 0.
+    pub fn sharpening(&self) -> f32 {
+        if self.sharpen_text && self.interpolation.can_sharpen() { self.sharpen_strength } else { 0.0 }
+    }
+
     /// Whether keystrokes are translated and run through the typing gate (ADR 0020): speech on and
     /// an echo mode other than Off. The hotkey thread's `wanted()` and the focus thread both use it.
     pub fn typing_echo_on(&self) -> bool {
@@ -331,11 +350,13 @@ impl AppState {
         if !self.zoom.is_finite() { self.zoom = d.zoom; }
         if !self.smooth_speed.is_finite() { self.smooth_speed = d.smooth_speed; }
         if !self.edge_threshold.is_finite() { self.edge_threshold = d.edge_threshold; }
+        if !self.sharpen_strength.is_finite() { self.sharpen_strength = d.sharpen_strength; }
         if !self.pointer_size.is_finite() { self.pointer_size = d.pointer_size; }
         if !self.pointer_outline.is_finite() { self.pointer_outline = d.pointer_outline; }
         self.zoom = self.zoom.clamp(ZOOM_MIN, ZOOM_MAX);
         self.smooth_speed = self.smooth_speed.clamp(0.01, 1.0);
         self.edge_threshold = self.edge_threshold.clamp(0.0, 1.0);
+        self.sharpen_strength = self.sharpen_strength.clamp(0.0, 1.0);
         self.panel_size = self.panel_size.clamp(PANEL_SIZE_MIN, PANEL_SIZE_MAX);
         self.pointer_size = self.pointer_size.clamp(POINTER_SIZE_MIN, POINTER_SIZE_MAX);
         self.pointer_outline = self.pointer_outline.clamp(0.0, POINTER_OUTLINE_MAX);
@@ -548,6 +569,8 @@ mod tests {
             smooth_speed: 0.4,
             interpolation: Interpolation::CleanEdge,
             edge_threshold: 0.25,
+            sharpen_text: true,
+            sharpen_strength: 0.6,
             display_mode: DisplayMode::Docked(Edge::Left),
             panel_size: 30,
             panel_follows_monitor: true,
@@ -591,6 +614,28 @@ mod tests {
         assert!(s.tts_caret_echo);
         let s: AppState = serde_json::from_str(r#"{"tts_caret_echo": false}"#).unwrap();
         assert!(!s.tts_caret_echo);
+    }
+
+    /// ADR 0058: off, at full strength, also for a file from before the setting.
+    #[test]
+    fn sharpening_defaults_off_and_old_files_load_it() {
+        let old: AppState = serde_json::from_str(r#"{"interpolation": "Bicubic"}"#).unwrap();
+        for s in [AppState::default(), old] {
+            assert!(!s.sharpen_text);
+            assert_eq!(s.sharpen_strength, 1.0);
+            assert_eq!(s.sharpening(), 0.0);
+        }
+    }
+
+    #[test]
+    fn sharpening_works_in_bilinear_and_bicubic_only() {
+        let on = AppState { sharpen_text: true, sharpen_strength: 0.6, ..AppState::default() };
+        let at = |interpolation| AppState { interpolation, ..on.clone() }.sharpening();
+        assert_eq!(at(Interpolation::Bilinear), 0.6);
+        assert_eq!(at(Interpolation::Bicubic), 0.6);
+        assert_eq!(at(Interpolation::Sharp), 0.0);
+        assert_eq!(at(Interpolation::CleanEdge), 0.0);
+        assert_eq!(AppState { sharpen_text: false, ..on }.sharpening(), 0.0);
     }
 
     /// ADR 0039: speech is on by default.
@@ -779,6 +824,7 @@ mod tests {
             smooth_speed: 0.0,
             panel_size: 0,
             edge_threshold: -0.5,
+            sharpen_strength: -0.5,
             tts_volume: 500,
             tts_rate_neutral: 500,
             ..AppState::default()
@@ -788,16 +834,19 @@ mod tests {
         assert_eq!(s.smooth_speed, 0.01);
         assert_eq!(s.panel_size, PANEL_SIZE_MIN);
         assert_eq!(s.edge_threshold, 0.0);
+        assert_eq!(s.sharpen_strength, 0.0);
         assert_eq!(s.tts_volume, 100);
         assert_eq!(s.tts_rate_neutral, 100);
 
         s.panel_size = 400;
         s.zoom = 0.2;
         s.edge_threshold = 3.0;
+        s.sharpen_strength = 3.0;
         s.sanitize();
         assert_eq!(s.panel_size, PANEL_SIZE_MAX);
         assert_eq!(s.zoom, 1.0);
         assert_eq!(s.edge_threshold, 1.0);
+        assert_eq!(s.sharpen_strength, 1.0);
     }
 
     #[test]
@@ -1140,12 +1189,14 @@ mod tests {
             zoom: f32::NAN,
             smooth_speed: f32::INFINITY,
             edge_threshold: f32::NAN,
+            sharpen_strength: f32::NAN,
             ..AppState::default()
         };
         s.sanitize();
         assert_eq!(s.zoom, AppState::default().zoom);
         assert_eq!(s.smooth_speed, AppState::default().smooth_speed);
         assert_eq!(s.edge_threshold, AppState::default().edge_threshold);
+        assert_eq!(s.sharpen_strength, AppState::default().sharpen_strength);
     }
 
     #[test]
