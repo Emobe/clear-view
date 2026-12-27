@@ -4,15 +4,6 @@ Recorded with /flow:bug, or by /flow:step when found outside the item being buil
 
 ## Open
 
-### B-006 The first mouse echo rest after turning the magnifier on gives nothing
-
-Found: 2026-12-21, during 11.5
-Severity: minor
-Repro: Notepad with text, speech on, mouse echo Word. Turn the magnifier on with Ctrl+Alt+Shift+Z, then rest on a word. The rest gives `[hover] none`; the next rests on other words are read and spoken. Seen 2 of 2: docked top ("bird" at (194,152)) and fullscreen ("horse" at (238,792)).
-Notes: Cause unknown.
-
-Not seen in the current build (2026-12-27, master at f4b7453, debug build, new Notepad window for each mode, speech on, mouse echo Word, delay 300 ms, simulated keys and pointer, `scripts/verify/t-b006.ps1`): magnifier on, three rests, off, on, two rests, once in fullscreen and once docked top. All 10 rests gave `[hover] text (word) in Notepad.exe`, 8 to 14 ms, the 4 first rests after switching on included; no `timed out` line. Speech was not heard. Not tried: a release build, a real mouse. Why it gave `none` on 2026-12-21 is still unknown: the log did not give the reason then, it does now (B-006a). From the code: the hover thread's read does not look at whether the magnifier is on.
-
 ### B-012 Mouse echo times out over a text box in a .NET window
 
 Found: 2026-12-22, during B-010
@@ -21,7 +12,19 @@ Area: cv-platform-win `hover/read.rs` (not looked into)
 Repro: a WinForms window (pwsh 7, `System.Windows.Forms.TextBox`, multiline) with text, speech on, mouse echo Word, hover delay 100 ms. Move the focus to a button in it, then rest on a word in the box. The log gives `[hover] timed out (word) in pwsh.exe at 370,1008, 533 ms`, and the next rest in the window gives `hung`. Seen 2 of 2.
 Notes: Cause unknown. In the second run a separate UI Automation client had already read the word at that point three times, so a slow first read does not explain it. The reader thread read the same text box in about 4 ms per chunk. Seen only in Claude's test window; no real program has shown it. Not checked on master, but B-010 changes only cv-tts.
 
+Still shows in the current build (2026-12-27, master at f4b7453, debug build, simulated keys and pointer, `scripts/verify/t-b012.ps1` with `pages/b012-form.ps1`): 2 of 2 fresh windows. With the focus on the button, the first rest on a word gave `[hover] timed out (word) in pwsh.exe at 340,240, 532 ms`; the next three rests, one of them on the button, gave `hung`, 0 ms. The `hung` part is ADR 0022's rule: a timed-out root is skipped until the pointer rests over another one. Which call times out is not known yet.
+
 ## Closed, not reproducible
+
+### B-006 The first mouse echo rest after turning the magnifier on gives nothing
+
+Found: 2026-12-21, during 11.5
+Severity: minor
+Closed: 2026-12-27, not reproducible, your decision in chat. No code was changed. If it comes back, open a new bug and keep the `[hover]` line.
+Repro: Notepad with text, speech on, mouse echo Word. Turn the magnifier on with Ctrl+Alt+Shift+Z, then rest on a word. The rest gives `[hover] none`; the next rests on other words are read and spoken. Seen 2 of 2: docked top ("bird" at (194,152)) and fullscreen ("horse" at (238,792)).
+Notes: Cause unknown.
+
+Not seen in the current build (2026-12-27, master at f4b7453, debug build, new Notepad window for each mode, speech on, mouse echo Word, delay 300 ms, simulated keys and pointer, `scripts/verify/t-b006.ps1`): magnifier on, three rests, off, on, two rests, once in fullscreen and once docked top. All 10 rests gave `[hover] text (word) in Notepad.exe`, 8 to 14 ms, the 4 first rests after switching on included; no `timed out` line. Speech was not heard. Not tried: a release build, a real mouse. Why it gave `none` on 2026-12-21 is still unknown: the log did not give the reason then, it does now (B-006a). From the code: the hover thread's read does not look at whether the magnifier is on.
 
 ### B-007 The focus thread times out on UIA in Notepad after the read key, and caret speech stops there
 
