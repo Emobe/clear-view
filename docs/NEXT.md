@@ -1,9 +1,9 @@
 # Next
 
 State: ready
-Item: B-007 The focus thread times out on UIA in Notepad after the read key, and caret speech stops there (normal). One bug at a time (your decision, 2026-12-25). Chosen by Claude as the open bug with the highest severity; the others open are B-006 and B-012, both minor, none blocks. **It did not show in the current build on 2026-12-27, 0 of 6 (docs/BUGS.md), so no fix was planned: yours to decide** whether to close it as not reproducible, leave it open and go on to B-006 or B-012, or change ADR 0015's rule that one timeout silences a window until the foreground changes. 13.2 waits for the UIAccess build (6.3 to 6.5, on hold), 13.3 and 13.4 are yours.
-Branch: fix/B-007-focus-timeout-notepad (this note and the bug entry only, no code)
-ADR: none yet for B-007; 0015, 0021 and 0038 (Accepted) cover the area.
+Item: B-006 The first mouse echo rest after turning the magnifier on gives nothing (minor). One bug at a time (your decision, 2026-12-25). Chosen by Claude as the lower number of the two open bugs, B-006 and B-012, both minor, none blocks. Its cause is unknown: check first that it shows in the current build (CLAUDE.md "Testing a bug fix"). B-007 was closed as not reproducible on 2026-12-27 (your decision; docs/BUGS.md), on fix/B-007-focus-timeout-notepad, docs only. 13.2 waits for the UIAccess build (6.3 to 6.5, on hold), 13.3 and 13.4 are yours.
+Branch: none
+ADR: none yet for B-006; 0022 and 0023 (Accepted) cover mouse echo.
 Last approved: B-016, fix/B-016-password-field-filled-or-empty (PR #175, merged), 2026-12-27, by your /flow:approve B-016 with no notes; ADR 0053 was accepted with its plan. Still yours: the Status lines of 0008 ("partly superseded by 0052") and of 0028 and 0035 ("partly superseded by 0049"). Before it: B-018 (PR #174, merged), 2026-12-26.
 Stacking: off (your decision, 2026-12-25). It was on from 2026-12-24 on integration/13-speech.
 Integration branch: none
@@ -189,7 +189,7 @@ Run by Claude at your request on integration/13-speech with `scripts/verify` (co
 - B-005 approved and merged 2026-12-21 (ADR 0026, PR #139): mouse echo speaks the value of an Edit with no Text pattern, so Explorer's file names and cells are read.
 - B-001, B-002, B-003 and B-004 are approved and merged (PRs #135, #136, #133, #138). B-006a's code is in master through #138; its own PR #137 was closed unmerged by your decision (2026-12-21), so its approval entry is not in STATUS.
 - Stacking is off (your decision, 2026-12-21): every fix in the stack is merged. integration/bugs and fix/B-006a-hover-none-reason were deleted; their last commits were e1c0638 and 05bf3c9 (docs only beyond master).
-- B-006 and B-007 stay open: whenever you run the app with speech, use `CV_HOVER_LOG=1` and `CV_FOCUS_LOG=1` and keep the lines if the first rest after turning the magnifier on says nothing.
+- B-006 stays open (B-007 closed 2026-12-27): whenever you run the app with speech, use `CV_HOVER_LOG=1` and `CV_FOCUS_LOG=1` and keep the lines if the first rest after turning the magnifier on says nothing.
 - B-008 may not be a leak: windows 0.62.2 gives `VARIANT` a `Drop` (note in its entry). Check before fixing. B-009 (a unit test in hover/map.rs that seems to free a string twice, for the same reason) is open too.
 - 11.5 (you) recorded done on 2026-12-21 by your /flow:approve 11.5, with no notes: no feedback written down, and no tag after v0.1.0 found locally or on GitHub. 12.1's ADRs are 0028 to 0030.
 
