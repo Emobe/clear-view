@@ -1,6 +1,6 @@
 # 0062: Draw the text with DirectWrite into a layer under the pointer
 
-Status: Proposed
+Status: Accepted
 Date: 2026-12-27
 Item: 14.3 (Phase 14, M7)
 Supersedes: none (extends 0002; needs 0061)

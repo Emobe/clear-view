@@ -1,6 +1,6 @@
 # 0061: Redraw text from its font, read through UI Automation
 
-Status: Proposed
+Status: Accepted
 Date: 2026-12-27
 Item: Phase 14 (M7), first used by 14.1
 Supersedes: 0006 in part (its paragraph "Not an option for v1: text re-rendering"; the filters it chose stay as the fallback)

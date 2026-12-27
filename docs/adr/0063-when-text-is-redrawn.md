@@ -1,6 +1,6 @@
 # 0063: Show redrawn text only where it matches the picture
 
-Status: Proposed
+Status: Accepted
 Date: 2026-12-27
 Item: 14.2, 14.4 and 14.5 (Phase 14, M7)
 Supersedes: none (needs 0061 and 0062)
