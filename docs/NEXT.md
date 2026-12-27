@@ -1,10 +1,10 @@
 # Next
 
 State: ready
-Item: 6.9 Sharpen text edges, then 6.10 Remove ClearType colour fringes. Both before 6.8.
+Item: 6.10 Remove ClearType colour fringes. Then 6.8 (you). Pick the defaults for sharpening (6.9) and fringe removal together.
 Branch: none
-ADR: 0058 (for 6.9) and 0059 (for 6.10), both Accepted 2026-12-27
-Last approved: 6.4, step/6.4-uiaccess-build (PR #180), 2026-12-27, by your /flow:approve with no notes. The signed exe has not been run: docs/STATUS.md "Needs your run", commands in PR #180. Before it: B-012, fix/B-012-dotnet-text-box-timeout (PR #178, merged), 2026-12-27, by your /flow:approve B-012 with no notes; ADR 0054 was accepted with its plan. Still yours: the Status lines of 0008 ("partly superseded by 0052") and of 0028 and 0035 ("partly superseded by 0049").
+ADR: 0059 (Accepted 2026-12-27); it builds on 0058
+Last approved: 6.9, step/6.9-sharpen-text (PR #182), 2026-12-27, by your /flow:approve with no notes. Before it: 6.4, step/6.4-uiaccess-build (PR #180), 2026-12-27, by your /flow:approve with no notes. The signed exe has not been run: docs/STATUS.md "Needs your run", commands in PR #180. Before it: B-012, fix/B-012-dotnet-text-box-timeout (PR #178, merged), 2026-12-27, by your /flow:approve B-012 with no notes; ADR 0054 was accepted with its plan. Still yours: the Status lines of 0008 ("partly superseded by 0052") and of 0028 and 0035 ("partly superseded by 0049").
 Stacking: off (your decision, 2026-12-25). It was on from 2026-12-24 on integration/13-speech.
 Integration branch: none
 
@@ -19,6 +19,16 @@ B-019 was built on 2026-12-25 from ADR 0048 and approved the same day (docs/BUGS
 ## Verify
 
 Nothing to verify.
+
+## How 6.9 got here
+
+- Plan approved in chat on 2026-12-27 "as long as it's not all red and blue". 6.9 alone does not meet that on ClearType text, so the switch stays off by default and 6.10 (ADR 0059) is next. Best judged together.
+- Measured offscreen through the real shader (GDI+ Segoe UI 13 px, 10x, Bicubic; not a browser): ClearType text sharpened gives solid purple, blue and orange stems. With ADR 0059's averaging done to the text first (on the CPU, no shader code yet) the strongest colour goes from 191 to 58 of 255: near black, with faint tints and some pale grey stems ("u", "t"). Grey text has no colour, and its thin stems stay grey.
+- ZoomText, looked up on 2026-12-27: xFont redraws the text itself; as of August 2026 all major browsers get geometric smoothing only (SAST support pages, links in docs/later/text-smoothing.md). No Microsoft interface for it was found. A 2021 mailing-list post, seen only as a search summary (the page is gone), says ZoomText turns ClearType off at launch and leaves it off. Not confirmed.
+- Strength 0 is byte for byte master's shader: 192 offscreen renders, all four modes and all four colour filters (run once, RTX 3070).
+- The edge test runs at one fixed position, because Bilinear can take 5 output pixels elsewhere, not the 4 ADR 0058 names. Bicubic takes 3 to 4.
+- Bench at 3840x2160, RTX 3070: Bicubic 0.32 to 0.34 ms, sharpened 0.92 to 0.95, cleanEdge 0.97 to 1.81. Under the ADR's limit.
+- The app itself was not run.
 
 ## How B-012 got here
 

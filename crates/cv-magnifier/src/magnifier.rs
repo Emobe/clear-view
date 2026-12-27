@@ -113,6 +113,8 @@ pub(crate) struct Uniforms {
     pub cursor_x: u32,
     pub cursor_y: u32,
     pub edge_threshold: f32,
+    /// How strongly text edges are sharpened (ADR 0058), 0–1; `AppState::sharpening`.
+    pub sharpen: f32,
     pub pointer: PointerDraw,
     pub mark: MarkDraw,
 }
@@ -691,6 +693,7 @@ impl<R: Renderer> View<R> {
             cursor_x,
             cursor_y,
             edge_threshold: state.edge_threshold,
+            sharpen: state.sharpening(),
             pointer,
             mark: self.mark_draw(state, &crop, win_w, win_h),
         };
@@ -780,6 +783,8 @@ impl<R: Renderer> View<R> {
             cursor_x,
             cursor_y,
             edge_threshold: 0.0,
+            // Nothing is enlarged here, so there is nothing to sharpen (ADR 0058).
+            sharpen: 0.0,
             pointer,
             // The word is marked in the magnified view only (ADR 0030).
             mark: MarkDraw::NONE,
@@ -1532,8 +1537,14 @@ mod tests {
         assert_eq!(uniform_writes(&rig.step().1), 0);
         assert_eq!(uniform_writes(&rig.step().1), 0);
 
-        let changes: [&dyn Fn(&mut AppState); 4] = [
+        // Bicubic, so sharpening counts; its strength does nothing while it is off.
+        rig.set(|s| s.sharpen_strength = 0.8);
+        assert_eq!(uniform_writes(&rig.step().1), 0);
+
+        let changes: [&dyn Fn(&mut AppState); 6] = [
             &|s| s.color_filter = ColorFilter::Inverted,
+            &|s| s.sharpen_text = true,
+            &|s| s.sharpen_strength = 0.5,
             &|s| s.interpolation = Interpolation::Sharp,
             &|s| s.edge_threshold = 0.5,
             &|s| s.zoom = 4.0,
@@ -1574,10 +1585,43 @@ mod tests {
                 cursor_x: 960,
                 cursor_y: 540,
                 edge_threshold: 0.3,
+                sharpen: 0.0,
                 pointer: PointerDraw::marker(POINTER_CIRCLE),
                 mark: MarkDraw::NONE,
             })
         );
+    }
+
+    /// The strength the shader gets in `interpolation`, with sharpening on or off.
+    fn sharpen_sent(sharpen_text: bool, interpolation: Interpolation) -> f32 {
+        let mut rig = Rig::new();
+        rig.set(|s| {
+            s.sharpen_text = sharpen_text;
+            s.sharpen_strength = 0.6;
+            s.interpolation = interpolation;
+            s.enabled = true;
+        });
+        let (_, gpu) = rig.step();
+        gpu.iter()
+            .find_map(|c| match c {
+                Gpu::Uniforms(u) => Some(u.sharpen),
+                _ => None,
+            })
+            .expect("uniforms written")
+    }
+
+    #[test]
+    fn sharpening_is_sent_for_bilinear_and_bicubic_only() {
+        assert_eq!(sharpen_sent(true, Interpolation::Bilinear), 0.6);
+        assert_eq!(sharpen_sent(true, Interpolation::Bicubic), 0.6);
+        assert_eq!(sharpen_sent(true, Interpolation::Sharp), 0.0);
+        assert_eq!(sharpen_sent(true, Interpolation::CleanEdge), 0.0);
+    }
+
+    #[test]
+    fn sharpening_switched_off_sends_zero() {
+        assert_eq!(sharpen_sent(false, Interpolation::Bilinear), 0.0);
+        assert_eq!(sharpen_sent(false, Interpolation::Bicubic), 0.0);
     }
 
     #[test]
@@ -2653,6 +2697,15 @@ mod tests {
         rig.point_at(100, 190); // makes the pan write its uniforms again
         rig.tick();
         assert_eq!(rig.pan_uniforms().expect("the pan moved").mark, MarkDraw::NONE);
+    }
+
+    #[test]
+    fn the_pan_window_is_never_sharpened() {
+        let mut rig = Rig::pan_rig(Edge::Top);
+        rig.set(|s| s.sharpen_text = true);
+        rig.point_at(100, 200);
+        rig.settle();
+        assert_eq!(rig.pan_uniforms().expect("the pan shows").sharpen, 0.0);
     }
 
     #[test]
