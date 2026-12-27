@@ -485,7 +485,7 @@ The six Done items recorded without your hand test (9.6c2, 9.6c3, 9.7, 9.8a, 9.8
 ## Missing
 
 The roadmap (docs/ROADMAP.md) lists what is not built; items not in "Done" above are not done. Audited 2026-12-20:
-- Signing and the installer (roadmap 6.5a to 6.6; ADR 0056, 0057).
+- Signing and the installer (roadmap 6.5a to 6.6; ADR 0056, 0057): on hold until much later, your decision 2026-12-27.
 - docs/FEEDBACK.md (roadmap 1.8, 3.6, 4.9 and later tester items) does not exist.
 - docs/prototypes/zoomtext-speech-usage.md (roadmap 8.3, held) does not exist.
 - Git tag v0.2.0 (roadmap 3.6) does not exist; only v0.1.0 (1.7).
@@ -690,7 +690,7 @@ Nothing is removed in 8.1. These are named so the ADR items can say what they re
 
 Mark each: works, broken, or not tested.
 
-- [ ] The signed UIAccess exe (6.4, Verify steps 1 to 3 and 5; commands in PR #180): `uiaccess yes, integrity high`; the Start menu magnified, fullscreen and docked; hotkeys, lone Ctrl and the caret with an admin Notepad in front; then remove the test certificate. Stop condition of ADR 0055: the overlay or pan window must not show in its own picture. At the latest with 6.5b or 6.7.
+- [ ] The signed UIAccess exe (6.4, Verify steps 1 to 3 and 5; commands in PR #180): `uiaccess yes, integrity high`; the Start menu magnified, fullscreen and docked; hotkeys, lone Ctrl and the caret with an admin Notepad in front; then remove the test certificate. Stop condition of ADR 0055: the overlay or pan window must not show in its own picture. On hold with signing (your decision 2026-12-27).
 - [x] Ctrl+Alt+Shift+Z toggles on and off (confirmed in fullscreen and docked while approving old 2.1; each docked edge not itemised)
 - [x] Docked: work area unchanged on enable, disable and exit (no AppBar on any edge since 3.4; toggle off and close while docked reported working in 3.4, not itemised)
 - [x] After exiting the app while magnifying fullscreen: system cursor is visible, cursor is not clipped (Finding 9; covered by 1.1 and again by 3.5's exit checks, reported working, not itemised)

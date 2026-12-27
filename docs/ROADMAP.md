@@ -122,7 +122,7 @@ The riskiest part of v1. Every app reports the caret differently, so this phase 
 6.3 (ADR first) UIAccess, signing and installer.
 6.4 UIAccess manifest and build script: the `uiaccess` feature and build.rs in app, the `[system] uiaccess` line, `scripts/build-release.ps1`, the Invariant (pending ADR 0055).
 6.5 Signing. Split by ADR 0056 into 6.5a and 6.5b:
-6.5a (you) Choose an OSI-approved licence and add `LICENSE`; buy the signing certificate (pending ADR 0056).
+6.5a (you) Choose an OSI-approved licence and add `LICENSE`; buy the signing certificate (pending ADR 0056). (on hold until much later, your decision 2026-12-27; 6.5b, 6.6, 6.7 and 13.2 wait with it, because an unsigned UIAccess exe does not start)
 6.5b Signing and checking the signature in `scripts/build-release.ps1` (pending ADR 0056).
 6.6 Installer: `installer/clearview.iss`, `mark_running`, `THIRD-PARTY.txt`, the installer step in `scripts/build-release.ps1` (pending ADR 0057).
 6.7 (you) Test on a clean Windows 11 install, online, as administrator and as a standard user (list in ADR 0057, pending).
