@@ -1,6 +1,6 @@
 # 0057: An Inno Setup installer
 
-Status: Proposed
+Status: Accepted
 Date: 2026-12-27
 Item: 6.3 (built by 6.6)
 Supersedes: none

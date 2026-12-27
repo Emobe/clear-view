@@ -1,6 +1,6 @@
 # 0055: UIAccess in a separate release build
 
-Status: Proposed
+Status: Accepted
 Date: 2026-12-27
 Item: 6.3 (built by 6.4)
 Supersedes: none (extends 0004; answers the "revisit at 6.3" notes in 0005, 0008, 0014, 0015 and 0020)

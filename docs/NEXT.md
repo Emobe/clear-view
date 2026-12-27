@@ -1,9 +1,9 @@
 # Next
 
-State: blocked-on-adr
-Item: Phase 6 from 6.3 to the end: UIAccess, signing and installer. Taken off hold by your /flow:adr on 2026-12-27. Review ADR 0055, 0056 and 0057 on this branch, then /flow:approve 6 (all three) or /flow:approve with the numbers, then /flow:merge 6. After that: 6.4 (/flow:step 6.4), 6.5a (you), 6.5b, 6.6, 6.7 (you), 6.8 (you). 13.3 (you), the clean install test with speech, is still open and can be done together with 6.7; 13.2 follows 6.6.
+State: ready
+Item: 6.4 UIAccess manifest and build script (ADR 0055), after /flow:merge 6. 6.3 is decided by ADR 0055, 0056 and 0057 and has no code of its own; it is not in the Done list yet. Then 6.5a (you: licence and certificate), 6.5b, 6.6, 6.7 (you), 6.8 (you). 13.3 (you), the clean install test with speech, is still open and can be done together with 6.7; 13.2 follows 6.6.
 Branch: adr/6-uiaccess-signing-installer
-ADR: 0055, 0056, 0057 (Proposed)
+ADR: 0055 for 6.4, 0056 for 6.5a and 6.5b, 0057 for 6.6 (all Accepted)
 Last approved: B-012, fix/B-012-dotnet-text-box-timeout (PR #178, merged), 2026-12-27, by your /flow:approve B-012 with no notes; ADR 0054 was accepted with its plan. Still yours: the Status lines of 0008 ("partly superseded by 0052") and of 0028 and 0035 ("partly superseded by 0049"). Before it: B-016 (PR #175, merged), 2026-12-27.
 Stacking: off (your decision, 2026-12-25). It was on from 2026-12-24 on integration/13-speech.
 Integration branch: none
@@ -105,6 +105,7 @@ Run by Claude at your request on integration/13-speech with `scripts/verify` (co
 ## Notes
 
 - ADRs proposed on 2026-12-27 for Phase 6 (branch adr/6-uiaccess-signing-installer), from the code, the docs and one throwaway crate; Clearview was not built or run. 0055 UIAccess in a separate release build (6.4): a cargo feature that is off by default, because such an exe does not start from `cargo run` and breaks `cargo test` (error 740, measured). 0056 Signing (6.5a, 6.5b): Certum's open source certificate, recommended; it shows your legal name, and needs a licence, which the repository does not have. 0057 Installer (6.6): Inno Setup 7. 6.7 and 6.8 are your tests and need no ADR.
+- All three accepted by your /flow:approve 6 on 2026-12-27. Next: /flow:merge 6 (PR #179), then 6.4.
 - This machine has `EnableSecureUIAPaths` 0 (the Windows default is 1), so a UIAccess test here does not show that the install folder is right.
 
 - ADRs proposed on 2026-12-24 for Phase 13 (branch adr/13-speech-release), from the code and the docs; nothing was run. 0039 Speech is on by default (13.1a): the default flips, a saved choice is kept, one spoken line on a first launch; it keeps every echo default as it is, because 8.3 and the tester builds gave no input. 0040 The `tts` cargo feature stays: no code. 0041 A voice that cannot be used (13.1b): the next voice is tried and the panel says so. Accept with /flow:approve 13 (all three) or by number; then /flow:merge 13. If 0039 is accepted, one sentence of docs/PRODUCT.md "Not in v1" changes in 13.1a, and Invariant 6 is rewritten. If 0041 is accepted, 0012's Status line needs "partly superseded by 0041", which is yours to change or ask for.

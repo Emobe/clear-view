@@ -1,6 +1,6 @@
 # 0056: Signing with a certificate in the owner's name
 
-Status: Proposed
+Status: Accepted
 Date: 2026-12-27
 Item: 6.3 (built by 6.5a and 6.5b)
 Supersedes: none
