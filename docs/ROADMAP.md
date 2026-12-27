@@ -1,6 +1,6 @@
 # ROADMAP
 
-Windows v1 only. Read docs/PRODUCT.md first: it says what v1 is and what it isn't, and it wins if this file disagrees with it. Speech (v1.1) is planned in "Speech track (v1.1)" below, and redrawn text (M7) in Phase 14. Phase 15 (UI remake) is named but not planned yet. Other work after v1 is listed under "Later" in PRODUCT.md and is not planned here.
+Windows v1 only. Read docs/PRODUCT.md first: it says what v1 is and what it isn't, and it wins if this file disagrees with it. Speech (v1.1) is planned in "Speech track (v1.1)" below, and redrawn text (M7) in Phase 14. Phase 15 (UI remake) is named but not planned yet, and Phase 16 compares Clearview with ZoomText. Other work after v1 is listed under "Later" in PRODUCT.md and is not planned here.
 
 Numbered items. Commands take the number: `/flow:step 1.3`, `/flow:adr 2.1`. Status lives in docs/STATUS.md, decisions in docs/adr/. Each phase ends in a state that builds, runs and does not regress the one before. Items marked (ADR first) need an Accepted ADR before any code. Items marked (you) are done by you, not the agent: `/flow:next` tells you what to do, and you run `/flow:approve` with that number once it's done.
 
@@ -291,6 +291,13 @@ Acceptance: at 10x in Brave, ordinary text on a still page has even stems in one
 ## Phase 15: UI remake
 
 Added 2026-12-27 at your request, to be planned later: it has no steps, order or ADR yet. A remake of Clearview's own UI, the settings panel. Before any code, decide with you what is wrong with the panel today and what the new one must do, then write the steps here.
+
+## Phase 16: What ZoomText has that Clearview doesn't
+
+Added 2026-12-27 at your request. Docs only, no code. Best done before Phase 15 is planned, because the new panel has to hold whatever comes out of it.
+
+16.1 Compare: every feature of the current ZoomText, magnifier and speech, from its own user guide and release notes with links, next to what Clearview has. Each is marked have, partly, planned (with the item), on the later list, or missing. Results in docs/prototypes/zoomtext-features.md. Include what the tester uses (8.3) if it is known by then.
+16.2 (you) Go through what is partly there or missing: want, later or no. What you want becomes steps here or in Phase 15, "later" goes in PRODUCT.md "Later", and "no" is recorded with the reason.
 
 ## Speech track: later, not planned here
 
