@@ -61,6 +61,8 @@ When running cargo build, suppress warnings with `RUSTFLAGS="-Awarnings" cargo b
 
 The tester exe is built with plain `cargo build --release` and no `RUSTFLAGS`: the variable replaces the static C runtime flag in `.cargo/config.toml`. Output is `target\release\clear-view.exe`; TESTER.md goes with it.
 
+The public release exe is built with `scripts/build-release.ps1` (ADR 0055): `cargo build --release --features uiaccess`, copied to `target\dist\clear-view.exe`, its manifest read back with `mt.exe`. It cannot be started from the build folder (error 740): Windows starts it only when it is signed, and normally only from a folder such as Program Files. The gate never uses the feature. `[system] uiaccess yes, integrity high` in the log says it worked.
+
 Windows only for now. Will not compile on other platforms.
 
 Performance: `CV_PERF=1` makes the app print a `[perf]` line a second; `scripts/perf-sample.ps1` samples CPU and GPU of the running app. Method in docs/prototypes/performance.md.
@@ -213,3 +215,4 @@ Speech steps also run `cargo build -p app --no-default-features`.
 17. Every exit path (window close, Ctrl+C, console close, panic) shows the system cursor again and destroys the overlay window (PRODUCT principle 2). (check: needs a run)
 18. `wnd_proc` borrows no state, and the magnifier is never called from inside its own `apply_layout`. (check)
 19. Any thread that changes state the panel shows calls `request_repaint()` through `app::RepaintSlot`; the panel never polls. (check)
+20. `uiaccess` is not a default feature (ADR 0055): the `default = [...]` line in crates/app/Cargo.toml does not name it, and neither does any other feature.

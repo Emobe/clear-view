@@ -483,7 +483,7 @@ The six Done items recorded without your hand test (9.6c2, 9.6c3, 9.7, 9.8a, 9.8
 ## Missing
 
 The roadmap (docs/ROADMAP.md) lists what is not built; items not in "Done" above are not done. Audited 2026-12-20:
-- UIAccess manifest, build script or signing (roadmap 6.3 to 6.6, on hold): no build.rs in any crate, no match for "uiaccess" or ".manifest" in crates/ or Cargo.toml.
+- Signing and the installer (roadmap 6.5a to 6.6; ADR 0056, 0057). The UIAccess manifest and build script (6.4) are built and wait for your test.
 - docs/FEEDBACK.md (roadmap 1.8, 3.6, 4.9 and later tester items) does not exist.
 - docs/prototypes/zoomtext-speech-usage.md (roadmap 8.3, held) does not exist.
 - Git tag v0.2.0 (roadmap 3.6) does not exist; only v0.1.0 (1.7).
