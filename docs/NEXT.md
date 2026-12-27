@@ -1,6 +1,6 @@
 # Next
 
-State: awaiting-approval
+State: in-progress
 Item: 14.1 Measure redrawn text (M7). 6.8 (you) is also open. The defaults for sharpening (6.9) and fringe removal (6.10) are not picked yet; both are off.
 Branch: step/14.1-text-probe
 ADR: 0061 and 0063 (Accepted 2026-12-27); also 0031, 0037 and 0054
@@ -20,7 +20,13 @@ B-019 was built on 2026-12-25 from ADR 0048 and approved the same day (docs/BUGS
 
 ## Verify
 
-Not run yet, at your request ("don't verify yet", 2026-12-27). 14.1 is the measurement, so it can't be approved before the run.
+Started on 2026-12-27 and paused by you the same day; wait for your word before running it again. 14.1 is the measurement, so it can't be approved before a full run.
+
+Where to resume:
+- Results so far are at the top of docs/prototypes/redrawn-text.md: Wikipedia is over the 300 ms limit, GitHub and BBC News time out at 500 ms.
+- text_probe.rs has uncommitted fixes from the run (largest window, `--front`, waiting for the page, a stop for repeated lines, `--timeout`). They compile; the Gate has not been run on them.
+- Next run: `& ./scripts/verify/t-14.1.ps1 -Scales 1 -Extra '--repeat 3 --timeout 5000'` from PowerShell, for the real times of GitHub and BBC News and the first picture check. Then 150%.
+- The last run was stopped before it measured anything, so the stop for repeated lines is not proved in the whole-window read.
 
 1. Tell Claude to run `scripts/verify/t-14.1.ps1` (local, not in git): Brave with new profiles on a hidden desktop, Wikipedia, GitHub and BBC News, at 100% and 150%. Nothing should show on your screen; no keys or pointer are used. Claude fills in the tables in docs/prototypes/redrawn-text.md.
 2. Notepad and File Explorer (`-Programs`) may open on your own desktop instead; say separately whether that may run.
@@ -30,7 +36,7 @@ Not run yet, at your request ("don't verify yet", 2026-12-27). 14.1 is the measu
 
 - Plan approved in chat on 2026-12-27, with two readings of ADR 0061: the 300 ms is the median of the repeated reads with the half view around, on any of the three pages; Notepad and File Explorer at 150% are left out, because both monitors are at 100%.
 - Built: `text_probe`, `examples/common/text_check.rs`, `windows` features for Direct2D, DirectWrite and PrintWindow, and a `#[path]` in range_guard.rs so the probe runs the app's own guard. No change to what the app does.
-- The probe has never read a real window yet. Its drawing and rules are unit-tested; the UI Automation calls and `PrintWindow` on a hidden desktop are not proved.
+- Reading Brave on a hidden desktop works. `PrintWindow` there and the picture check are not proved yet; the drawing and the rules are unit-tested.
 - Before the run: `cargo build --release -p cv-platform-win --example text_probe`.
 - What the ADRs leave open, and what the probe does instead, is in docs/prototypes/redrawn-text.md.
 

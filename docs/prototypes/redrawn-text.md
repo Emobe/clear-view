@@ -1,6 +1,12 @@
 # Reading text with its fonts, and checking it against the picture (roadmap 14.1, ADR 0061, 0063)
 
-**Not measured yet.** The probe is built (branch step/14.1-text-probe); the run waits for your go. The tables below are empty until then.
+**Not finished: paused by you on 2026-12-27.** The tables below are empty until a full run. What there is so far, Brave at 100% on a hidden desktop, 3 reads per view:
+
+- Wikipedia: a view took 340 ms (median of 6 views' medians; the views 309 to 545). `GetVisibleRanges` alone took about 200 ms of it. That is over the 300 ms limit.
+- GitHub and BBC News: all 6 views hit UI Automation's 500 ms limit, the app's own, so there is no time for them yet.
+- All three pages were loaded at the same time while each was read.
+- The picture check has not run on any page yet.
+- At some places Brave gives the same line again and again as the next one, so a walk line by line needs a stop for that.
 
 ## Method
 
