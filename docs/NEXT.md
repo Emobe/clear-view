@@ -16,7 +16,7 @@ B-019 was built on 2026-12-25 from ADR 0048 and approved the same day (docs/BUGS
 
 ## Verify
 
-6.4 (branch step/6.4-uiaccess-build, ADR 0055). Not run yet: on hold at your request on 2026-12-27. Checked so far: the gate, and the script itself (builds; stops for `RUSTFLAGS`, for an exe with no manifest and for one with `uiAccess="false"`).
+6.4 (branch step/6.4-uiaccess-build, ADR 0055). Step 4 passed on 2026-12-27 (run by Claude at your request with `scripts/verify`, debug build, speech off, fullscreen and docked top); steps 1 to 3 and 5 are yours and not run yet, so whether Windows grants UIAccess is still open. Also checked: the gate, and the script itself (builds; stops for `RUSTFLAGS`, for an exe with no manifest and for one with `uiAccess="false"`).
 
 The test certificate goes into this machine's Trusted Root store: until step 5, Windows trusts anything signed with its key. Do step 5 even if a check fails, or use a test machine. Close Clearview first.
 
@@ -37,6 +37,7 @@ Copy-Item target\dist\clear-view.exe 'C:\Program Files\Clearview\'
 2. Open the Start menu with the magnifier on, fullscreen and then docked. It is magnified and not on top of the overlay, and you can still reach the settings window. **Stop if the overlay or the pan window shows inside its own picture** (ADR 0055, stop condition).
 3. With an admin Notepad in front: the hotkeys work, a lone Ctrl silences speech, and the view follows the caret.
 4. `cargo run` with speech off: it starts, says `[system] uiaccess no, integrity medium`, and magnifies as before.
+   **Passed 2026-12-27**, from the logs: that line in both modes, the overlay shown and hidden by Z, zoom 4 to 5 and back, the view target going from caret to pointer, 0 utterances, 0 focus reads, 0 reading sessions, exit code 0 with the cursor shown. The magnified picture itself was not seen: the overlay cannot be captured.
 5. Clean up: quit Clearview, then in PowerShell as administrator:
 
 ```powershell
