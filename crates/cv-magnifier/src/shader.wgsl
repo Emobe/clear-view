@@ -2,7 +2,7 @@
 // + edge_threshold 4 bytes + pointer_kind 4 bytes + mask size 8 bytes + hotspot 8 bytes
 // + size 4 bytes + outline 4 bytes + fill colour 16 bytes + outline colour 16 bytes
 // + mark rect 16 bytes + mark colour 16 bytes + mark style 4 bytes + mark thickness 4 bytes
-// + padding 8 bytes).
+// + sharpen 4 bytes + padding 4 bytes).
 // color_mode:     0=None, 1=Inverted, 2=Greyscale, 3=GreyscaleInverted
 // interp_mode:    0=Bilinear, 1=Bicubic (Catmull-Rom), 2=Sharp bilinear, 3=cleanEdge
 // cursor_x/y:     pointer position in output window pixels; 0xFFFFFFFF on both when the pointer
@@ -20,6 +20,8 @@
 // mark_style:     0=nothing, 1=frame outside the word, 2=line below it, 3=colour over it
 //                 (cv-core HighlightStyle)
 // mark_thickness: width of the frame's or underline's line in output pixels
+// sharpen:        how much text edges are sharpened (ADR 0058), 0–1; 0 leaves the picture alone.
+//                 The magnifier sends more than 0 for interp_mode 0 and 1 only
 //
 // gfx.rs appends clean_edge.wgsl to this file before compiling, which defines sample_clean_edge.
 struct Uniforms {
@@ -45,7 +47,7 @@ struct Uniforms {
     mark_colour:    vec4<f32>,
     mark_style:     u32,
     mark_thickness: f32,
-    pad0:           u32,
+    sharpen:        f32,
     pad1:           u32,
 }
 
@@ -136,6 +138,75 @@ fn sample_sharp(texel: vec2<f32>, dims: vec2<f32>, scale: vec2<f32>) -> vec4<f32
     return textureSampleLevel(frame_tex, frame_samp, (base + f) / dims, 0.0);
 }
 
+fn luma(c: vec3<f32>) -> f32 {
+    return dot(c, vec3(0.299, 0.587, 0.114));
+}
+
+// Contour sharpening (ADR 0058): `base`, the Bilinear or Bicubic colour at `texel` (in texel
+// units), pushed toward the darker or the lighter of the two colours around it. A grey edge pixel
+// of a letter says how much of it the letter covers, so the letter's edge is where the blend is
+// halfway between the two. `scale` is output pixels per texel: the step is about 1.5 of them wide.
+fn sharpen_edges(base: vec4<f32>, texel: vec2<f32>, scale: f32) -> vec4<f32> {
+    let o     = clamp(base.rgb, vec3(0.0), vec3(1.0));
+    let pixel = texel - 0.5;
+    let ip    = vec2<i32>(floor(pixel));
+    let frac  = fract(pixel);
+    let imax  = vec2<i32>(textureDimensions(frame_tex, 0)) - vec2(1);
+
+    // The 4x4 texels Bicubic reads.
+    var rgb: array<vec3<f32>, 16>;
+    var lum: array<f32, 16>;
+    for (var j = 0i; j < 4i; j = j + 1) {
+        for (var i = 0i; i < 4i; i = i + 1) {
+            let coord = clamp(ip + vec2(i - 1, j - 1), vec2(0), imax);
+            let c = textureLoad(frame_tex, coord, 0).rgb;
+            rgb[j * 4 + i] = c;
+            lum[j * 4 + i] = luma(c);
+        }
+    }
+
+    // The darkest and lightest texel in the 3x3 around each of the middle four, blended with the
+    // bilinear weights: picking one pair for the whole texel would make the result jump at texel
+    // borders. On a tie the first in row order wins.
+    var lo = vec3(0.0);
+    var hi = vec3(0.0);
+    for (var j = 0i; j < 2i; j = j + 1) {
+        for (var i = 0i; i < 2i; i = i + 1) {
+            var low      = rgb[j * 4 + i];
+            var low_lum  = lum[j * 4 + i];
+            var high     = low;
+            var high_lum = low_lum;
+            for (var n = 0i; n < 3i; n = n + 1) {
+                for (var m = 0i; m < 3i; m = m + 1) {
+                    let at = (j + n) * 4 + i + m;
+                    if lum[at] < low_lum {
+                        low     = rgb[at];
+                        low_lum = lum[at];
+                    }
+                    if lum[at] > high_lum {
+                        high     = rgb[at];
+                        high_lum = lum[at];
+                    }
+                }
+            }
+            let wx = select(1.0 - frac.x, frac.x, i == 1);
+            let wy = select(1.0 - frac.y, frac.y, j == 1);
+            lo += wx * wy * low;
+            hi += wx * wy * high;
+        }
+    }
+
+    let contrast = luma(hi) - luma(lo);
+    if contrast <= 0.0001 {
+        return vec4(o, base.a);
+    }
+    let t = clamp((luma(o) - luma(lo)) / contrast, 0.0, 1.0);
+    let s = clamp((t - 0.5) * max(1.0, scale / 1.5) + 0.5, 0.0, 1.0);
+    // Nothing at low contrast, and nothing below 1.5x.
+    let k = u.sharpen * smoothstep(0.05, 0.15, contrast) * smoothstep(1.5, 3.0, scale);
+    return vec4(mix(o, mix(lo, hi, s), k), base.a);
+}
+
 // Coverage of the pointer mask at `m`, in mask pixels (mask pixel i covers [i, i+1)). 0 outside
 // the mask, so the outline can grow past its edge without smearing the border pixels.
 fn mask_coverage(m: vec2<f32>, dims: vec2<f32>) -> f32 {
@@ -220,6 +291,10 @@ fn fs(in: VOut) -> @location(0) vec4<f32> {
         col = sample_clean_edge(texel, dims);
     } else {
         col = textureSample(frame_tex, frame_samp, uv);
+    }
+
+    if u.sharpen > 0.0 {
+        col = sharpen_edges(col, texel, min(scale.x, scale.y));
     }
 
     // Apply colour filter.

@@ -226,7 +226,7 @@ impl WgpuState {
         let bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label:   Some("magnify-bgl"),
             entries: &[
-                // binding 0 — Uniforms (144 bytes: crop + modes + cursor + edge threshold + pointer + mark)
+                // binding 0 — Uniforms (144 bytes: crop + modes + cursor + edge threshold + pointer + mark + sharpen)
                 wgpu::BindGroupLayoutEntry {
                     binding:    0,
                     visibility: wgpu::ShaderStages::FRAGMENT,
@@ -562,7 +562,7 @@ fn dx12_instance() -> wgpu::Instance {
 }
 
 /// The uniform buffer contents; layout matches `Uniforms` in shader.wgsl (the `vec4`s sit
-/// on 16-byte offsets; the last 8 bytes are padding, left zero).
+/// on 16-byte offsets; the last 4 bytes are padding, left zero).
 fn uniform_bytes(u: &Uniforms) -> [u8; UNIFORM_SIZE as usize] {
     let mut bytes = [0u8; UNIFORM_SIZE as usize];
     let mut put = |at: usize, v: [u8; 4]| bytes[at..at + 4].copy_from_slice(&v);
@@ -597,6 +597,7 @@ fn uniform_bytes(u: &Uniforms) -> [u8; UNIFORM_SIZE as usize] {
     }
     put(128, m.style.to_ne_bytes());
     put(132, m.thickness.to_ne_bytes());
+    put(136, u.sharpen.to_ne_bytes());
     bytes
 }
 
@@ -713,10 +714,16 @@ mod tests {
         });
         let target_view = target.create_view(&Default::default());
 
-        let modes = [("Bilinear", 0u32), ("Bicubic", 1), ("Sharp", 2), ("CleanEdge", 3)];
+        let modes = [
+            ("Bilinear", 0u32, 0.0),
+            ("Bicubic", 1, 0.0),
+            ("Sharp", 2, 0.0),
+            ("CleanEdge", 3, 0.0),
+            ("Bicubic sharpened", 1, 1.0),
+        ];
         let edge_threshold = cv_core::AppState::default().edge_threshold;
 
-        println!("{:<8} {:>5} {:>10} {:>10}", "frame", "zoom", "mode", "ms/frame");
+        println!("{:<8} {:>5} {:>18} {:>10}", "frame", "zoom", "mode", "ms/frame");
         for (frame_name, pixels) in bench_frames(W, H) {
             queue.write_texture(
                 wgpu::TexelCopyTextureInfo {
@@ -732,7 +739,7 @@ mod tests {
             for zoom in [10.0f32, 20.0] {
                 let side = 1.0 / zoom;
                 let crop = [0.5 - side / 2.0, 0.5 - side / 2.0, side, side];
-                for (mode_name, mode) in modes {
+                for (mode_name, mode, sharpen) in modes {
                     let uniforms = Uniforms {
                         crop,
                         color_mode: 0,
@@ -740,6 +747,7 @@ mod tests {
                         cursor_x: CURSOR_HIDDEN,
                         cursor_y: CURSOR_HIDDEN,
                         edge_threshold,
+                        sharpen,
                         pointer: PointerDraw::marker(POINTER_NONE),
                         mark: MarkDraw::NONE,
                     };
@@ -761,7 +769,7 @@ mod tests {
                     }
                     device.poll(wgpu::PollType::wait_indefinitely()).expect("poll");
                     let ms = start.elapsed().as_secs_f64() * 1000.0 / FRAMES as f64;
-                    println!("{frame_name:<8} {zoom:>5} {mode_name:>10} {ms:>10.3}");
+                    println!("{frame_name:<8} {zoom:>5} {mode_name:>18} {ms:>10.3}");
                 }
             }
         }
@@ -869,6 +877,7 @@ mod tests {
             cursor_x: 16,
             cursor_y: 16,
             edge_threshold: 0.1,
+            sharpen: 0.0,
             pointer,
             mark: MarkDraw::NONE,
         };
@@ -900,8 +909,7 @@ mod tests {
         assert_eq!(rgb(&out, 16, 27), black, "the circle's ring");
     }
 
-    /// A small offscreen target for the shader tests: a 4x4 frame of one colour and a 4x4 mask,
-    /// all drawn.
+    /// A small offscreen target for the shader tests: a small frame and a 4x4 mask, all drawn.
     struct Offscreen {
         device: wgpu::Device,
         queue: wgpu::Queue,
@@ -917,18 +925,23 @@ mod tests {
         /// SIDE * 4 bytes, padded to COPY_BYTES_PER_ROW_ALIGNMENT.
         const ROW: u32 = 256;
 
-        /// `None` when there is no DX12 adapter.
+        /// A 4x4 frame of one colour. `None` when there is no DX12 adapter.
         fn new(frame_rgb: [u8; 3]) -> Option<Self> {
+            Self::with_frame(4, 4, &[frame_rgb; 16])
+        }
+
+        /// A frame of `w * h` RGB pixels, top-down. `None` when there is no DX12 adapter.
+        fn with_frame(w: u32, h: u32, frame_rgb: &[[u8; 3]]) -> Option<Self> {
             let (device, queue, adapter_name) = pollster::block_on(headless_device())?;
             println!("adapter: {adapter_name}");
 
             let format = wgpu::TextureFormat::Bgra8Unorm;
             let (pipeline, bgl) = WgpuState::make_pipeline(&device, format);
-            let (frame_tex, frame_view) = WgpuState::make_frame_texture(&device, 4, 4);
+            let (frame_tex, frame_view) = WgpuState::make_frame_texture(&device, w, h);
             let sampler = WgpuState::make_sampler(&device);
             let uniform_buf = WgpuState::make_uniform_buf(&device);
             let (mask_tex, mask_view) = WgpuState::make_mask_texture(&device, 4, 4);
-            let fill = |texture: &wgpu::Texture, pixel: &[u8]| {
+            let upload = |texture: &wgpu::Texture, bytes: &[u8]| {
                 queue.write_texture(
                     wgpu::TexelCopyTextureInfo {
                         texture,
@@ -936,18 +949,18 @@ mod tests {
                         origin:    wgpu::Origin3d::ZERO,
                         aspect:    wgpu::TextureAspect::All,
                     },
-                    &pixel.repeat(16),
+                    bytes,
                     wgpu::TexelCopyBufferLayout {
                         offset:         0,
-                        bytes_per_row:  Some(4 * pixel.len() as u32),
+                        bytes_per_row:  Some(bytes.len() as u32 / texture.height()),
                         rows_per_image: None,
                     },
-                    wgpu::Extent3d { width: 4, height: 4, depth_or_array_layers: 1 },
+                    texture.size(),
                 );
             };
-            let [r, g, b] = frame_rgb;
-            fill(&frame_tex, &[b, g, r, 255]);
-            fill(&mask_tex, &[255]);
+            let bgra: Vec<u8> = frame_rgb.iter().flat_map(|&[r, g, b]| [b, g, r, 255]).collect();
+            upload(&frame_tex, &bgra);
+            upload(&mask_tex, &[255; 16]);
             let bind_group =
                 WgpuState::make_bind_group(&device, &bgl, &frame_view, &sampler, &uniform_buf, &mask_view);
 
@@ -1016,6 +1029,7 @@ mod tests {
             cursor_x: CURSOR_HIDDEN,
             cursor_y: CURSOR_HIDDEN,
             edge_threshold: 0.1,
+            sharpen: 0.0,
             pointer: PointerDraw::marker(POINTER_NONE),
             mark: MarkDraw::NONE,
         }
@@ -1098,6 +1112,100 @@ mod tests {
         for color_mode in 0..4 {
             let without = target.render(&Uniforms { color_mode, ..plain() });
             assert_eq!(without, target.render(&Uniforms { color_mode, mark: off, ..plain() }));
+        }
+    }
+
+    /// With no sharpening (ADR 0058) Bilinear and Bicubic draw what they drew before it: the same
+    /// sums done here, on a frame of noise at 8x, where the positions are exact for the sampler.
+    /// Needs a GPU, so it is ignored by `cargo test`. Run with
+    /// `cargo test -p cv-magnifier sharpen -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn sharpen_strength_zero_matches_plain_sampling() {
+        const SIDE: usize = 8;
+        let (_, noise) = bench_frames(SIDE as u32, SIDE as u32).remove(2);
+        let frame: Vec<[u8; 3]> = noise.chunks(4).map(|p| [p[2], p[1], p[0]]).collect();
+        let Some(target) = Offscreen::with_frame(SIDE as u32, SIDE as u32, &frame) else {
+            println!("no DX12 adapter; skipped");
+            return;
+        };
+        let bilinear = |t: f32| [0.0, 1.0 - t, t, 0.0];
+        // Catmull-Rom, as `cubic_weights`.
+        let bicubic = |t: f32| {
+            let (t2, t3) = (t * t, t * t * t);
+            [
+                -0.5 * t3 + t2 - 0.5 * t,
+                1.5 * t3 - 2.5 * t2 + 1.0,
+                -1.5 * t3 + 2.0 * t2 + 0.5 * t,
+                0.5 * t3 - 0.5 * t2,
+            ]
+        };
+        // Texels 0..4 of 8 over 32 output pixels, so the clamped border is in it too.
+        let crop = [0.0, 0.0, 0.5, 0.5];
+        let check = |interp_mode, weights: &dyn Fn(f32) -> [f32; 4]| {
+            let out = target.render(&Uniforms { crop, interp_mode, ..plain() });
+            for y in 0..Offscreen::SIDE {
+                for x in 0..Offscreen::SIDE {
+                    let (px, py) = ((x as f32 + 0.5) / 8.0 - 0.5, (y as f32 + 0.5) / 8.0 - 0.5);
+                    let (wx, wy) = (weights(px - px.floor()), weights(py - py.floor()));
+                    let at = |p: f32, n: usize| (p.floor() as i32 + n as i32 - 1).clamp(0, SIDE as i32 - 1) as usize;
+                    let got = Offscreen::rgb(&out, x, y);
+                    for (c, got) in got.into_iter().enumerate() {
+                        let sum: f32 = (0..4)
+                            .flat_map(|j| (0..4).map(move |i| (i, j)))
+                            .map(|(i, j)| wx[i] * wy[j] * frame[at(py, j) * SIDE + at(px, i)][c] as f32)
+                            .sum();
+                        let want = sum.clamp(0.0, 255.0);
+                        assert!((got as f32 - want).abs() <= 1.0, "mode {interp_mode} ({x}, {y}) channel {c}: {got}, not {want}");
+                    }
+                }
+            }
+        };
+        check(0, &bilinear);
+        check(1, &bicubic);
+    }
+
+    /// Sharpening has nothing to sharpen in one colour. Ignored and run as
+    /// `sharpen_strength_zero_matches_plain_sampling`.
+    #[test]
+    #[ignore]
+    fn sharpening_leaves_a_flat_frame_alone() {
+        let Some(target) = Offscreen::new([100, 150, 200]) else {
+            println!("no DX12 adapter; skipped");
+            return;
+        };
+        for interp_mode in [0, 1] {
+            let without = target.render(&Uniforms { interp_mode, ..plain() });
+            assert_eq!(without, target.render(&Uniforms { interp_mode, sharpen: 1.0, ..plain() }));
+        }
+    }
+
+    /// Black, one mid grey and white columns at 10x: the edge goes from 14 or more output pixels
+    /// wide to at most 4 (ADR 0058). The view is placed so the grey column's centre falls between
+    /// two output pixels; elsewhere Bilinear can take 5. Ignored and run as
+    /// `sharpen_strength_zero_matches_plain_sampling`.
+    #[test]
+    #[ignore]
+    fn sharpening_narrows_a_grey_edge() {
+        let row = [0u8, 0, 0, 128, 255, 255, 255, 255].map(|v| [v; 3]);
+        let Some(target) = Offscreen::with_frame(8, 8, &row.repeat(8)) else {
+            println!("no DX12 adapter; skipped");
+            return;
+        };
+        // 3.2 texels over 32 output pixels, around the grey column's centre at 3.5.
+        let crop = [1.9 / 8.0, 2.4 / 8.0, 3.2 / 8.0, 3.2 / 8.0];
+        for interp_mode in [0, 1] {
+            let width = |sharpen| {
+                let out = target.render(&Uniforms { crop, interp_mode, sharpen, ..plain() });
+                let v: Vec<u8> = (0..Offscreen::SIDE).map(|x| Offscreen::rgb(&out, x, 16)[0]).collect();
+                assert!(v[0] < 26 && v[31] > 229, "{v:?}");
+                assert!(v.windows(2).all(|p| p[0] <= p[1]), "never back down: {v:?}");
+                v.iter().filter(|&&v| (26..=229).contains(&v)).count()
+            };
+            let (plain, sharp) = (width(0.0), width(1.0));
+            println!("mode {interp_mode}: {plain} px, sharpened {sharp} px");
+            assert!(plain >= 14);
+            assert!(sharp <= 4);
         }
     }
 
