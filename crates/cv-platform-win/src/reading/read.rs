@@ -220,6 +220,9 @@ impl Reader {
                     return Ok(Found::NotReady(why));
                 }
                 let id = runtime_id(&current);
+                // Every place is compared with a copy: a browser's end after an empty password field at
+                // the end of the page is past the last place reading gets to until it is copied (B-016).
+                let document = timed(|| unsafe { document.Clone() })?;
                 let pid = unsafe { current.CachedProcessId() }.map_or(0, |pid| pid as u32);
                 return Ok(Found::Holder(Holder { element: current, pattern, id, document, pid }));
             }
@@ -838,6 +841,9 @@ fn line_start(point: &Range) -> Outcome<Range> {
 }
 
 /// From `at` to the end of a line, at most to the end of `until`. `None` when that is not past `at`.
+///
+/// Told by a copy of the end, which is where the next chunk starts: in a browser the end of an empty
+/// password field's next line is past `at` until the range is copied, and at `at` after (B-016).
 fn line_from(at: &Range, until: &Range, by: LineBy) -> Outcome<Option<Range>> {
     let line = match by {
         LineBy::There => to_end_of(at, &expanded(at, TextUnit_Line)?)?,
@@ -849,7 +855,8 @@ fn line_from(at: &Range, until: &Range, by: LineBy) -> Outcome<Option<Range>> {
         LineBy::Rest => to_end_of(at, until)?,
     };
     clamp_end(&line, until)?;
-    Ok((order(&line, END, at, START)? > 0).then_some(line))
+    let next = collapsed(&line, END)?;
+    Ok((order(&next, START, at, START)? > 0).then_some(line))
 }
 
 /// From the start of `at` to the end of `unit`.
