@@ -115,6 +115,8 @@ pub(crate) struct Uniforms {
     pub edge_threshold: f32,
     /// How strongly text edges are sharpened (ADR 0058), 0–1; `AppState::sharpening`.
     pub sharpen: f32,
+    /// 1 takes the coloured edges of ClearType text out of every texel read (ADR 0059), else 0.
+    pub defringe: u32,
     pub pointer: PointerDraw,
     pub mark: MarkDraw,
 }
@@ -694,6 +696,7 @@ impl<R: Renderer> View<R> {
             cursor_y,
             edge_threshold: state.edge_threshold,
             sharpen: state.sharpening(),
+            defringe: state.remove_fringes.into(),
             pointer,
             mark: self.mark_draw(state, &crop, win_w, win_h),
         };
@@ -783,8 +786,10 @@ impl<R: Renderer> View<R> {
             cursor_x,
             cursor_y,
             edge_threshold: 0.0,
-            // Nothing is enlarged here, so there is nothing to sharpen (ADR 0058).
+            // Nothing is enlarged here, so there is nothing to sharpen (ADR 0058) and
+            // no fringe big enough to see (ADR 0059).
             sharpen: 0.0,
+            defringe: 0,
             pointer,
             // The word is marked in the magnified view only (ADR 0030).
             mark: MarkDraw::NONE,
@@ -1541,10 +1546,11 @@ mod tests {
         rig.set(|s| s.sharpen_strength = 0.8);
         assert_eq!(uniform_writes(&rig.step().1), 0);
 
-        let changes: [&dyn Fn(&mut AppState); 6] = [
+        let changes: [&dyn Fn(&mut AppState); 7] = [
             &|s| s.color_filter = ColorFilter::Inverted,
             &|s| s.sharpen_text = true,
             &|s| s.sharpen_strength = 0.5,
+            &|s| s.remove_fringes = true,
             &|s| s.interpolation = Interpolation::Sharp,
             &|s| s.edge_threshold = 0.5,
             &|s| s.zoom = 4.0,
@@ -1586,6 +1592,7 @@ mod tests {
                 cursor_y: 540,
                 edge_threshold: 0.3,
                 sharpen: 0.0,
+                defringe: 0,
                 pointer: PointerDraw::marker(POINTER_CIRCLE),
                 mark: MarkDraw::NONE,
             })
@@ -1622,6 +1629,34 @@ mod tests {
     fn sharpening_switched_off_sends_zero() {
         assert_eq!(sharpen_sent(false, Interpolation::Bilinear), 0.0);
         assert_eq!(sharpen_sent(false, Interpolation::Bicubic), 0.0);
+    }
+
+    #[test]
+    fn fringe_removal_is_sent_in_every_mode() {
+        let sent = |remove_fringes, interpolation| {
+            let mut rig = Rig::new();
+            rig.set(|s| {
+                s.remove_fringes = remove_fringes;
+                s.interpolation = interpolation;
+                s.enabled = true;
+            });
+            let (_, gpu) = rig.step();
+            gpu.iter()
+                .find_map(|c| match c {
+                    Gpu::Uniforms(u) => Some(u.defringe),
+                    _ => None,
+                })
+                .expect("uniforms written")
+        };
+        for mode in [
+            Interpolation::Bilinear,
+            Interpolation::Bicubic,
+            Interpolation::Sharp,
+            Interpolation::CleanEdge,
+        ] {
+            assert_eq!(sent(true, mode), 1, "{mode:?}");
+            assert_eq!(sent(false, mode), 0, "{mode:?}");
+        }
     }
 
     #[test]
@@ -2706,6 +2741,15 @@ mod tests {
         rig.point_at(100, 200);
         rig.settle();
         assert_eq!(rig.pan_uniforms().expect("the pan shows").sharpen, 0.0);
+    }
+
+    #[test]
+    fn the_pan_window_never_removes_fringes() {
+        let mut rig = Rig::pan_rig(Edge::Top);
+        rig.set(|s| s.remove_fringes = true);
+        rig.point_at(100, 200);
+        rig.settle();
+        assert_eq!(rig.pan_uniforms().expect("the pan shows").defringe, 0);
     }
 
     #[test]
