@@ -39,7 +39,8 @@ Speech is **on** the first time you start clear-view. It says: "Clearview speech
 - **Display mode**: use **Fullscreen**. The docked modes (Top, Bottom, Left, Right) are old and being replaced; in them the mouse cannot reach the taskbar.
 - **Colour filter**: none, inverted, greyscale, greyscale + inverted
 - **Interpolation**: how the zoomed picture is smoothed. Bicubic is the default; try Sharp for crisper edges, or Smooth edges for rounded diagonals. With Smooth edges, the Edge threshold slider sets how alike two colours must be to count as one shape.
-- **Sharpen text edges**: crisper letters at high zoom, with Bilinear or Bicubic. **Strength** sets how much; turn it down if thin strokes look broken. On some screens letters can look coloured with it on.
+- **Sharpen text edges**: crisper letters at high zoom, with Bilinear or Bicubic. **Strength** sets how much; turn it down if thin strokes look broken. If letters look coloured with it on, switch on **Remove colour fringes from text** as well.
+- **Remove colour fringes from text**: takes the purple, blue and orange edges off letters. It works with every Interpolation choice. Small coloured details, such as icons, can look a little duller.
 
 Settings are saved automatically and come back next time.
 

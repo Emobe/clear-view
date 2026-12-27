@@ -4,11 +4,11 @@
 // hunterk), based on torcado's shadertoy version:
 // https://gist.githubusercontent.com/torcado194/e2794f5a4b22049ac0a41f972d14c329/raw/3221e8d66e885d6221db2bd4d4d4fd7546254cd6/cleanEdge-shadertoy.glsl
 //
-// Appended to shader.wgsl by gfx.rs; uses its `u` uniforms and `frame_tex`.
+// Appended to shader.wgsl by gfx.rs; uses its `u` uniforms and `load_texel`.
 // Changes from the source:
 // - SLOPE and CLEANUP are always on; rotation, zoom, offset and the debug toggle are removed.
 // - Line width is fixed at the libretro default 1.0; the similarity threshold is `u.edge_threshold`.
-// - Texels are read with textureLoad at floor(texel) + offset, clamped to the frame. The source
+// - Texels are read with load_texel (ADR 0059) at floor(texel) + offset, clamped to the frame. The source
 //   samples at ceil(px)/size with a nearest sampler, which is the same image shifted one texel;
 //   floor keeps it aligned with the other interpolation modes.
 // - The quadrant is step(0.5, local), not round(local): WGSL rounds 0.5 to even (0), GLSL leaves it
@@ -241,10 +241,63 @@ fn ce_slice_dist(
     return vec4(-1.0);
 }
 
-// Texel at `base + off * point_dir`, clamped to the frame, alpha forced to 1.
-fn ce_load(base: vec2<i32>, off: vec2<f32>, point_dir: vec2<f32>, imax: vec2<i32>) -> vec4<f32> {
-    let coord = clamp(base + vec2<i32>(off * point_dir), vec2(0), imax);
-    return vec4(textureLoad(frame_tex, coord, 0).rgb, 1.0);
+// Texel at `base + off * point_dir`, clamped to the frame, alpha forced to 1. `defringe` is a
+// literal, as in load_texel.
+fn ce_load(base: vec2<i32>, off: vec2<f32>, point_dir: vec2<f32>, imax: vec2<i32>, defringe: bool) -> vec4<f32> {
+    return vec4(load_texel(base + vec2<i32>(off * point_dir), imax, defringe).rgb, 1.0);
+}
+
+// The texels around the position: Up, Down, Forward and Back, relative to the quadrant of the
+// position within its texel, so `uuf` is two up and one forward. A struct, not an array: indexing
+// an array made this mode slower.
+struct CeTexels {
+    uub: vec4<f32>,
+    uu:  vec4<f32>,
+    uuf: vec4<f32>,
+    ubb: vec4<f32>,
+    ub:  vec4<f32>,
+    up:  vec4<f32>,
+    uf:  vec4<f32>,
+    uff: vec4<f32>,
+    bb:  vec4<f32>,
+    b:   vec4<f32>,
+    c:   vec4<f32>,
+    f:   vec4<f32>,
+    ff:  vec4<f32>,
+    dbb: vec4<f32>,
+    db:  vec4<f32>,
+    d:   vec4<f32>,
+    df:  vec4<f32>,
+    dff: vec4<f32>,
+    ddb: vec4<f32>,
+    dd:  vec4<f32>,
+    ddf: vec4<f32>,
+}
+
+fn ce_texels(base: vec2<i32>, pd: vec2<f32>, imax: vec2<i32>, defringe: bool) -> CeTexels {
+    return CeTexels(
+        ce_load(base, vec2(-1.0, -2.0), pd, imax, defringe), // uub
+        ce_load(base, vec2( 0.0, -2.0), pd, imax, defringe), // uu
+        ce_load(base, vec2( 1.0, -2.0), pd, imax, defringe), // uuf
+        ce_load(base, vec2(-2.0, -2.0), pd, imax, defringe), // ubb
+        ce_load(base, vec2(-1.0, -1.0), pd, imax, defringe), // ub
+        ce_load(base, vec2( 0.0, -1.0), pd, imax, defringe), // up
+        ce_load(base, vec2( 1.0, -1.0), pd, imax, defringe), // uf
+        ce_load(base, vec2( 2.0, -1.0), pd, imax, defringe), // uff
+        ce_load(base, vec2(-2.0,  0.0), pd, imax, defringe), // bb
+        ce_load(base, vec2(-1.0,  0.0), pd, imax, defringe), // b
+        ce_load(base, vec2( 0.0,  0.0), pd, imax, defringe), // c
+        ce_load(base, vec2( 1.0,  0.0), pd, imax, defringe), // f
+        ce_load(base, vec2( 2.0,  0.0), pd, imax, defringe), // ff
+        ce_load(base, vec2(-2.0,  1.0), pd, imax, defringe), // dbb
+        ce_load(base, vec2(-1.0,  1.0), pd, imax, defringe), // db
+        ce_load(base, vec2( 0.0,  1.0), pd, imax, defringe), // d
+        ce_load(base, vec2( 1.0,  1.0), pd, imax, defringe), // df
+        ce_load(base, vec2( 2.0,  1.0), pd, imax, defringe), // dff
+        ce_load(base, vec2(-1.0,  2.0), pd, imax, defringe), // ddb
+        ce_load(base, vec2( 0.0,  2.0), pd, imax, defringe), // dd
+        ce_load(base, vec2( 1.0,  2.0), pd, imax, defringe), // ddf
+    );
 }
 
 // cleanEdge sample at `texel` (position in texel units; texel i covers [i, i + 1)).
@@ -255,41 +308,20 @@ fn sample_clean_edge(texel: vec2<f32>, dims: vec2<f32>) -> vec4<f32> {
 
     let pd = step(vec2(0.5), local) * 2.0 - 1.0;
 
-    // Neighbour texels: Up, Down, Forward and Back, relative to the quadrant of the
-    // current position within the texel.
-    let uub = ce_load(base, vec2(-1.0, -2.0), pd, imax);
-    let uu  = ce_load(base, vec2( 0.0, -2.0), pd, imax);
-    let uuf = ce_load(base, vec2( 1.0, -2.0), pd, imax);
+    var t: CeTexels;
+    if u.defringe != 0u {
+        t = ce_texels(base, pd, imax, true);
+    } else {
+        t = ce_texels(base, pd, imax, false);
+    }
 
-    let ubb = ce_load(base, vec2(-2.0, -2.0), pd, imax);
-    let ub  = ce_load(base, vec2(-1.0, -1.0), pd, imax);
-    let up  = ce_load(base, vec2( 0.0, -1.0), pd, imax);
-    let uf  = ce_load(base, vec2( 1.0, -1.0), pd, imax);
-    let uff = ce_load(base, vec2( 2.0, -1.0), pd, imax);
-
-    let bb  = ce_load(base, vec2(-2.0,  0.0), pd, imax);
-    let b   = ce_load(base, vec2(-1.0,  0.0), pd, imax);
-    let c   = ce_load(base, vec2( 0.0,  0.0), pd, imax);
-    let f   = ce_load(base, vec2( 1.0,  0.0), pd, imax);
-    let ff  = ce_load(base, vec2( 2.0,  0.0), pd, imax);
-
-    let dbb = ce_load(base, vec2(-2.0,  1.0), pd, imax);
-    let db  = ce_load(base, vec2(-1.0,  1.0), pd, imax);
-    let d   = ce_load(base, vec2( 0.0,  1.0), pd, imax);
-    let df  = ce_load(base, vec2( 1.0,  1.0), pd, imax);
-    let dff = ce_load(base, vec2( 2.0,  1.0), pd, imax);
-
-    let ddb = ce_load(base, vec2(-1.0,  2.0), pd, imax);
-    let dd  = ce_load(base, vec2( 0.0,  2.0), pd, imax);
-    let ddf = ce_load(base, vec2( 1.0,  2.0), pd, imax);
-
-    var col = c;
+    var col = t.c;
 
     // c_orner, b_ack and u_p slices
     // (slices from neighbour texels only ever reach these 3 quadrants)
-    let c_col = ce_slice_dist(local, vec2( 1.0,  1.0), pd, up, uf, uff, b, c, f, ff, db, d, df, dff, ddb, dd, ddf);
-    let b_col = ce_slice_dist(local, vec2(-1.0,  1.0), pd, up, ub, ubb, f, c, b, bb, df, d, db, dbb, ddf, dd, ddb);
-    let u_col = ce_slice_dist(local, vec2( 1.0, -1.0), pd, d, df, dff, b, c, f, ff, ub, up, uf, uff, uub, uu, uuf);
+    let c_col = ce_slice_dist(local, vec2( 1.0,  1.0), pd, t.up, t.uf, t.uff, t.b, t.c, t.f, t.ff, t.db, t.d, t.df, t.dff, t.ddb, t.dd, t.ddf);
+    let b_col = ce_slice_dist(local, vec2(-1.0,  1.0), pd, t.up, t.ub, t.ubb, t.f, t.c, t.b, t.bb, t.df, t.d, t.db, t.dbb, t.ddf, t.dd, t.ddb);
+    let u_col = ce_slice_dist(local, vec2( 1.0, -1.0), pd, t.d, t.df, t.dff, t.b, t.c, t.f, t.ff, t.ub, t.up, t.uf, t.uff, t.uub, t.uu, t.uuf);
 
     if c_col.r >= 0.0 { col = c_col; }
     if b_col.r >= 0.0 { col = b_col; }

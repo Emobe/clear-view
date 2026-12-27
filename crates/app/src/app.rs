@@ -274,6 +274,8 @@ impl eframe::App for ClearViewApp {
                         );
                     });
                 });
+                // Works in every interpolation mode, so it is never greyed out (ADR 0059).
+                ui.checkbox(&mut s.remove_fringes, "Remove colour fringes from text");
 
                 ui.add_space(8.0);
 
@@ -523,6 +525,7 @@ fn apply_changes(live: &mut AppState, before: &AppState, after: &AppState) {
         edge_threshold,
         sharpen_text,
         sharpen_strength,
+        remove_fringes,
         display_mode,
         panel_size,
         panel_follows_monitor,
@@ -708,6 +711,15 @@ mod tests {
     fn the_sharpening_settings_are_copied() {
         let before = AppState::default();
         let after = AppState { sharpen_text: true, sharpen_strength: 0.6, ..before.clone() };
+        let mut live = AppState { enabled: true, ..before.clone() };
+        apply_changes(&mut live, &before, &after);
+        assert_eq!(live, AppState { enabled: true, ..after });
+    }
+
+    #[test]
+    fn the_fringe_setting_is_copied() {
+        let before = AppState::default();
+        let after = AppState { remove_fringes: true, ..before.clone() };
         let mut live = AppState { enabled: true, ..before.clone() };
         apply_changes(&mut live, &before, &after);
         assert_eq!(live, AppState { enabled: true, ..after });
