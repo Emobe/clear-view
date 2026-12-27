@@ -1,6 +1,6 @@
 # Next
 
-State: in-progress
+State: awaiting-approval
 Item: B-012 Mouse echo times out over a text box in a .NET window (minor). The only open bug. It still shows in the current build (2026-12-27, 2 of 2, docs/BUGS.md), so CLAUDE.md's check before a fix is done. The cause is found (docs/BUGS.md); the plan was approved in chat on 2026-12-27, with ADR 0054. B-006 was closed as not reproducible on 2026-12-27 (your decision; docs/BUGS.md), on fix/B-006-first-rest-after-magnifier-on, docs only; B-007 the same day. 13.2 waits for the UIAccess build (6.3 to 6.5, on hold), 13.3 and 13.4 are yours.
 Branch: fix/B-012-dotnet-text-box-timeout
 ADR: 0054 (Accepted with the plan); 0022, 0024, 0026 and 0031 (Accepted) cover the rest of the read.
@@ -13,6 +13,23 @@ Started fresh on 2026-12-25 (your decision): the unapproved work on B-019, B-018
 Probe run of 2026-12-25 (plan approved in chat; run by Claude at your request with `scripts/verify`, self-test all PASS, 0 `timed out` lines; settings.json restored with the same hash). Numbers and table in docs/prototypes/caret-sources.md "The unit at the end of a web text box". Brave and Edge alike, End and Right at the end of a text input, a textarea and `abc` before a filled or empty password field, 16 of 16 keys: `fit unit-doc 1 1 1 1  caret-doc 1 1  unit-at-doc-end 1 0`. ADR 0047 needs `unit-at-doc-end 0 0`, so the fix was not written. Notepad: `unit-doc 0 1 1 0`, `unit-at-doc-end 0 0`, "blank" as before.
 
 B-019 was built on 2026-12-25 from ADR 0048 and approved the same day (docs/BUGS.md "Fixed", docs/STATUS.md "Works"). The Status lines of 0038 ("partly superseded by 0047 and 0048") and 0047 ("superseded in part by 0048") are still yours to change or ask for.
+
+## Verify (B-012)
+
+`CV_HOVER_LOG=1`, speech on, mouse echo Word, a .NET (WinForms) window with the focus on a button.
+
+1. A text box of several lines: the first rest on a word says it, and so do the next ones. No `timed out` or `hung` line, and no new crash report (Application Error, UIAutomationCore.dll) for that program in the Windows event log.
+2. A text box of one line: a rest says the word. A password field says only its name and "password edit".
+3. Notepad: a rest still says the word.
+
+Run by Claude on 2026-12-27 with your go (debug build, simulated pointer, `scripts/verify/t-b012.ps1`), judged from the log: all three pass. Several lines: 3 words `via lines`, 23 to 42 ms, 5 characters each; the button by name; right of the text `blank`. One line: a word of 4 characters, 42 ms. Password field: `element`, 18 characters ("Pin, password edit"). Notepad: `text`, 9 ms, as before. 0 `timed out` or `hung` lines, 0 crash reports. Speech was not heard. After the run only comments and docs changed. Not run: Line mode, and the read key with the pointer over such a box.
+
+## How B-012 got here
+
+- Cause: `RangeFromPoint` on a .NET `TextBox` crashes in the other program, whose window then stands still (docs/BUGS.md, ADR 0054, dotnet/winforms#15043). Found with a probe on a hidden desktop (`scripts/verify/t-b012-hidden.ps1` and `b012_probe.rs`, untracked), so without the owner's mouse and keyboard.
+- Plan and ADR 0054 approved in chat on 2026-12-27. The plan said a box of one line would say the whole field for Word, because a probe found no word places there. That was wrong: only words scrolled out of sight have none, so the word is said. The ADR has the corrected facts.
+- Fix: `map::point_crashes` (an Edit of framework `WinForm`), `find_by_lines` in hover/read.rs, and `at_pointer` in reading/read.rs gives no start point there. No unit test can show the crash; the rule and the search have 5 tests.
+- `hover_probe` and `read_probe` still make the call: do not rest over a .NET text box with them.
 
 ## How B-016 got here
 
