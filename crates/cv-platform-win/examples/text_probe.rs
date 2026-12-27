@@ -30,7 +30,8 @@
 //! - `stop`: ADR 0064's rule, a place whose views take over 300 ms.
 //!
 //! Run: `cargo run --release -p cv-platform-win --example text_probe -- --title <part of a title>`.
-//! `--pid` picks the window by its process instead, or as well; `--front` first puts it in front of
+//! `--accept-parent` also reads a leaf whose range is enclosed by its raw parent, when the parent
+//! holds no other text, as links do; ADR 0064 drops it. `--pid` picks the window by its process instead, or as well; `--front` first puts it in front of
 //! the other windows of its desktop. `--scale 1.5` for a browser started at 150%, `--repeat` for the
 //! reads per view (5), `--timeout` for UI Automation's limit in ms (500, the app's), `--list` for the
 //! windows of this desktop.
@@ -200,7 +201,8 @@ mod probe {
     const LIMIT_MS: f64 = 300.0;
     /// ADR 0064: how long a read may take; then what is there is used.
     const READ_MAX: Duration = Duration::from_secs(1);
-    /// For the whole window, read only for the check.
+    /// For the whole window, read only for the check: with nine times nine points, and looking into
+    /// what is left out.
     const WINDOW_MAX: Duration = Duration::from_secs(20);
     /// ADR 0064: the most lines looked at in one leaf.
     const LINES_MAX: usize = 300;
@@ -238,6 +240,7 @@ mod probe {
         scroll: Vec<f64>,
         secret: Option<String>,
         around: Option<String>,
+        accept_parent: bool,
     }
 
     fn options() -> Options {
@@ -252,6 +255,7 @@ mod probe {
             scroll: vec![0.0],
             secret: None,
             around: None,
+            accept_parent: false,
         };
         let mut args = std::env::args().skip(1);
         while let Some(arg) = args.next() {
@@ -266,6 +270,7 @@ mod probe {
                 "--timeout" => UIA_TIMEOUT_MS.store(value().parse().unwrap_or(500), Relaxed),
                 "--scroll" => options.scroll = value().split(',').filter_map(|v| v.parse().ok()).collect(),
                 "--secret" => options.secret = Some(value()),
+                "--accept-parent" => options.accept_parent = true,
                 "--around" => options.around = Some(value()),
                 "--repeat" => options.repeat = value().parse().unwrap_or(options.repeat).max(1),
                 other => eprintln!("[probe] unknown argument {other:?} ignored"),
@@ -307,7 +312,7 @@ mod probe {
         if let Err(e) = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.ok() {
             eprintln!("[probe] CoInitializeEx failed: {e}");
         }
-        let probe = Reader::new().and_then(|reader| Ok((reader, Drawer::new()?)));
+        let probe = Reader::new(options.accept_parent).and_then(|reader| Ok((reader, Drawer::new()?)));
         match probe {
             Ok((reader, drawer)) => measure(&reader, &drawer, window, &options),
             Err(e) => eprintln!("[probe] could not start: {e}"),
@@ -395,6 +400,8 @@ mod probe {
         everything: IUIAutomationCondition,
         /// The object that stands for "mixed". "Not supported" is another one.
         mixed: IUnknown,
+        /// `--accept-parent`.
+        accept_parent: bool,
     }
 
     /// The text element at a point.
@@ -439,6 +446,9 @@ mod probe {
         without_rect: usize,
         /// Leaves whose range has another enclosing element.
         foreign: usize,
+        /// Of all such leaves, in a thorough read or with `--accept-parent`: the raw parent encloses it and holds no other text, the
+        /// parent holds more, and any other element.
+        foreign_kinds: [usize; 3],
         /// Leaves read line by line.
         in_lines: usize,
         split: usize,
@@ -497,7 +507,7 @@ mod probe {
     }
 
     impl Reader {
-        fn new() -> Result<Self> {
+        fn new(accept_parent: bool) -> Result<Self> {
             let uia: IUIAutomation = unsafe { CoCreateInstance(&CUIAutomation8, None, CLSCTX_INPROC_SERVER) }?;
             let uia2: IUIAutomation2 = uia.cast()?;
             let timeout = UIA_TIMEOUT_MS.load(Relaxed);
@@ -522,7 +532,7 @@ mod probe {
             let raw = unsafe { uia.RawViewWalker() }?;
             let everything = unsafe { uia.CreateTrueCondition() }?;
             let mixed = unsafe { uia.ReservedMixedAttributeValue() }?;
-            Ok(Self { uia, request, walker, raw, everything, mixed })
+            Ok(Self { uia, request, walker, raw, everything, mixed, accept_parent })
         }
 
         fn at(&self, p: ScreenPoint) -> Outcome<Option<IUIAutomationElement>> {
@@ -567,8 +577,9 @@ mod probe {
             window: HWND,
             middle: ScreenPoint,
             area: &ScreenRect,
-            limit: Duration,
+            thorough: bool,
         ) -> Outcome<std::result::Result<Read, String>> {
+            let limit = if thorough { WINDOW_MAX } else { READ_MAX };
             let started = Instant::now();
             let mut read = Read::default();
             let holder = match clock(&mut read.times.find, || self.find(window, middle))? {
@@ -582,7 +593,18 @@ mod probe {
             let Some(area) = within(area, &holder.rect) else {
                 return Ok(Err(format!("the text element at {} does not meet the view", holder.rect)));
             };
-            let kept = clock(&mut read.times.points, || self.kept(&holder, &area))?;
+            let mut at = points(&area).to_vec();
+            if thorough {
+                let third = (area.width / 3, area.height / 3);
+                let part = |p: &ScreenPoint| ScreenRect {
+                    left: p.x - (third.0 / 2) as i32,
+                    top: p.y - (third.1 / 2) as i32,
+                    width: third.0,
+                    height: third.1,
+                };
+                at = at.iter().flat_map(|p| points(&part(p))).collect();
+            }
+            let kept = clock(&mut read.times.points, || self.kept(&holder, &at))?;
             let late = || started.elapsed() >= limit;
             let walked = clock(&mut read.times.walk, || {
                 walk(holder.element.clone(), &area, &kept, ELEMENTS_MAX, late, |e| self.children(e))
@@ -600,7 +622,7 @@ mod probe {
                     read.cut |= !read.timed_out;
                     break;
                 }
-                match self.leaf(&holder, element, facts, &area, &mut read) {
+                match self.leaf(&holder, element, facts, &area, thorough, &mut read) {
                     Ok(()) => {}
                     Err(Failed { hung: true }) => read.timed_out = true,
                     Err(_) => read.failed += 1,
@@ -610,11 +632,11 @@ mod probe {
             Ok(Ok(read))
         }
 
-        /// The runtime ids of the elements around the nine points, up to the holder.
-        fn kept(&self, holder: &Holder, area: &ScreenRect) -> Outcome<Vec<Vec<i32>>> {
+        /// The runtime ids of the elements around the points, up to the holder.
+        fn kept(&self, holder: &Holder, points: &[ScreenPoint]) -> Outcome<Vec<Vec<i32>>> {
             let mut kept: Vec<Vec<i32>> = Vec::new();
-            for p in points(area) {
-                let mut current = match self.at(p) {
+            for p in points {
+                let mut current = match self.at(*p) {
                     Ok(element) => element,
                     Err(Failed { hung: true }) => return Err(Failed { hung: true }),
                     Err(_) => None,
@@ -657,12 +679,14 @@ mod probe {
 
         /// The runs of one leaf in the area. Its range is only this element's text, and everything
         /// from the holder down to it said `IsPassword` false.
+        #[allow(clippy::too_many_arguments)]
         fn leaf(
             &self,
             holder: &Holder,
             element: &IUIAutomationElement,
             facts: &Facts,
             area: &ScreenRect,
+            thorough: bool,
             read: &mut Read,
         ) -> Outcome<()> {
             let range = clock(&mut read.times.rects, || timed(|| unsafe { holder.pattern.RangeFromChild(element) }))?;
@@ -676,8 +700,16 @@ mod probe {
             }
             let enclosing = clock(&mut read.times.enclosing, || self.enclosing(&range))?;
             if facts.id.is_none() || enclosing != facts.id {
-                read.foreign += 1;
-                return Ok(());
+                let mut same = false;
+                if thorough || self.accept_parent {
+                    let kind = clock(&mut read.times.enclosing, || self.foreign(holder, element, &range, enclosing))?;
+                    read.foreign_kinds[kind] += 1;
+                    same = kind == 0;
+                }
+                if !(self.accept_parent && same) {
+                    read.foreign += 1;
+                    return Ok(());
+                }
             }
             if joined(&whole).is_some() {
                 return self.part(&range, &whole, false, area, read);
@@ -690,6 +722,25 @@ mod probe {
                 }
             }
             Ok(())
+        }
+
+        /// Which of `Read::foreign_kinds` a leaf is. No text is asked for.
+        fn foreign(
+            &self,
+            holder: &Holder,
+            element: &IUIAutomationElement,
+            range: &IUIAutomationTextRange,
+            enclosing: Option<Vec<i32>>,
+        ) -> Outcome<usize> {
+            let parent = timed_opt(|| unsafe { self.raw.GetParentElementBuildCache(element, &self.request) })?;
+            let Some(parent) = parent else { return Ok(2) };
+            if enclosing.is_none() || runtime_id(&parent) != enclosing {
+                return Ok(2);
+            }
+            let around = timed(|| unsafe { holder.pattern.RangeFromChild(&parent) })?;
+            let same = timed(|| unsafe { around.CompareEndpoints(START, range, START) })? == 0
+                && timed(|| unsafe { around.CompareEndpoints(END, range, END) })? == 0;
+            Ok(usize::from(!same))
         }
 
         /// The runtime id of the innermost element around `range`.
@@ -792,6 +843,8 @@ mod probe {
             let pattern = unsafe { holder.element.GetCurrentPatternAs::<IUIAutomationScrollPattern>(UIA_ScrollPatternId) };
             let Ok(pattern) = pattern else { return Ok(None) };
             timed(|| unsafe { pattern.SetScrollPercent(UIA_ScrollPatternNoScroll, percent) })?;
+            // Asked at once, a browser still says where it was.
+            std::thread::sleep(Duration::from_millis(100));
             timed(|| unsafe { pattern.CurrentVerticalScrollPercent() }).map(Some)
         }
 
@@ -1488,7 +1541,7 @@ mod probe {
         while !found && started.elapsed() < READY_MAX {
             found = VIEWS.into_iter().any(|at| {
                 let middle = target.at(at);
-                let read = reader.read(target.window, middle, &target.area(middle), READ_MAX);
+                let read = reader.read(target.window, middle, &target.area(middle), false);
                 matches!(read, Ok(Ok(read)) if !read.runs.is_empty())
             });
             if !found {
@@ -1508,7 +1561,7 @@ mod probe {
         let middle = target.at((0.5, 0.5));
         for at in [150, 650, 1150, 1650] {
             std::thread::sleep(Duration::from_millis(at).saturating_sub(started.elapsed()));
-            let read = match reader.read(target.window, middle, &target.area(middle), READ_MAX) {
+            let read = match reader.read(target.window, middle, &target.area(middle), false) {
                 Ok(Ok(read)) => read,
                 Ok(Err(why)) => {
                     println!("after scroll {at} ms: {why}");
@@ -1554,11 +1607,13 @@ mod probe {
         }
         let mut medians = Vec::new();
         let mut first = None;
+        let mut views = Vec::new();
         for (i, at) in VIEWS.into_iter().enumerate() {
             let middle = target.at(at);
             match view_block(reader, target, i, middle, fields.as_deref()) {
-                Ok(Some(median)) => {
+                Ok(Some((median, seen))) => {
                     medians.extend(median);
+                    views.push((i, middle, seen));
                     first.get_or_insert(middle);
                 }
                 Ok(None) => {}
@@ -1572,7 +1627,7 @@ mod probe {
             }
             return medians;
         };
-        match window_block(reader, drawer, target, middle, fields.as_deref()) {
+        match window_block(reader, drawer, target, middle, fields.as_deref(), &views) {
             Ok(here) => worth.join(&here),
             Err(failed) => println!("window: {}", why(&failed)),
         }
@@ -1610,7 +1665,7 @@ mod probe {
         for (i, r) in boxes.iter().enumerate() {
             let middle = ScreenPoint { x: r.left + (r.width / 2) as i32, y: r.top + (r.height / 2) as i32 };
             let kind = if fields.contains(r) { "password field" } else { "text box" };
-            match reader.read(target.window, middle, &target.area(middle), READ_MAX) {
+            match reader.read(target.window, middle, &target.area(middle), false) {
                 Ok(Ok(read)) => {
                     let leaked = read.runs.iter().filter(|r| leaks(&r.words.text, &r.words.rect, &fields, secret)).count();
                     println!(
@@ -1628,16 +1683,17 @@ mod probe {
     }
 
     /// One place's reads. `None` when there is no text element; else its median ms, where runs
-    /// were in the view.
+    /// were in the view, and the rectangles of those runs.
+    #[allow(clippy::type_complexity)]
     fn view_block(
         reader: &Reader,
         target: &Target,
         i: usize,
         middle: ScreenPoint,
         fields: Option<&[ScreenRect]>,
-    ) -> Outcome<Option<Option<f64>>> {
+    ) -> Outcome<Option<(Option<f64>, Vec<ScreenRect>)>> {
         let area = target.area(middle);
-        let read = || reader.read(target.window, middle, &area, READ_MAX);
+        let read = || reader.read(target.window, middle, &area, false);
         // The first one is listed apart: a browser may only now build what it answers from.
         let first = match read()? {
             Ok(read) => read,
@@ -1665,7 +1721,8 @@ mod probe {
         }
         let all: Vec<f64> = times.iter().map(|t| t.all).collect();
         // A read that ended early says nothing of how long the view takes.
-        Ok(Some(if last.runs.is_empty() && !last.timed_out && !last.cut { None } else { median(&all) }))
+        let took = if last.runs.is_empty() && !last.timed_out && !last.cut { None } else { median(&all) };
+        Ok(Some((took, last.runs.iter().map(|r| r.words.rect).collect())))
     }
 
     fn print_facts(read: &Read) {
@@ -1714,10 +1771,11 @@ mod probe {
         target: &Target,
         middle: ScreenPoint,
         fields: Option<&[ScreenRect]>,
+        views: &[(usize, ScreenPoint, Vec<ScreenRect>)],
     ) -> Outcome<Worth> {
         // The picture before and after the read: what differs in between was moving.
         let before = Picture::of(target.window);
-        let read = match reader.read(target.window, middle, &target.rect, WINDOW_MAX)? {
+        let read = match reader.read(target.window, middle, &target.rect, true)? {
             Ok(read) => read,
             Err(why) => {
                 println!("window: {why}");
@@ -1725,11 +1783,20 @@ mod probe {
             }
         };
         let after = Picture::of(target.window);
-        println!("window: one read");
+        println!(
+            "window: one read, foreign leaves: the parent with the same text {}, the parent with more {}, other {}",
+            read.foreign_kinds[0], read.foreign_kinds[1], read.foreign_kinds[2]
+        );
         print_times(&[read.times]);
         print_facts(&read);
         if let Some(fields) = fields {
             password_line("window", &read, fields, target.options);
+        }
+        for (i, middle, seen) in views {
+            let area = target.area(*middle);
+            let here = read.runs.iter().map(|r| r.words.rect).filter(|r| intersects(r, &area));
+            let (all, missed) = here.fold((0, 0), |(n, m), r| (n + 1, m + usize::from(!seen.contains(&r))));
+            println!("view {i}: {missed} of the window's {all} runs there were missed");
         }
         match (before, after) {
             (Some(before), Some(after)) => {
