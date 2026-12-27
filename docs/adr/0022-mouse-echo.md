@@ -1,6 +1,6 @@
 # 0022: Mouse echo
 
-Status: Accepted
+Status: Accepted; superseded in part by 0054
 Date: 2026-12-21
 Item: 11.3
 Supersedes: none

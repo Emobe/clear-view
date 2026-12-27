@@ -85,3 +85,4 @@ What gets easier, what gets harder, what to revisit and when.
 - 0051 A caret at the same place from another source is not a move (Accepted; extends 0008, adds to 0033, supersedes nothing)
 - 0052 A caret off every monitor counts as no caret (Accepted; supersedes in part 0008: the first source with a non-empty rectangle wins)
 - 0053 A step by word passes over a password field without a word (Accepted with the fix for B-016; supersedes in part 0029: a refused word inside a password field says "Part not read")
+- 0054 Mouse echo never asks a .NET text box for the text at a point (Accepted with the fix for B-012; supersedes in part 0022: `RangeFromPoint` on every Text element; and 0026: the value only with no Text element)
