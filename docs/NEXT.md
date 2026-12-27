@@ -1,10 +1,10 @@
 # Next
 
-State: awaiting-approval
-Item: 6.10 Remove ClearType colour fringes. Then 6.8 (you). Pick the defaults for sharpening (6.9) and fringe removal together.
-Branch: step/6.10-remove-fringes
-ADR: 0059 (Accepted 2026-12-27); it builds on 0058
-Last approved: 6.9, step/6.9-sharpen-text (PR #182), 2026-12-27, by your /flow:approve with no notes. Before it: 6.4, step/6.4-uiaccess-build (PR #180), 2026-12-27, by your /flow:approve with no notes. The signed exe has not been run: docs/STATUS.md "Needs your run", commands in PR #180. Before it: B-012, fix/B-012-dotnet-text-box-timeout (PR #178, merged), 2026-12-27, by your /flow:approve B-012 with no notes; ADR 0054 was accepted with its plan. Still yours: the Status lines of 0008 ("partly superseded by 0052") and of 0028 and 0035 ("partly superseded by 0049").
+State: ready
+Item: 14.1 Measure redrawn text (M7), once ADR 0061, 0062 and 0063 are accepted and merged (branch adr/M7-redrawn-text, PR #185). 6.8 (you) is also open. The defaults for sharpening (6.9) and fringe removal (6.10) are not picked yet; both are off.
+Branch: none
+ADR: 0061, 0062 and 0063 (Proposed, on adr/M7-redrawn-text)
+Last approved: 6.10, step/6.10-remove-fringes (PR #183), 2026-12-27, by your /flow:approve with no notes. Before it: 6.9, step/6.9-sharpen-text (PR #182), 2026-12-27, by your /flow:approve with no notes. Before it: 6.4, step/6.4-uiaccess-build (PR #180), 2026-12-27, by your /flow:approve with no notes. The signed exe has not been run: docs/STATUS.md "Needs your run", commands in PR #180. Before it: B-012, fix/B-012-dotnet-text-box-timeout (PR #178, merged), 2026-12-27, by your /flow:approve B-012 with no notes; ADR 0054 was accepted with its plan. Still yours: the Status lines of 0008 ("partly superseded by 0052") and of 0028 and 0035 ("partly superseded by 0049").
 Stacking: off (your decision, 2026-12-25). It was on from 2026-12-24 on integration/13-speech.
 Integration branch: none
 
@@ -18,12 +18,7 @@ B-019 was built on 2026-12-25 from ADR 0048 and approved the same day (docs/BUGS
 
 ## Verify
 
-On branch step/6.10-remove-fringes:
-
-1. At 10x and 20x with Bicubic, on small browser text with "Sharpen text edges" on, switch "Remove colour fringes from text" on and off. Purple, blue and orange stems turn near black. Then try it with sharpening off.
-2. Coloured text, icons and thin coloured lines with it on: they stay coloured but may be duller. Is that acceptable?
-3. Bilinear, Sharp and Smooth edges: the checkbox is never greyed out and works in each. It is still set after a restart.
-4. Say which defaults you want: sharpening on or off, its strength, and fringe removal on or off.
+Nothing to verify.
 
 ## How 6.10 got here
 
@@ -41,7 +36,7 @@ Debug build, `scripts/verify/t-6.10.ps1`, speech off, settings.json restored wit
 - **1: passes on the pictures.** Brave draws ClearType text here. With sharpening on, the purple, blue, brown and orange stems of black text turn near black or grey; without sharpening too. Strongest colour in the 20x part (black text only), out of 255: Bicubic 205 to 67, sharpened 181 to 51. Left over: a grey stem in "h", "u", "r" and "l", faint tints on white, and faint dark red and blue shadows around white text on dark grey. Not seen: the view moving.
 - **2: yours to judge.** Red, blue and green text keep their colour, with duller stems. Lines one pixel wide go clearly duller (red to brown, orange to tan). In Sharp and Smooth edges they also get a pale edge of their colour on each side. Icons are nearly unchanged.
 - **3: passes.** The checkbox can be clicked in all four modes and is never greyed out; in Sharp and Smooth edges only sharpening is. On and off are saved, and it was still on after a restart. Both exits gave code 0, with the cursor shown.
-- **4: yours.** No defaults chosen yet.
+- **4: yours.** No defaults chosen yet (approved with none named).
 
 ## How 6.9 got here
 
