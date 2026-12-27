@@ -1,10 +1,10 @@
 # Next
 
 State: ready
-Item: B-012 Mouse echo times out over a text box in a .NET window (minor). The only open bug. It still shows in the current build (2026-12-27, 2 of 2, docs/BUGS.md), so CLAUDE.md's check before a fix is done; the first thing to find is which call in hover/read.rs times out. B-006 was closed as not reproducible on 2026-12-27 (your decision; docs/BUGS.md), on fix/B-006-first-rest-after-magnifier-on, docs only; B-007 the same day. 13.2 waits for the UIAccess build (6.3 to 6.5, on hold), 13.3 and 13.4 are yours.
+Item: 13.3 (you) Clean Windows 11 install test with speech. No bug is open. Everything before it in the roadmap is done or on hold by your decisions (1.8, 3.6, 4.9, 5.5c, 5.6, 6.3 to 6.8, 7.3, 8.3, 9.10, 9.11; 4.2a skipped); 13.2 waits for the UIAccess build (6.3 to 6.5). When 13.3 is done, run /flow:approve 13.3 with what you saw. To go on with building instead, take 6.3 off hold (/flow:adr 6.3).
 Branch: none
-ADR: none yet for B-012; 0022, 0024, 0026 and 0031 (Accepted) cover the read and the hung rule.
-Last approved: B-016, fix/B-016-password-field-filled-or-empty (PR #175, merged), 2026-12-27, by your /flow:approve B-016 with no notes; ADR 0053 was accepted with its plan. Still yours: the Status lines of 0008 ("partly superseded by 0052") and of 0028 and 0035 ("partly superseded by 0049"). Before it: B-018 (PR #174, merged), 2026-12-26.
+ADR: none needed for 13.3
+Last approved: B-012, fix/B-012-dotnet-text-box-timeout (PR #178, not merged yet: /flow:merge 178), 2026-12-27, by your /flow:approve B-012 with no notes; ADR 0054 was accepted with its plan. Still yours: the Status lines of 0008 ("partly superseded by 0052") and of 0028 and 0035 ("partly superseded by 0049"). Before it: B-016 (PR #175, merged), 2026-12-27.
 Stacking: off (your decision, 2026-12-25). It was on from 2026-12-24 on integration/13-speech.
 Integration branch: none
 
@@ -13,6 +13,17 @@ Started fresh on 2026-12-25 (your decision): the unapproved work on B-019, B-018
 Probe run of 2026-12-25 (plan approved in chat; run by Claude at your request with `scripts/verify`, self-test all PASS, 0 `timed out` lines; settings.json restored with the same hash). Numbers and table in docs/prototypes/caret-sources.md "The unit at the end of a web text box". Brave and Edge alike, End and Right at the end of a text input, a textarea and `abc` before a filled or empty password field, 16 of 16 keys: `fit unit-doc 1 1 1 1  caret-doc 1 1  unit-at-doc-end 1 0`. ADR 0047 needs `unit-at-doc-end 0 0`, so the fix was not written. Notepad: `unit-doc 0 1 1 0`, `unit-at-doc-end 0 0`, "blank" as before.
 
 B-019 was built on 2026-12-25 from ADR 0048 and approved the same day (docs/BUGS.md "Fixed", docs/STATUS.md "Works"). The Status lines of 0038 ("partly superseded by 0047 and 0048") and 0047 ("superseded in part by 0048") are still yours to change or ask for.
+
+## Verify
+
+Nothing to verify.
+
+## How B-012 got here
+
+- Cause: `RangeFromPoint` on a .NET `TextBox` crashes in the other program, whose window then stands still (docs/BUGS.md, ADR 0054, dotnet/winforms#15043). Found with a probe on a hidden desktop (`scripts/verify/t-b012-hidden.ps1` and `b012_probe.rs`, untracked), so without the owner's mouse and keyboard.
+- Plan and ADR 0054 approved in chat on 2026-12-27. The plan said a box of one line would say the whole field for Word, because a probe found no word places there. That was wrong: only words scrolled out of sight have none, so the word is said. The ADR has the corrected facts.
+- Fix: `map::point_crashes` (an Edit of framework `WinForm`), `find_by_lines` in hover/read.rs, and `at_pointer` in reading/read.rs gives no start point there. No unit test can show the crash; the rule and the search have 5 tests.
+- `hover_probe` and `read_probe` still make the call: do not rest over a .NET text box with them.
 
 ## How B-016 got here
 

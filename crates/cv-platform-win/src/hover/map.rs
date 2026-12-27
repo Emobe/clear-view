@@ -1,7 +1,9 @@
 //! The hover thread's pure rules (ADR 0022, 0023, 0025, 0026, 0027, 0031): the read plan, the hung
 //! root, the password mark, what a refused range speaks instead, the IAccessible2 rules, the value
-//! echo rule, the hit test, the keys, the stale check and the log line. No Windows calls, so all of
+//! echo rule, the search in a .NET text box (ADR 0054), the hit test, the keys, the stale check and the log line. No Windows calls, so all of
 //! it is unit-tested. The range guard's rules are in range_guard/rules.rs.
+
+use std::time::Duration;
 
 use cv_core::{PointerUnit, Role, ScreenPoint, ScreenRect, focus::value_allowed, wording::CARET_LINE_MAX};
 use windows::Win32::{
@@ -19,6 +21,8 @@ pub(super) const HOVER_RADIUS: i32 = 3;
 pub(super) const HOVER_WALK: usize = 8;
 /// `GetText` cap for a word (ADR 0022). A line is capped at `CARET_LINE_MAX + 1`.
 pub(super) const WORD_CAP: usize = 64;
+/// How long the search for the text at a point may go on (ADR 0054).
+pub(super) const SEARCH_MAX: Duration = Duration::from_millis(150);
 
 /// Whether `p` has left the radius around `anchor`.
 pub(super) fn moved_away(anchor: ScreenPoint, p: ScreenPoint) -> bool {
@@ -76,6 +80,38 @@ pub(super) fn text_allowed(point: Option<bool>, holder: Option<bool>) -> bool {
 /// as a password.
 pub(super) fn value_echo_allowed(role: Role, point_password: Option<bool>) -> bool {
     role == Role::Edit && point_password == Some(false)
+}
+
+/// Whether `RangeFromPoint` must not be called on this element: in a .NET `TextBox` it crashes in the
+/// other program, whose window then stands still while Windows writes a crash report (ADR 0054,
+/// B-012, dotnet/winforms#15043). A WinForms `RichTextBox` is a Document and is fine.
+pub(crate) fn point_crashes(role: Role, framework: &str) -> bool {
+    role == Role::Edit && framework == "WinForm"
+}
+
+/// How a search through the lines or the words of a text ended (ADR 0054).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Search {
+    /// The unit looked at last contains the point.
+    Hit,
+    /// None does; `rects` is how many rectangles they had.
+    Miss { rects: usize },
+}
+
+/// Goes through units until a rectangle of one contains `p`. `next` moves to the next unit and gives
+/// its rectangles, or `None` at the end of the text or of the time.
+pub(super) fn search<E>(
+    p: ScreenPoint,
+    mut next: impl FnMut() -> Result<Option<Vec<ScreenRect>>, E>,
+) -> Result<Search, E> {
+    let mut seen = 0;
+    while let Some(rects) = next()? {
+        if hit(&rects, p).is_some() {
+            return Ok(Search::Hit);
+        }
+        seen += rects.len();
+    }
+    Ok(Search::Miss { rects: seen })
 }
 
 /// The string in a `UIA_ValueValuePropertyId` variant: `VT_BSTR` gives it, anything else (empty,
@@ -276,7 +312,7 @@ pub(super) enum NoText {
     BlankText,
     /// No Text element, and the IAccessible2 read gave nothing (ADR 0025).
     Ia2(Ia2Miss),
-    /// No Text element, and the Edit's value was not a string or was blank (ADR 0026 step 4).
+    /// The Edit's value was to be spoken (ADR 0026, 0054), but was not a string or was blank.
     NoValue,
 }
 
@@ -303,9 +339,11 @@ impl Why {
 pub(super) enum Via {
     /// UI Automation's Text pattern (ADR 0022).
     Uia,
+    /// The Text pattern, found line by line in a .NET text box (ADR 0054).
+    Lines,
     /// IAccessible2 under a LibreOffice root (ADR 0025).
     Ia2,
-    /// The value of an Edit with no Text element (ADR 0026).
+    /// The value of an Edit with no Text element (ADR 0026), or where no word's place was found (ADR 0054).
     Value,
 }
 
@@ -350,6 +388,7 @@ pub(super) fn log_line(outcome: Outcome, unit: PointerUnit, exe: &str, at: Scree
     let exe = if exe.is_empty() { "?" } else { exe };
     let why = match outcome {
         Outcome::Nothing(why) => format!(", {}", why.describe()),
+        Outcome::Text { via: Via::Lines } => ", via lines".to_string(),
         Outcome::Text { via: Via::Ia2 } => ", via ia2".to_string(),
         Outcome::Text { via: Via::Value } => ", via value".to_string(),
         Outcome::Element { ia2: Some(miss) } => format!(", {}", miss.describe()),
@@ -743,6 +782,56 @@ mod tests {
         assert_eq!(
             log_line(none, PointerUnit::Word, "soffice.bin", p(5, 6), false, 8),
             "[hover] none (word) in soffice.bin at 5,6, unnamed Pane (ia2 none), 8 ms"
+        );
+    }
+
+    #[test]
+    fn only_a_winforms_edit_is_not_asked_for_a_point() {
+        assert!(point_crashes(Role::Edit, "WinForm"));
+        // The rich text box, and text boxes of other frameworks, answer.
+        assert!(!point_crashes(Role::Document, "WinForm"));
+        for framework in ["", "Win32", "WPF", "XAML", "Chrome", "DirectUI"] {
+            assert!(!point_crashes(Role::Edit, framework), "{framework}");
+        }
+    }
+
+    /// Runs a search over fixed units; gives how it ended and how many units were looked at.
+    fn search_in(units: &[Vec<ScreenRect>], p: ScreenPoint) -> (Search, usize) {
+        let mut looked = 0;
+        let end = search(p, || {
+            let unit = units.get(looked).cloned();
+            looked += usize::from(unit.is_some());
+            Ok::<_, ()>(unit)
+        });
+        (end.unwrap(), looked)
+    }
+
+    #[test]
+    fn a_search_stops_at_the_unit_under_the_point() {
+        let units = [vec![rect(0, 0, 50, 20)], vec![], vec![rect(60, 0, 50, 20)], vec![rect(120, 0, 50, 20)]];
+        assert_eq!(search_in(&units, p(70, 10)), (Search::Hit, 3));
+        assert_eq!(search_in(&units, p(10, 10)), (Search::Hit, 1));
+    }
+
+    #[test]
+    fn a_search_with_no_hit_counts_the_rectangles() {
+        let units = [vec![rect(0, 0, 50, 20)], vec![rect(60, 0, 50, 20)]];
+        assert_eq!(search_in(&units, p(55, 10)), (Search::Miss { rects: 2 }, 2), "blank space");
+        // Only words scrolled out of sight were looked at, so the value is spoken.
+        assert_eq!(search_in(&[vec![], vec![]], p(55, 10)), (Search::Miss { rects: 0 }, 2));
+        assert_eq!(search_in(&[], p(55, 10)), (Search::Miss { rects: 0 }, 0));
+    }
+
+    #[test]
+    fn a_failed_search_fails() {
+        assert_eq!(search(p(1, 1), || Err::<Option<Vec<ScreenRect>>, _>("no")), Err("no"));
+    }
+
+    #[test]
+    fn log_line_names_the_lines() {
+        assert_eq!(
+            log_line(Outcome::Text { via: Via::Lines }, PointerUnit::Word, "app.exe", p(5, 6), false, 20),
+            "[hover] text (word) in app.exe at 5,6, via lines, 20 ms"
         );
     }
 }

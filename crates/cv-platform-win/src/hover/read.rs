@@ -6,9 +6,11 @@
 //! element (the element or at most `HOVER_WALK` control-view parents), the word or line at the
 //! point when both elements say `IsPassword` false, a rectangle of it contains the point and the
 //! range guard allows it (range_guard.rs, ADR 0031: the elements around it say `IsPassword` false
-//! and no password field overlaps it); with no Text element under a
+//! and no password field overlaps it; in a .NET text box the point is looked for line by line,
+//! ADR 0054); with no Text element under a
 //! LibreOffice root, the word or line through IAccessible2 (ia2.rs, ADR 0025); with no Text
-//! element and an Edit under the point whose cached `IsPassword` is false, its value (ADR 0026);
+//! element, or a .NET text box where no word's place was found, and an Edit under the point whose cached
+//! `IsPassword` is false, its value (ADR 0026, 0054);
 //! else the element by name, role and password mark. No other value is read.
 
 use std::time::Instant;
@@ -26,8 +28,8 @@ use windows::{
             Accessibility::{
                 IUIAutomation, IUIAutomationCacheRequest, IUIAutomationCondition, IUIAutomationElement,
                 IUIAutomationTextPattern, IUIAutomationTextRange, IUIAutomationTreeWalker,
-                TextPatternRangeEndpoint_End, TextPatternRangeEndpoint_Start, TextUnit_Line, TextUnit_Word,
-                UIA_BoundingRectanglePropertyId, UIA_ControlTypePropertyId,
+                TextPatternRangeEndpoint_End, TextPatternRangeEndpoint_Start, TextUnit, TextUnit_Line, TextUnit_Word,
+                UIA_BoundingRectanglePropertyId, UIA_ControlTypePropertyId, UIA_FrameworkIdPropertyId,
                 UIA_IsPasswordPropertyId, UIA_NamePropertyId, UIA_ProcessIdPropertyId, UIA_RuntimeIdPropertyId,
                 UIA_TextPatternId, UIA_ValueValuePropertyId,
             },
@@ -41,7 +43,7 @@ use windows::{
 
 use super::{
     ia2,
-    map::{self, Guarded, HOVER_WALK, Ia2Miss, NoText, Outcome, Pick, Plan, Via, Why},
+    map::{self, Guarded, HOVER_WALK, Ia2Miss, NoText, Outcome, Pick, Plan, SEARCH_MAX, Search, Via, Why},
 };
 use crate::{
     caret::{UIA_TIMEOUT_MS, exe_name},
@@ -69,6 +71,8 @@ impl Reader {
             UIA_RuntimeIdPropertyId,
             // For the element a refused range speaks instead (ADR 0031).
             UIA_BoundingRectanglePropertyId,
+            // For `map::point_crashes` (ADR 0054).
+            UIA_FrameworkIdPropertyId,
         ] {
             unsafe { request.AddProperty(property) }?;
         }
@@ -214,8 +218,35 @@ fn read_uia(
             }
         }
     }
-    // An Edit with no Text element: its value, once the password check allows it (ADR 0026).
-    if holder.is_none() {
+    let mut speak_value = holder.is_none();
+    if let Some(holder) = holder {
+        if map::text_allowed(point_password, holder.password) {
+            match text_at(reader, &holder, p, unit)? {
+                // Blank space: `RangeFromPoint` gave the nearest text, which is not under the pointer.
+                TextAt::Blank { rects } => return Ok(Read::nothing(Outcome::Nothing(Why::Blank { rects }), exe)),
+                TextAt::Text(text, rect) if !wording::pointer_text_is_blank(&text) => {
+                    let key = map::text_key(holder.id.as_deref(), rect, &text);
+                    let target = PointerTarget::Text { unit, text: HiddenText(text) };
+                    let via = if holder.point_crashes { Via::Lines } else { Via::Uia };
+                    return Ok(Read { outcome: Outcome::Text { via }, exe, found: Some(Found { app, target, key }) });
+                }
+                // Only spaces, line ends or an object character: an image in a page says its name.
+                TextAt::Text(..) => no_text = NoText::BlankText,
+                TextAt::NoPlaces => speak_value = true,
+                TextAt::Refused(picked) => {
+                    no_text = NoText::Refused;
+                    if let Some(picked) = picked {
+                        element = picked;
+                    }
+                }
+            }
+        } else {
+            no_text = NoText::Refused;
+        }
+    }
+    // An Edit with no Text element, or where no word's place was found: its value, once the password check
+    // allows it (ADR 0026, 0054).
+    if speak_value {
         let role = uia_role(unsafe { element.CachedControlType() }.map_or(0, |t| t.0));
         if map::value_echo_allowed(role, point_password) {
             match edit_value(&element)? {
@@ -229,29 +260,6 @@ fn read_uia(
                 }
                 _ => no_text = NoText::NoValue,
             }
-        }
-    }
-    if let Some(holder) = holder {
-        if map::text_allowed(point_password, holder.password) {
-            match text_at(reader, &holder, p, unit)? {
-                // Blank space: `RangeFromPoint` gave the nearest text, which is not under the pointer.
-                TextAt::Blank { rects } => return Ok(Read::nothing(Outcome::Nothing(Why::Blank { rects }), exe)),
-                TextAt::Text(text, rect) if !wording::pointer_text_is_blank(&text) => {
-                    let key = map::text_key(holder.id.as_deref(), rect, &text);
-                    let target = PointerTarget::Text { unit, text: HiddenText(text) };
-                    return Ok(Read { outcome: Outcome::Text { via: Via::Uia }, exe, found: Some(Found { app, target, key }) });
-                }
-                // Only spaces, line ends or an object character: an image in a page says its name.
-                TextAt::Text(..) => no_text = NoText::BlankText,
-                TextAt::Refused(picked) => {
-                    no_text = NoText::Refused;
-                    if let Some(picked) = picked {
-                        element = picked;
-                    }
-                }
-            }
-        } else {
-            no_text = NoText::Refused;
         }
     }
     let password = cached_password(&element);
@@ -278,12 +286,14 @@ fn edit_value(element: &IUIAutomationElement) -> std::result::Result<Option<Stri
 }
 
 /// What `find_holder` found on the element holding a Text pattern: the pattern, `IsPassword`, the
-/// runtime id, and the path walked to it, the element under the point first.
+/// runtime id, the path walked to it, the element under the point first, and whether
+/// `RangeFromPoint` must not be called on it (ADR 0054).
 struct Holder {
     pattern: IUIAutomationTextPattern,
     password: Option<bool>,
     id: Option<Vec<i32>>,
     path: Vec<PathEntry>,
+    point_crashes: bool,
 }
 
 /// The element itself when it has a Text pattern, else the nearest control-view parent that does,
@@ -298,7 +308,8 @@ fn find_holder(
         if let Ok(pattern) = unsafe { current.GetCachedPatternAs::<IUIAutomationTextPattern>(UIA_TextPatternId) } {
             let password = cached_password(&current);
             let id = runtime_id(&current);
-            return Ok(Some(Holder { pattern, password, id, path }));
+            let point_crashes = point_crashes(&current);
+            return Ok(Some(Holder { pattern, password, id, path, point_crashes }));
         }
         if step == HOVER_WALK {
             break;
@@ -318,29 +329,34 @@ enum TextAt {
     Blank { rects: usize },
     /// The unit's text and the rectangle of it that contains the point.
     Text(String, ScreenRect),
+    /// The point is in a line, but no word looked at has a rectangle (ADR 0054).
+    NoPlaces,
     /// The range guard refused it (ADR 0031); the element to speak instead, if one was picked.
     Refused(Option<IUIAutomationElement>),
 }
 
-/// The word or line at `p`. The range from `RangeFromPoint` is copied, collapsed to its start and
-/// expanded to the unit, as the 11.1 probe measured it; its text is fetched only after the hit test
-/// and the range guard pass.
+/// The word or line at `p`, from `RangeFromPoint` or, where that crashes the program, from a search
+/// through the visible lines (ADR 0054). Its text is fetched only after the hit test and the range
+/// guard pass.
 fn text_at(
     reader: &Reader,
     holder: &Holder,
     p: ScreenPoint,
     unit: PointerUnit,
 ) -> std::result::Result<TextAt, Failed> {
-    let at = timed(|| unsafe { holder.pattern.RangeFromPoint(POINT { x: p.x, y: p.y }) })?;
-    let range: IUIAutomationTextRange = timed(|| unsafe { at.Clone() })?;
-    timed(|| unsafe {
-        range.MoveEndpointByRange(TextPatternRangeEndpoint_End, &range, TextPatternRangeEndpoint_Start)
-    })?;
-    let text_unit = match unit {
-        PointerUnit::Word => TextUnit_Word,
-        PointerUnit::Line => TextUnit_Line,
+    let range = if holder.point_crashes {
+        match find_by_lines(&holder.pattern, p, unit)? {
+            ByLines::Found(range) => range,
+            ByLines::Blank { rects } => return Ok(TextAt::Blank { rects }),
+            ByLines::NoPlaces => return Ok(TextAt::NoPlaces),
+        }
+    } else {
+        let at = timed(|| unsafe { holder.pattern.RangeFromPoint(POINT { x: p.x, y: p.y }) })?;
+        // Copied, collapsed to its start and expanded, as the 11.1 probe measured it.
+        let range: IUIAutomationTextRange = timed(|| unsafe { at.Clone() })?;
+        expand_at_start(&range, text_unit(unit))?;
+        range
     };
-    timed(|| unsafe { range.ExpandToEnclosingUnit(text_unit) })?;
     let rects = timed(|| bounding_rects(&range))?;
     let Some(rect) = map::hit(&rects, p) else {
         return Ok(TextAt::Blank { rects: rects.len() });
@@ -358,6 +374,111 @@ fn text_at(
     }
     let text = timed(|| unsafe { range.GetText(map::text_cap(unit) as i32) })?;
     Ok(TextAt::Text(text.to_string(), rect))
+}
+
+fn text_unit(unit: PointerUnit) -> TextUnit {
+    match unit {
+        PointerUnit::Word => TextUnit_Word,
+        PointerUnit::Line => TextUnit_Line,
+    }
+}
+
+/// Collapses `range` to its start and expands it to `unit`.
+fn expand_at_start(range: &IUIAutomationTextRange, unit: TextUnit) -> std::result::Result<(), Failed> {
+    timed(|| unsafe {
+        range.MoveEndpointByRange(TextPatternRangeEndpoint_End, range, TextPatternRangeEndpoint_Start)
+    })?;
+    timed(|| unsafe { range.ExpandToEnclosingUnit(unit) })
+}
+
+/// Whether `RangeFromPoint` crashes the program `element` is in (ADR 0054), from its cached control
+/// type and framework.
+pub(crate) fn point_crashes(element: &IUIAutomationElement) -> bool {
+    let role = uia_role(unsafe { element.CachedControlType() }.map_or(0, |t| t.0));
+    let framework = unsafe { element.CachedFrameworkId() }.map(|f| f.to_string()).unwrap_or_default();
+    map::point_crashes(role, &framework)
+}
+
+/// What the search through the visible lines gave.
+enum ByLines {
+    Found(IUIAutomationTextRange),
+    Blank { rects: usize },
+    /// The line is under the point, but no word looked at has a rectangle: a long line scrolled so far
+    /// that the time ran out before the first word in sight.
+    NoPlaces,
+}
+
+/// The word or line at `p`, found by the rectangles of the visible lines and then of the line's words
+/// (ADR 0054). Fetches no text. The next line is taken from the end of the last, because `Move` by
+/// Line passes over every other one there; and a range is expanded again after `Move`, because it is
+/// empty.
+fn find_by_lines(
+    pattern: &IUIAutomationTextPattern,
+    p: ScreenPoint,
+    unit: PointerUnit,
+) -> std::result::Result<ByLines, Failed> {
+    use TextPatternRangeEndpoint_End as END;
+    use TextPatternRangeEndpoint_Start as START;
+    let began = Instant::now();
+    let in_time = || began.elapsed() < SEARCH_MAX;
+
+    let Some(ranges) = timed_opt(|| unsafe { pattern.GetVisibleRanges() })? else {
+        return Ok(ByLines::Blank { rects: 0 });
+    };
+    if timed(|| unsafe { ranges.Length() })? <= 0 {
+        return Ok(ByLines::Blank { rects: 0 });
+    }
+    let visible = timed(|| unsafe { ranges.GetElement(0) })?;
+
+    let line = timed(|| unsafe { visible.Clone() })?;
+    let mut first = true;
+    let found = map::search(p, || {
+        if !in_time() {
+            return Ok(None);
+        }
+        if !std::mem::take(&mut first) {
+            let before = timed(|| unsafe { line.Clone() })?;
+            timed(|| unsafe { line.MoveEndpointByRange(START, &before, END) })?;
+            if timed(|| unsafe { line.CompareEndpoints(START, &visible, END) })? >= 0 {
+                return Ok(None);
+            }
+            expand_at_start(&line, TextUnit_Line)?;
+            // No further than the last one: the end of the text.
+            if timed(|| unsafe { line.CompareEndpoints(START, &before, START) })? <= 0 {
+                return Ok(None);
+            }
+        } else {
+            expand_at_start(&line, TextUnit_Line)?;
+        }
+        timed(|| bounding_rects(&line)).map(Some)
+    })?;
+    if let Search::Miss { rects } = found {
+        return Ok(ByLines::Blank { rects });
+    }
+    if unit == PointerUnit::Line {
+        return Ok(ByLines::Found(line));
+    }
+
+    let word = timed(|| unsafe { line.Clone() })?;
+    let mut first = true;
+    let found = map::search(p, || {
+        if !in_time() {
+            return Ok(None);
+        }
+        if !std::mem::take(&mut first)
+            && (timed(|| unsafe { word.Move(TextUnit_Word, 1) })? == 0
+                || timed(|| unsafe { word.CompareEndpoints(START, &line, END) })? >= 0)
+        {
+            return Ok(None);
+        }
+        expand_at_start(&word, TextUnit_Word)?;
+        timed(|| bounding_rects(&word)).map(Some)
+    })?;
+    Ok(match found {
+        Search::Hit => ByLines::Found(word),
+        Search::Miss { rects: 0 } => ByLines::NoPlaces,
+        Search::Miss { rects } => ByLines::Blank { rects },
+    })
 }
 
 /// The element a refused range speaks instead (ADR 0031).

@@ -4,15 +4,7 @@ Recorded with /flow:bug, or by /flow:step when found outside the item being buil
 
 ## Open
 
-### B-012 Mouse echo times out over a text box in a .NET window
-
-Found: 2026-12-22, during B-010
-Severity: minor
-Area: cv-platform-win `hover/read.rs` (not looked into)
-Repro: a WinForms window (pwsh 7, `System.Windows.Forms.TextBox`, multiline) with text, speech on, mouse echo Word, hover delay 100 ms. Move the focus to a button in it, then rest on a word in the box. The log gives `[hover] timed out (word) in pwsh.exe at 370,1008, 533 ms`, and the next rest in the window gives `hung`. Seen 2 of 2.
-Notes: Cause unknown. In the second run a separate UI Automation client had already read the word at that point three times, so a slow first read does not explain it. The reader thread read the same text box in about 4 ms per chunk. Seen only in Claude's test window; no real program has shown it. Not checked on master, but B-010 changes only cv-tts.
-
-Still shows in the current build (2026-12-27, master at f4b7453, debug build, simulated keys and pointer, `scripts/verify/t-b012.ps1` with `pages/b012-form.ps1`): 2 of 2 fresh windows. With the focus on the button, the first rest on a word gave `[hover] timed out (word) in pwsh.exe at 340,240, 532 ms`; the next three rests, one of them on the button, gave `hung`, 0 ms. The `hung` part is ADR 0022's rule: a timed-out root is skipped until the pointer rests over another one. Which call times out is not known yet.
+None.
 
 ## Closed, not reproducible
 
@@ -39,6 +31,19 @@ Seen again (2026-12-24, with the test setup in scripts/verify on integration/rea
 Not seen in the current build (2026-12-27, master at 9f9f21c, debug build, Notepad, fullscreen 10x, speech on, simulated keys, `scripts/verify/t-b007.ps1`): 6 of 6 fresh starts, 3 with the key order the bug was seen with (Ctrl, Alt, Shift, R) and 3 with the later one (Ctrl, Shift, Alt, R). Reading began each time, no `timed out` line within 2.5 s of the read key or in the whole log, and both Right presses afterwards gave a `[focus] caret` line, 4 ms each. Notepad's File menu did not take the focus in any of them, not even with the old order, so the state of 2026-12-24 may not have come back. Why the call timed out then is still unknown. From the code: one timed-out call marks the window hung until the foreground changes (ADR 0015 "Hung windows"), which is why a click in Notepad did not bring caret speech back; that part is as the ADR says and unchanged.
 
 ## Fixed
+
+### B-012 Mouse echo times out over a text box in a .NET window
+
+Found: 2026-12-22, during B-010
+Fixed: 2026-12-27, on fix/B-012-dotnet-text-box-timeout (ADR 0054, PR #178). Approved by your /flow:approve B-012 on 2026-12-27, with no notes.
+Severity: minor
+Area: cv-platform-win `hover/read.rs` (not looked into)
+Repro: a WinForms window (pwsh 7, `System.Windows.Forms.TextBox`, multiline) with text, speech on, mouse echo Word, hover delay 100 ms. Move the focus to a button in it, then rest on a word in the box. The log gives `[hover] timed out (word) in pwsh.exe at 370,1008, 533 ms`, and the next rest in the window gives `hung`. Seen 2 of 2.
+Notes: Cause unknown. In the second run a separate UI Automation client had already read the word at that point three times, so a slow first read does not explain it. The reader thread read the same text box in about 4 ms per chunk. Seen only in Claude's test window; no real program has shown it. Not checked on master, but B-010 changes only cv-tts.
+
+Still shows in the current build (2026-12-27, master at f4b7453, debug build, simulated keys and pointer, `scripts/verify/t-b012.ps1` with `pages/b012-form.ps1`): 2 of 2 fresh windows. With the focus on the button, the first rest on a word gave `[hover] timed out (word) in pwsh.exe at 340,240, 532 ms`; the next three rests, one of them on the button, gave `hung`, 0 ms. The `hung` part is ADR 0022's rule: a timed-out root is skipped until the pointer rests over another one. Which call times out is not known yet.
+
+Cause (2026-12-27, measured with a temporary probe on a hidden desktop, and seen in the Windows event log): `RangeFromPoint` (hover/read.rs `text_at`) on a .NET `TextBox` crashes inside the other program, in its UIAutomationCore.dll (0xc0000005). COM catches it, but the program's window stands still while Windows writes a crash report, once for each start of the program; our call times out. Later calls fail at once (0x80010105). It is a WinForms bug, open: https://github.com/dotnet/winforms/issues/15043 (no fragment root for the text box). The event log has one such report for each of the two windows of the run above. `at_pointer` in reading/read.rs makes the same call. A .NET `RichTextBox` is not affected, and a .NET Framework `TextBox` has no Text pattern, so it is never asked.
 
 ### B-016 Reading may tell a filled password field from an empty one
 
