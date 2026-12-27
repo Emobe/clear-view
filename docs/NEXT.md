@@ -1,9 +1,9 @@
 # Next
 
-State: ready
-Item: 6.9 Sharpen text edges, then 6.10 Remove ClearType colour fringes. Both before 6.8.
-Branch: none
-ADR: 0058 (for 6.9) and 0059 (for 6.10), both Accepted 2026-12-27
+State: in-progress
+Item: 6.9 Sharpen text edges (then 6.10 Remove ClearType colour fringes; both before 6.8)
+Branch: step/6.9-sharpen-text
+ADR: 0058 (Accepted 2026-12-27); 0059 is for 6.10
 Last approved: 6.4, step/6.4-uiaccess-build (PR #180), 2026-12-27, by your /flow:approve with no notes. The signed exe has not been run: docs/STATUS.md "Needs your run", commands in PR #180. Before it: B-012, fix/B-012-dotnet-text-box-timeout (PR #178, merged), 2026-12-27, by your /flow:approve B-012 with no notes; ADR 0054 was accepted with its plan. Still yours: the Status lines of 0008 ("partly superseded by 0052") and of 0028 and 0035 ("partly superseded by 0049").
 Stacking: off (your decision, 2026-12-25). It was on from 2026-12-24 on integration/13-speech.
 Integration branch: none
