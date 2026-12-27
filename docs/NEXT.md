@@ -1,9 +1,9 @@
 # Next
 
-State: ready
-Item: 14.1 Measure redrawn text (M7), once ADR 0061, 0062 and 0063 are accepted and merged (branch adr/M7-redrawn-text, PR #185). 6.8 (you) is also open. The defaults for sharpening (6.9) and fringe removal (6.10) are not picked yet; both are off.
-Branch: none
-ADR: 0061, 0062 and 0063 (Proposed, on adr/M7-redrawn-text)
+State: in-progress
+Item: 14.1 Measure redrawn text (M7). 6.8 (you) is also open. The defaults for sharpening (6.9) and fringe removal (6.10) are not picked yet; both are off.
+Branch: step/14.1-text-probe
+ADR: 0061 and 0063 (Accepted 2026-12-27); also 0031, 0037 and 0054
 Last approved: 6.10, step/6.10-remove-fringes (PR #183), 2026-12-27, by your /flow:approve with no notes. Before it: 6.9, step/6.9-sharpen-text (PR #182), 2026-12-27, by your /flow:approve with no notes. Before it: 6.4, step/6.4-uiaccess-build (PR #180), 2026-12-27, by your /flow:approve with no notes. The signed exe has not been run: docs/STATUS.md "Needs your run", commands in PR #180. Before it: B-012, fix/B-012-dotnet-text-box-timeout (PR #178, merged), 2026-12-27, by your /flow:approve B-012 with no notes; ADR 0054 was accepted with its plan. Still yours: the Status lines of 0008 ("partly superseded by 0052") and of 0028 and 0035 ("partly superseded by 0049").
 Stacking: off (your decision, 2026-12-25). It was on from 2026-12-24 on integration/13-speech.
 Integration branch: none
