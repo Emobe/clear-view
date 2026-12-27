@@ -31,8 +31,17 @@ On branch step/6.10-remove-fringes:
 - Why: per texel, Bicubic at 3840x2160 went from 0.34 to 0.72 ms with the switch off. Compiling the whole filter twice instead fixed that but took pipeline creation from 1.4 to 4.3 s. As built: 2.0 s, so about half a second more at each start.
 - Bench, RTX 3070, 10x (ms; master in brackets): Bicubic 0.36 (0.34), sharpened 0.96 to 1.01 (0.94 to 0.95), fringes removed 0.77 to 0.80, both 1.81 to 1.87. Smooth edges 1.23 to 2.13 (1.07 to 1.82), fringes removed 1.74 to 2.52. All under the ADR's 3 ms.
 - Switch off: 576 offscreen renders (all modes and colour filters, sharpening 0, 0.6 and 1) byte for byte master's. Run once.
-- GDI+ ClearType text (Segoe UI 13 px, 10x, Bicubic) through the real shader, strongest colour out of 255: plain 211, sharpened 191, fringes removed 78, both 57. Black text becomes near black, with a grey stem in "t" and "u" and faint tints; blue text stays blue. Not browser text.
-- The app itself was not run.
+- GDI+ ClearType text (Segoe UI 13 px, 10x, Bicubic) through the real shader, strongest colour out of 255: plain 211, sharpened 191, fringes removed 78, both 57. Black text becomes near black, with a grey stem in "t" and "u" and faint tints; blue text stays blue. Not browser text (see below).
+- The app itself was not run while building it.
+
+### Verify run, 2026-12-27 (by Claude, at your request)
+
+Debug build, `scripts/verify/t-6.10.ps1`, speech off, settings.json restored with the same hash. The live magnified view was not seen: the overlay can't be captured. The pictures are a normal Brave screenshot put through the real shader offscreen, at 10x and 20x.
+
+- **1: passes on the pictures.** Brave draws ClearType text here. With sharpening on, the purple, blue, brown and orange stems of black text turn near black or grey; without sharpening too. Strongest colour in the 20x part (black text only), out of 255: Bicubic 205 to 67, sharpened 181 to 51. Left over: a grey stem in "h", "u", "r" and "l", faint tints on white, and faint dark red and blue shadows around white text on dark grey. Not seen: the view moving.
+- **2: yours to judge.** Red, blue and green text keep their colour, with duller stems. Lines one pixel wide go clearly duller (red to brown, orange to tan). In Sharp and Smooth edges they also get a pale edge of their colour on each side. Icons are nearly unchanged.
+- **3: passes.** The checkbox can be clicked in all four modes and is never greyed out; in Sharp and Smooth edges only sharpening is. On and off are saved, and it was still on after a restart. Both exits gave code 0, with the cursor shown.
+- **4: yours.** No defaults chosen yet.
 
 ## How 6.9 got here
 
