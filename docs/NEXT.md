@@ -1,6 +1,6 @@
 # Next
 
-State: in-progress
+State: awaiting-approval
 Item: 6.4 UIAccess manifest and build script (ADR 0055). 6.3 is decided by ADR 0055, 0056 and 0057 and has no code of its own; it is not in the Done list yet. After 6.4: 6.5a (you: licence and certificate), 6.5b, 6.6, 6.7 (you), 6.8 (you). 13.3 (you), the clean install test with speech, is still open and can be done together with 6.7; 13.2 follows 6.6.
 Branch: step/6.4-uiaccess-build
 ADR: 0055 (Accepted); the test certificate from 0056 (Accepted)
@@ -16,7 +16,36 @@ B-019 was built on 2026-12-25 from ADR 0048 and approved the same day (docs/BUGS
 
 ## Verify
 
-Nothing to verify.
+6.4 (branch step/6.4-uiaccess-build, ADR 0055). Not run yet: on hold at your request on 2026-12-27. Checked so far: the gate, and the script itself (builds; stops for `RUSTFLAGS`, for an exe with no manifest and for one with `uiAccess="false"`).
+
+The test certificate goes into this machine's Trusted Root store: until step 5, Windows trusts anything signed with its key. Do step 5 even if a check fails, or use a test machine. Close Clearview first.
+
+1. In a normal PowerShell, from the repo: `.\scripts\build-release.ps1`. It ends with `Built ... (uiAccess=true, not signed)`. Then in PowerShell **as administrator** (your own account), from the repo:
+
+```powershell
+$cert = New-SelfSignedCertificate -Type CodeSigningCert -Subject 'CN=Clearview test' -KeyExportPolicy NonExportable -CertStoreLocation Cert:\CurrentUser\My -NotAfter (Get-Date).AddDays(14)
+Export-Certificate -Cert $cert -FilePath target\dist\test.cer
+Import-Certificate -FilePath target\dist\test.cer -CertStoreLocation Cert:\LocalMachine\Root
+$signtool = 'C:\Program Files (x86)\Windows Kits\10\bin\10.0.26100.0\x64\signtool.exe'
+& $signtool sign /sha1 $cert.Thumbprint /fd sha256 /d "Clearview" target\dist\clear-view.exe
+& $signtool verify /pa target\dist\clear-view.exe
+New-Item -ItemType Directory -Force 'C:\Program Files\Clearview'
+Copy-Item target\dist\clear-view.exe 'C:\Program Files\Clearview\'
+```
+
+   Start `C:\Program Files\Clearview\clear-view.exe` from Explorer, not from that PowerShell. The console says `[system] uiaccess yes, integrity high`.
+2. Open the Start menu with the magnifier on, fullscreen and then docked. It is magnified and not on top of the overlay, and you can still reach the settings window. **Stop if the overlay or the pan window shows inside its own picture** (ADR 0055, stop condition).
+3. With an admin Notepad in front: the hotkeys work, a lone Ctrl silences speech, and the view follows the caret.
+4. `cargo run` with speech off: it starts, says `[system] uiaccess no, integrity medium`, and magnifies as before.
+5. Clean up: quit Clearview, then in PowerShell as administrator:
+
+```powershell
+Get-ChildItem Cert:\LocalMachine\Root | Where-Object Subject -eq 'CN=Clearview test' | Remove-Item
+Get-ChildItem Cert:\CurrentUser\My | Where-Object Subject -eq 'CN=Clearview test' | Remove-Item -DeleteKey
+Remove-Item -Recurse 'C:\Program Files\Clearview'
+```
+
+`EnableSecureUIAPaths` is 0 on this machine, so this does not prove that Program Files is needed; 6.7 does.
 
 ## How B-012 got here
 
