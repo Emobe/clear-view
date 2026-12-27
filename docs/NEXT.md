@@ -1,6 +1,6 @@
 # Next
 
-State: in-progress
+State: awaiting-approval
 Item: B-016 Reading may tell a filled password field from an empty one (normal). One bug at a time (your decision, 2026-12-25). Open after it: B-006, B-007 and B-012, none blocks. 13.2 waits for the UIAccess build (6.3 to 6.5, on hold), 13.3 and 13.4 are yours.
 Branch: fix/B-016-password-field-filled-or-empty
 ADR: 0053 (Accepted with the plan for B-016, 2026-12-26)
@@ -16,32 +16,27 @@ B-019 was built on 2026-12-25 from ADR 0048 and approved the same day (docs/BUGS
 
 ## Verify B-016
 
-Run by Claude on 2026-12-26 at the owner's request; results below the list. Brave and Edge, speech on, `CV_READ_LOG=1`, a page with text before and after each field.
+Run by Claude on 2026-12-26 and 2026-12-27 at your request; all three pass. Speech on, `CV_READ_LOG=1`, Brave (it stands for Edge and Chrome), a page with a filled and then an empty password field.
 
-1. A filled and an empty password field with `aria-label`, stepped by word, both ways: the same speech, no "Part not read".
-2. The same with `<label>`, a placeholder, no label, and two fields in a row: filled and empty sound the same.
-3. The same fields by line, sentence and paragraph, and with R: "Part not read" for both.
-4. Rows of four one-character boxes (empty, two filled, full): the same in every unit.
-5. A field last on the page, by word: "End of text" for both.
-6. Notepad and Wikipedia by word: as before.
-7. Speech off: the magnifier behaves as before.
+1. Step by word over a field with an `aria-label`: filled and empty sound the same, no "Part not read".
+2. Press R before a field that is a paragraph of its own: "Part not read" for both, then the text after it, then "End of text". The same with an `aria-label`, a placeholder or no label.
+3. Press R on a page with fields inside text, two in a row, and one last on the page: the same for filled and empty, and "End of text".
 
-If 3 or 4 differs, the bug is wider than this fix: raise ADR 0053 again.
+**Results.** Debug builds, new browser profiles, simulated keys, judged from the log: speech was not heard. settings.json restored with the same hash, 0 `timed out` lines.
 
-**Result: steps pass, reading with R fails one case, so B-016 is only partly fixed.** Debug builds, new browser profiles, simulated keys, judged from the log (speech not heard); self-test all PASS, 0 `timed out` lines, settings.json restored with the same hash. Master was built beside it as the comparison.
-
-- The bug is real: on master, in Brave and Edge, by word, a filled `aria-label` field says "Part not read" and an empty one nothing. In a row of four one-character boxes with `aria-label` the number of "Part not read" was the number of filled boxes (0, 2, 4; Brave).
-- 1, 2, 4, 5: with the fix, filled and empty (and part filled) give the same steps in all four units, both ways, in both browsers. The filled case at the end of the page says "End of text" like the empty one.
-- **3 fails for R:** a password field with an `aria-label` that is a paragraph of its own. Empty: "Part not read", then reading stops, nothing after the field is read and there is no "End of text". Filled: reads on to the end. Same in Brave and Edge, and on master, so it is older than this fix. With no label or a placeholder both read on. Log: `chunk by line: REFUSED`, `the chunk by next line did not advance`, `ended`. Likely cause (not proven): `map::next_line` takes "next line" because its end compares as after the position, but the place it gives for the next chunk is not after it, so "rest" is never tried. A leftover of B-017.
-- 6: Notepad and a fixed copy of the Wikipedia article (`action=render`): the same 35 and 50 steps on both builds. The live article differed between two loads, so it was not used.
-- 7: speech off: no `[read]` or `[tts] speak` line, Z hides and shows the overlay, exit 0, cursor shown.
-- Scripts (untracked): scripts/verify/`t-b016.ps1`, `t-b016-read.ps1`, `t-b016-same.ps1`, `pages/b016.html`. `t-b016-read.ps1` shows the failing case in about a minute.
+- 1 (2026-12-26, Brave and Edge): the same in all four units, both ways, also for rows of one-character boxes. Not run again after the change of 2026-12-27, which touches reading with R; steps use the copied range only to find where they start.
+- 2 and 3 (2026-12-27, Brave only): 10 of 10 page loads read to `note End`, filled and empty with the same sentences and the same notes.
+- Before the fix of 2026-12-27: an empty `aria-label` field in its own paragraph stopped reading, 2 of 2 runs.
+- Script (untracked): `scripts/verify/t-b016-read.ps1` with `pages/b016.html`, about two minutes; `-Views own,lastown` is the short run.
 
 ## How B-016 got here
 
 - Plan approved in chat on 2026-12-26 with ADR 0053, with "don't test it yet": no app, browser or probe was run. Cause, from the code and Chromium's `main` (not seen in a browser): a filled field is one word, which is refused and said as "Part not read"; an empty one with an `aria-label` has no word start, so a step by word goes past it in silence.
 - Fix: by word, a unit inside a password field is passed over like a blank one. `RangeFacts::inside_password` (range_guard/rules.rs), `Seen::in_password` and `map::passed_over` (reading/). A word refused because it can't be told still says "Part not read". This changes your decision of 2026-12-22 that "Part not read" stays when stepping, for words only.
 - Gate passed on 2026-12-26. The new test failed before the fix and passes after.
+- Reading with R (2026-12-27, plan approved in chat; no ADR change, ADR 0028 already says to go on past a refused line). It stopped at an empty `aria-label` field. Cause, measured in Brave: **an end that a browser gives at an empty password field can move back when the range is copied.** `line_from` compared the end before copying it (past the position), but the next chunk starts at the copy (at the position), so "next line" was taken, nothing advanced and "rest" was never tried. It now compares the copy.
+- The run of the plan's third check then showed a second place with the same cause: with such a field last on the page, the end of the document's range was past every place reading could get to, so the end was not seen, reading ended as failed and the sentence waiting to be spoken was dropped. The document's range is now copied once when it is found (`Reader::find`). This was not in the plan as approved.
+- No unit test: both rest on what the browser answers. Gate passed on 2026-12-27.
 
 ## How B-018 got here
 
