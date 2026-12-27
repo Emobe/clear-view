@@ -1,12 +1,14 @@
 # Next
 
 State: ready
-Item: 6.8 (you) One week of normal use by the tester instead of ZoomText, with the plain tester build (`cargo build --release`), which needs no certificate. On hold until much later (your decision, 2026-12-27): signing (6.5a), and with it 6.5b, 6.6, 6.7 and 13.2, because an unsigned UIAccess exe does not start. Do not offer them as next. 13.3 (you) and 13.4 (you) are also open. 6.3 is decided by ADR 0055, 0056 and 0057 and has no code of its own; it is not in the Done list yet.
+Item: 6.9 Sharpen text edges, then 6.10 Remove ClearType colour fringes. Both before 6.8.
 Branch: none
-ADR: none needed
+ADR: 0058 (for 6.9) and 0059 (for 6.10), both Accepted 2026-12-27
 Last approved: 6.4, step/6.4-uiaccess-build (PR #180), 2026-12-27, by your /flow:approve with no notes. The signed exe has not been run: docs/STATUS.md "Needs your run", commands in PR #180. Before it: B-012, fix/B-012-dotnet-text-box-timeout (PR #178, merged), 2026-12-27, by your /flow:approve B-012 with no notes; ADR 0054 was accepted with its plan. Still yours: the Status lines of 0008 ("partly superseded by 0052") and of 0028 and 0035 ("partly superseded by 0049").
 Stacking: off (your decision, 2026-12-25). It was on from 2026-12-24 on integration/13-speech.
 Integration branch: none
+
+Text smoothing (2026-12-27, /flow:adr with free text, Finding 14): ADR 0058 and 0059 (adr/text-smoothing, PR #181, docs only) were accepted by your /flow:approve with no notes. The numbers in them come from a throwaway CPU trial on GDI+ text; no shader code was written, no GPU was used and no browser text was tried. After them, the item is again: 6.8 (you) One week of normal use by the tester instead of ZoomText, with the plain tester build (`cargo build --release`), which needs no certificate. On hold until much later (your decision, 2026-12-27): signing (6.5a), and with it 6.5b, 6.6, 6.7 and 13.2, because an unsigned UIAccess exe does not start. Do not offer them as next. 13.3 (you) and 13.4 (you) are also open. 6.3 is decided by ADR 0055, 0056 and 0057 and has no code of its own; it is not in the Done list yet.
 
 Started fresh on 2026-12-25 (your decision): the unapproved work on B-019, B-018 and B-020, their ADRs 0044 to 0046 and the branch integration/13-speech were deleted, here and on GitHub. Where the notes below name them, they no longer exist; the numbers 0044 to 0046 are not reused. B-018 and B-020 each need a new ADR before a fix.
 
