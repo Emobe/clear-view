@@ -1,10 +1,10 @@
 # Next
 
-State: awaiting-approval
-Item: 6.9 Sharpen text edges (then 6.10 Remove ClearType colour fringes; both before 6.8)
-Branch: step/6.9-sharpen-text
-ADR: 0058 (Accepted 2026-12-27); 0059 is for 6.10
-Last approved: 6.4, step/6.4-uiaccess-build (PR #180), 2026-12-27, by your /flow:approve with no notes. The signed exe has not been run: docs/STATUS.md "Needs your run", commands in PR #180. Before it: B-012, fix/B-012-dotnet-text-box-timeout (PR #178, merged), 2026-12-27, by your /flow:approve B-012 with no notes; ADR 0054 was accepted with its plan. Still yours: the Status lines of 0008 ("partly superseded by 0052") and of 0028 and 0035 ("partly superseded by 0049").
+State: ready
+Item: 6.10 Remove ClearType colour fringes. Then 6.8 (you). Pick the defaults for sharpening (6.9) and fringe removal together.
+Branch: none
+ADR: 0059 (Accepted 2026-12-27); it builds on 0058
+Last approved: 6.9, step/6.9-sharpen-text (PR #182), 2026-12-27, by your /flow:approve with no notes. Before it: 6.4, step/6.4-uiaccess-build (PR #180), 2026-12-27, by your /flow:approve with no notes. The signed exe has not been run: docs/STATUS.md "Needs your run", commands in PR #180. Before it: B-012, fix/B-012-dotnet-text-box-timeout (PR #178, merged), 2026-12-27, by your /flow:approve B-012 with no notes; ADR 0054 was accepted with its plan. Still yours: the Status lines of 0008 ("partly superseded by 0052") and of 0028 and 0035 ("partly superseded by 0049").
 Stacking: off (your decision, 2026-12-25). It was on from 2026-12-24 on integration/13-speech.
 Integration branch: none
 
@@ -18,13 +18,7 @@ B-019 was built on 2026-12-25 from ADR 0048 and approved the same day (docs/BUGS
 
 ## Verify
 
-6.9, with `cargo run`. Judge shape and crispness, not colour: colour is 6.10.
-
-1. At 10x and 20x with Bicubic, on small text, switch "Sharpen text edges" on and off, with the view still and while following the mouse. Letters are crisper. Look for broken thin strokes and shimmer; try Strength around 0.6.
-2. Sharp, then Smooth edges: both controls grey out and the picture does not change. Back on Bicubic the values are still there, also after a restart.
-3. Docked, pointer near the panel: only the panel is sharpened, not the panned desktop.
-
-Then: which defaults, now or after 6.10. No better than Bicubic for reading at 10x: not merged (ADR 0058).
+Nothing to verify.
 
 ## How 6.9 got here
 
