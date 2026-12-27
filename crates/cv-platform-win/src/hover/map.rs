@@ -343,7 +343,7 @@ pub(super) enum Via {
     Lines,
     /// IAccessible2 under a LibreOffice root (ADR 0025).
     Ia2,
-    /// The value of an Edit with no Text element (ADR 0026), or whose words have no place (ADR 0054).
+    /// The value of an Edit with no Text element (ADR 0026), or where no word's place was found (ADR 0054).
     Value,
 }
 
@@ -817,7 +817,7 @@ mod tests {
     fn a_search_with_no_hit_counts_the_rectangles() {
         let units = [vec![rect(0, 0, 50, 20)], vec![rect(60, 0, 50, 20)]];
         assert_eq!(search_in(&units, p(55, 10)), (Search::Miss { rects: 2 }, 2), "blank space");
-        // A text box of one line: its words have no rectangles, so the value is spoken.
+        // Only words scrolled out of sight were looked at, so the value is spoken.
         assert_eq!(search_in(&[vec![], vec![]], p(55, 10)), (Search::Miss { rects: 0 }, 2));
         assert_eq!(search_in(&[], p(55, 10)), (Search::Miss { rects: 0 }, 0));
     }

@@ -9,7 +9,7 @@
 //! and no password field overlaps it; in a .NET text box the point is looked for line by line,
 //! ADR 0054); with no Text element under a
 //! LibreOffice root, the word or line through IAccessible2 (ia2.rs, ADR 0025); with no Text
-//! element, or a .NET text box whose words have no place, and an Edit under the point whose cached
+//! element, or a .NET text box where no word's place was found, and an Edit under the point whose cached
 //! `IsPassword` is false, its value (ADR 0026, 0054);
 //! else the element by name, role and password mark. No other value is read.
 
@@ -244,7 +244,7 @@ fn read_uia(
             no_text = NoText::Refused;
         }
     }
-    // An Edit with no Text element, or whose words have no place: its value, once the password check
+    // An Edit with no Text element, or where no word's place was found: its value, once the password check
     // allows it (ADR 0026, 0054).
     if speak_value {
         let role = uia_role(unsafe { element.CachedControlType() }.map_or(0, |t| t.0));
@@ -329,7 +329,7 @@ enum TextAt {
     Blank { rects: usize },
     /// The unit's text and the rectangle of it that contains the point.
     Text(String, ScreenRect),
-    /// The point is in the text, but the words have no rectangles to find it by (ADR 0054).
+    /// The point is in a line, but no word looked at has a rectangle (ADR 0054).
     NoPlaces,
     /// The range guard refused it (ADR 0031); the element to speak instead, if one was picked.
     Refused(Option<IUIAutomationElement>),
@@ -403,7 +403,8 @@ pub(crate) fn point_crashes(element: &IUIAutomationElement) -> bool {
 enum ByLines {
     Found(IUIAutomationTextRange),
     Blank { rects: usize },
-    /// The line is under the point, but no word in it has a rectangle: a .NET text box of one line.
+    /// The line is under the point, but no word looked at has a rectangle: a long line scrolled so far
+    /// that the time ran out before the first word in sight.
     NoPlaces,
 }
 
