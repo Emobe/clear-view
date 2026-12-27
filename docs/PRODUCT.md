@@ -55,6 +55,7 @@ Platform code stays behind a seam so Linux can be added later, but no Linux work
 
 - Speech of any kind (it is v1.1, see "Speech (v1.1)"). The cv-tts code is behind the `tts` build flag, on by default since 2026-10-15, and since 13.1 speech is on by default; switched off, it can't affect the magnifier.
 - Keyboard focus tracking (Tab, arrows through menus). First item after v1.
+- Redrawing text from its font (ZoomText's xFont). It is its own milestone, M7, built while v1's release steps are on hold; v1 does not wait for it (see "Redrawn text (M7)").
 - Lens, line and freeze windows.
 - Linux.
 - Scripting.
@@ -75,6 +76,19 @@ Platform code stays behind a seam so Linux can be added later, but no Linux work
 v1 is done when the tester uses Clearview instead of ZoomText for a full week of normal use.
 
 - **M6 v1.1 (speech)**: the stages in "Speech (v1.1)", each ending in a tester build. Done when the tester uses Clearview's speech instead of ZoomText's for a full week.
+
+- **M7 Redrawn text**: the steps in "Redrawn text (M7)". Done when the tester has used it for a week and decided whether it is on by default.
+
+## Redrawn text (M7)
+
+Text is drawn again from its own font at the zoomed size, instead of enlarging its pixels. The numbered plan is Phase 14 in docs/ROADMAP.md.
+
+- Browsers first (Brave, Chrome, Edge), then File Explorer and Windows, then Notepad and code editors, then LibreOffice if it can be made to work.
+- Where text can't be read or doesn't match the picture, the enlarged picture shows, as today. It must never show wrong text or break.
+- While a page scrolls the enlarged picture may show; text turns sharp when it stops.
+- Where a site doesn't name its font, a similar one is used.
+- No code is loaded into other programs. Text that is read is never logged or saved, and password fields are not read.
+- Off by default until the tester decides. Switched off, the magnifier behaves exactly as before.
 
 ## Speech (v1.1)
 
