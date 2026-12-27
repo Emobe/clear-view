@@ -38,4 +38,6 @@ windows = { version = "0.62", features = [
     "Win32_System_Com",
     "Win32_System_Ole",
     "Win32_System_Variant",
+    # The `[system] uiaccess` line (ADR 0055): the process token.
+    "Win32_Security",
 ] }

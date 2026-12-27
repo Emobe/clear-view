@@ -1,10 +1,10 @@
 # Next
 
 State: ready
-Item: 6.4 UIAccess manifest and build script (ADR 0055), after /flow:merge 6. 6.3 is decided by ADR 0055, 0056 and 0057 and has no code of its own; it is not in the Done list yet. Then 6.5a (you: licence and certificate), 6.5b, 6.6, 6.7 (you), 6.8 (you). 13.3 (you), the clean install test with speech, is still open and can be done together with 6.7; 13.2 follows 6.6.
-Branch: adr/6-uiaccess-signing-installer
-ADR: 0055 for 6.4, 0056 for 6.5a and 6.5b, 0057 for 6.6 (all Accepted)
-Last approved: B-012, fix/B-012-dotnet-text-box-timeout (PR #178, merged), 2026-12-27, by your /flow:approve B-012 with no notes; ADR 0054 was accepted with its plan. Still yours: the Status lines of 0008 ("partly superseded by 0052") and of 0028 and 0035 ("partly superseded by 0049"). Before it: B-016 (PR #175, merged), 2026-12-27.
+Item: 6.8 (you) One week of normal use by the tester instead of ZoomText, with the plain tester build (`cargo build --release`), which needs no certificate. On hold until much later (your decision, 2026-12-27): signing (6.5a), and with it 6.5b, 6.6, 6.7 and 13.2, because an unsigned UIAccess exe does not start. Do not offer them as next. 13.3 (you) and 13.4 (you) are also open. 6.3 is decided by ADR 0055, 0056 and 0057 and has no code of its own; it is not in the Done list yet.
+Branch: none
+ADR: none needed
+Last approved: 6.4, step/6.4-uiaccess-build (PR #180), 2026-12-27, by your /flow:approve with no notes. The signed exe has not been run: docs/STATUS.md "Needs your run", commands in PR #180. Before it: B-012, fix/B-012-dotnet-text-box-timeout (PR #178, merged), 2026-12-27, by your /flow:approve B-012 with no notes; ADR 0054 was accepted with its plan. Still yours: the Status lines of 0008 ("partly superseded by 0052") and of 0028 and 0035 ("partly superseded by 0049").
 Stacking: off (your decision, 2026-12-25). It was on from 2026-12-24 on integration/13-speech.
 Integration branch: none
 

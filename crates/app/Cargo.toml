@@ -27,3 +27,7 @@ cv-platform-win = { path = "../cv-platform-win" }
 # `--no-default-features` builds without it.
 default = ["tts"]
 tts = ["dep:cv-tts"]
+# The public release exe (ADR 0055): build.rs puts `uiAccess="true"` in its manifest. Never a default:
+# such an exe starts only when signed and installed, so `cargo run` and `cargo test` fail with it.
+# Built by scripts/build-release.ps1.
+uiaccess = []
