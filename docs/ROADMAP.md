@@ -120,10 +120,12 @@ The riskiest part of v1. Every app reports the caret differently, so this phase 
 6.2c2 Draw it: a second (R8) texture and binding, recreated only when the mask size changes and uploaded only for a new `Arc`; uniforms grow past 48 bytes; the shader draws the mask at the pointer minus hotspot times size, filled, with an outline made by dilating the mask, after the colour filter; `Hidden` draws nothing, `Unknown` keeps the circle, out of view draws nothing. Size, fill and outline are fixed defaults here (blue fill, contrasting outline). Fake-renderer tests for upload only on change and for the three looks. Verify (you), at 100% and 150%: fullscreen and docked, arrow, I-beam, hand, resize and busy, and colour filters leave the pointer alone.
 6.2c3 Settings: saved `AppState` fields for pointer size, fill colour, outline width and outline colour (`#[serde(default)]`, clamped in `sanitize`), panel controls, and the `apply_changes` list. Also a checkbox (`pointer_shape`, default on) that switches the magnified pointer between the real shape and the circle (a hidden pointer still draws nothing). Tests for round-trip, clamping, an old file loading and `apply_changes`. Verify (you): each setting changes the pointer live and is kept after a relaunch.
 6.3 (ADR first) UIAccess, signing and installer.
-6.4 UIAccess manifest and build script.
-6.5 Signing.
-6.6 Installer.
-6.7 (you) Test on a clean Windows 11 install.
+6.4 UIAccess manifest and build script: the `uiaccess` feature and build.rs in app, the `[system] uiaccess` line, `scripts/build-release.ps1`, the Invariant (pending ADR 0055).
+6.5 Signing. Split by ADR 0056 into 6.5a and 6.5b:
+6.5a (you) Choose an OSI-approved licence and add `LICENSE`; buy the signing certificate (pending ADR 0056).
+6.5b Signing and checking the signature in `scripts/build-release.ps1` (pending ADR 0056).
+6.6 Installer: `installer/clearview.iss`, `mark_running`, `THIRD-PARTY.txt`, the installer step in `scripts/build-release.ps1` (pending ADR 0057).
+6.7 (you) Test on a clean Windows 11 install, online, as administrator and as a standard user (list in ADR 0057, pending).
 6.8 (you) One week of normal use by the tester instead of ZoomText. v1 is done when this passes.
 
 ## Phase 7: Docked pan (found 2026-10-11)

@@ -1,10 +1,10 @@
 # Next
 
-State: ready
-Item: 13.3 (you) Clean Windows 11 install test with speech. No bug is open. Everything before it in the roadmap is done or on hold by your decisions (1.8, 3.6, 4.9, 5.5c, 5.6, 6.3 to 6.8, 7.3, 8.3, 9.10, 9.11; 4.2a skipped); 13.2 waits for the UIAccess build (6.3 to 6.5). When 13.3 is done, run /flow:approve 13.3 with what you saw. To go on with building instead, take 6.3 off hold (/flow:adr 6.3).
-Branch: none
-ADR: none needed for 13.3
-Last approved: B-012, fix/B-012-dotnet-text-box-timeout (PR #178, not merged yet: /flow:merge 178), 2026-12-27, by your /flow:approve B-012 with no notes; ADR 0054 was accepted with its plan. Still yours: the Status lines of 0008 ("partly superseded by 0052") and of 0028 and 0035 ("partly superseded by 0049"). Before it: B-016 (PR #175, merged), 2026-12-27.
+State: blocked-on-adr
+Item: Phase 6 from 6.3 to the end: UIAccess, signing and installer. Taken off hold by your /flow:adr on 2026-12-27. Review ADR 0055, 0056 and 0057 on this branch, then /flow:approve 6 (all three) or /flow:approve with the numbers, then /flow:merge 6. After that: 6.4 (/flow:step 6.4), 6.5a (you), 6.5b, 6.6, 6.7 (you), 6.8 (you). 13.3 (you), the clean install test with speech, is still open and can be done together with 6.7; 13.2 follows 6.6.
+Branch: adr/6-uiaccess-signing-installer
+ADR: 0055, 0056, 0057 (Proposed)
+Last approved: B-012, fix/B-012-dotnet-text-box-timeout (PR #178, merged), 2026-12-27, by your /flow:approve B-012 with no notes; ADR 0054 was accepted with its plan. Still yours: the Status lines of 0008 ("partly superseded by 0052") and of 0028 and 0035 ("partly superseded by 0049"). Before it: B-016 (PR #175, merged), 2026-12-27.
 Stacking: off (your decision, 2026-12-25). It was on from 2026-12-24 on integration/13-speech.
 Integration branch: none
 
@@ -103,6 +103,9 @@ Run by Claude at your request on integration/13-speech with `scripts/verify` (co
 - Not run at all: Explorer's address bar and Settings search for B-019; B-018's and B-020's speech-off and feature-off runs beyond the shared ones in 13.1a.
 - The test scripts of this run (`t-start.ps1`, `t-voice-b019.ps1`, `t-b018.ps1`, `t-b020.ps1`, `pages/b019.html`) are untracked files in scripts/verify in the working folder; scripts/verify itself is still only on integration/reading.
 ## Notes
+
+- ADRs proposed on 2026-12-27 for Phase 6 (branch adr/6-uiaccess-signing-installer), from the code, the docs and one throwaway crate; Clearview was not built or run. 0055 UIAccess in a separate release build (6.4): a cargo feature that is off by default, because such an exe does not start from `cargo run` and breaks `cargo test` (error 740, measured). 0056 Signing (6.5a, 6.5b): Certum's open source certificate, recommended; it shows your legal name, and needs a licence, which the repository does not have. 0057 Installer (6.6): Inno Setup 7. 6.7 and 6.8 are your tests and need no ADR.
+- This machine has `EnableSecureUIAPaths` 0 (the Windows default is 1), so a UIAccess test here does not show that the install folder is right.
 
 - ADRs proposed on 2026-12-24 for Phase 13 (branch adr/13-speech-release), from the code and the docs; nothing was run. 0039 Speech is on by default (13.1a): the default flips, a saved choice is kept, one spoken line on a first launch; it keeps every echo default as it is, because 8.3 and the tester builds gave no input. 0040 The `tts` cargo feature stays: no code. 0041 A voice that cannot be used (13.1b): the next voice is tried and the panel says so. Accept with /flow:approve 13 (all three) or by number; then /flow:merge 13. If 0039 is accepted, one sentence of docs/PRODUCT.md "Not in v1" changes in 13.1a, and Invariant 6 is rewritten. If 0041 is accepted, 0012's Status line needs "partly superseded by 0041", which is yours to change or ask for.
 - All three accepted by your /flow:approve 13 on 2026-12-24. Next: /flow:merge 13, then 13.1a (ADR 0039), then 13.1b (ADR 0041). 0012's Status line still needs "partly superseded by 0041" from you.
