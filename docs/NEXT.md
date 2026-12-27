@@ -1,10 +1,10 @@
 # Next
 
-State: awaiting-approval
-Item: B-012 Mouse echo times out over a text box in a .NET window (minor). The only open bug. It still shows in the current build (2026-12-27, 2 of 2, docs/BUGS.md), so CLAUDE.md's check before a fix is done. The cause is found (docs/BUGS.md); the plan was approved in chat on 2026-12-27, with ADR 0054. B-006 was closed as not reproducible on 2026-12-27 (your decision; docs/BUGS.md), on fix/B-006-first-rest-after-magnifier-on, docs only; B-007 the same day. 13.2 waits for the UIAccess build (6.3 to 6.5, on hold), 13.3 and 13.4 are yours.
-Branch: fix/B-012-dotnet-text-box-timeout
-ADR: 0054 (Accepted with the plan); 0022, 0024, 0026 and 0031 (Accepted) cover the rest of the read.
-Last approved: B-016, fix/B-016-password-field-filled-or-empty (PR #175, merged), 2026-12-27, by your /flow:approve B-016 with no notes; ADR 0053 was accepted with its plan. Still yours: the Status lines of 0008 ("partly superseded by 0052") and of 0028 and 0035 ("partly superseded by 0049"). Before it: B-018 (PR #174, merged), 2026-12-26.
+State: ready
+Item: 13.3 (you) Clean Windows 11 install test with speech. No bug is open. Everything before it in the roadmap is done or on hold by your decisions (1.8, 3.6, 4.9, 5.5c, 5.6, 6.3 to 6.8, 7.3, 8.3, 9.10, 9.11; 4.2a skipped); 13.2 waits for the UIAccess build (6.3 to 6.5). When 13.3 is done, run /flow:approve 13.3 with what you saw. To go on with building instead, take 6.3 off hold (/flow:adr 6.3).
+Branch: none
+ADR: none needed for 13.3
+Last approved: B-012, fix/B-012-dotnet-text-box-timeout (PR #178, not merged yet: /flow:merge 178), 2026-12-27, by your /flow:approve B-012 with no notes; ADR 0054 was accepted with its plan. Still yours: the Status lines of 0008 ("partly superseded by 0052") and of 0028 and 0035 ("partly superseded by 0049"). Before it: B-016 (PR #175, merged), 2026-12-27.
 Stacking: off (your decision, 2026-12-25). It was on from 2026-12-24 on integration/13-speech.
 Integration branch: none
 
@@ -14,15 +14,9 @@ Probe run of 2026-12-25 (plan approved in chat; run by Claude at your request wi
 
 B-019 was built on 2026-12-25 from ADR 0048 and approved the same day (docs/BUGS.md "Fixed", docs/STATUS.md "Works"). The Status lines of 0038 ("partly superseded by 0047 and 0048") and 0047 ("superseded in part by 0048") are still yours to change or ask for.
 
-## Verify (B-012)
+## Verify
 
-`CV_HOVER_LOG=1`, speech on, mouse echo Word, a .NET (WinForms) window with the focus on a button.
-
-1. A text box of several lines: the first rest on a word says it, and so do the next ones. No `timed out` or `hung` line, and no new crash report (Application Error, UIAutomationCore.dll) for that program in the Windows event log.
-2. A text box of one line: a rest says the word. A password field says only its name and "password edit".
-3. Notepad: a rest still says the word.
-
-Run by Claude on 2026-12-27 with your go (debug build, simulated pointer, `scripts/verify/t-b012.ps1`), judged from the log: all three pass. Several lines: 3 words `via lines`, 23 to 42 ms, 5 characters each; the button by name; right of the text `blank`. One line: a word of 4 characters, 42 ms. Password field: `element`, 18 characters ("Pin, password edit"). Notepad: `text`, 9 ms, as before. 0 `timed out` or `hung` lines, 0 crash reports. Speech was not heard. After the run only comments and docs changed. Not run: Line mode, and the read key with the pointer over such a box.
+Nothing to verify.
 
 ## How B-012 got here
 
