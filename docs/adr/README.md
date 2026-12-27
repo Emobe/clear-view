@@ -91,3 +91,4 @@ What gets easier, what gets harder, what to revisit and when.
 - 0057 An Inno Setup installer (Accepted; supersedes nothing)
 - 0058 Sharpen text edges from their grey pixels (Accepted; supersedes in part 0006: a multi-pass pipeline as the next step if cleanEdge fails)
 - 0059 Remove ClearType colour fringes (Accepted; supersedes nothing)
+- 0060 Darker text on thin strokes (Proposed; extends 0058, builds on 0059, supersedes nothing)
