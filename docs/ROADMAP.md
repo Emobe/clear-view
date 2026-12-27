@@ -1,6 +1,6 @@
 # ROADMAP
 
-Windows v1 only. Read docs/PRODUCT.md first: it says what v1 is and what it isn't, and it wins if this file disagrees with it. Speech (v1.1) is planned in "Speech track (v1.1)" below. Other work after v1 is listed under "Later" in PRODUCT.md and is not planned here.
+Windows v1 only. Read docs/PRODUCT.md first: it says what v1 is and what it isn't, and it wins if this file disagrees with it. Speech (v1.1) is planned in "Speech track (v1.1)" below, and redrawn text (M7) in Phase 14. Other work after v1 is listed under "Later" in PRODUCT.md and is not planned here.
 
 Numbered items. Commands take the number: `/flow:step 1.3`, `/flow:adr 2.1`. Status lives in docs/STATUS.md, decisions in docs/adr/. Each phase ends in a state that builds, runs and does not regress the one before. Items marked (ADR first) need an Accepted ADR before any code. Items marked (you) are done by you, not the agent: `/flow:next` tells you what to do, and you run `/flow:approve` with that number once it's done.
 
@@ -267,6 +267,24 @@ The 9.6c1 run fired the first stop condition (STATUS Findings 35 to 38), so ADR 
 13.2 Check speech in elevated windows with the UIAccess build from Phase 6. Record what doesn't work.
 13.3 (you) Clean Windows 11 install test with speech.
 13.4 (you) One week of normal use by the tester with Clearview's speech instead of ZoomText's. v1.1 is done when this passes.
+
+## Phase 14: Redrawn text (M7)
+
+Text drawn again from its own font at the zoomed size, like ZoomText's xFont (PRODUCT.md "Redrawn text (M7)"). Built while the release steps of Phase 6 are on hold; v1 does not wait for it. ADR 0061, 0062 and 0063.
+
+Acceptance: at 10x in Brave, ordinary text on a still page has even stems in one solid colour; no wrong, doubled or covered text ever shows; with the setting off the output and the speed are as before.
+
+14.1 Measure: a dev-only `text_probe` example, run by Claude on a hidden desktop: reading speed with batched calls and the range guard, at 100% and 150%, in Brave, Notepad and File Explorer, and what the picture check gives. Results in docs/prototypes/redrawn-text.md. Stops the phase if a 10x view takes over 300 ms in Brave (pending ADR 0061, 0063).
+14.2 Core: `TextRun`, `TextScene`, sizes and fitting, `text_check`, when to read again; unit tests, nothing visible (pending ADR 0061, 0062, 0063).
+14.3 Text layer: DirectWrite glyph masks, the atlas, the layer and the shader, with a fixed test scene; bench row (pending ADR 0062).
+14.4 The text thread and the setting `redraw_text`, off by default, for Brave, Chrome and Edge, in fullscreen and docked. The first build you can use (pending ADR 0061, 0063).
+14.5 A similar font where the page's font is unknown, such as BBC News (pending ADR 0063).
+14.6 (you) Use it in the browser for a few days: what looks wrong, whether the change after scrolling bothers you, and whether the next steps are worth it.
+14.7 File Explorer and Windows: file names, menus, Settings and dialogs. Measured first; may need sub-items.
+14.8 Notepad and code editors. The line you type on is looked at again here.
+14.9 (ADR first) LibreOffice, if it works: it gives no text through UI Automation (ADR 0025), so through IAccessible2. A probe first.
+14.10 (ADR first) Keep text sharp while scrolling, by moving it with the picture.
+14.11 (you) One week of normal use with it on. Decide the default. M7 is done when this passes.
 
 ## Speech track: later, not planned here
 

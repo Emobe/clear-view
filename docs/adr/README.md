@@ -91,3 +91,6 @@ What gets easier, what gets harder, what to revisit and when.
 - 0057 An Inno Setup installer (Accepted; supersedes nothing)
 - 0058 Sharpen text edges from their grey pixels (Accepted; supersedes in part 0006: a multi-pass pipeline as the next step if cleanEdge fails)
 - 0059 Remove ClearType colour fringes (Accepted; supersedes nothing)
+- 0061 Redraw text from its font, read through UI Automation (Proposed; supersedes in part 0006: text re-rendering is not an option)
+- 0062 Draw the text with DirectWrite into a layer under the pointer (Proposed; extends 0002, needs 0061, supersedes nothing)
+- 0063 Show redrawn text only where it matches the picture (Proposed; needs 0061 and 0062, supersedes nothing)
