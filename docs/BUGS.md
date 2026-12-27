@@ -11,15 +11,6 @@ Severity: minor
 Repro: Notepad with text, speech on, mouse echo Word. Turn the magnifier on with Ctrl+Alt+Shift+Z, then rest on a word. The rest gives `[hover] none`; the next rests on other words are read and spoken. Seen 2 of 2: docked top ("bird" at (194,152)) and fullscreen ("horse" at (238,792)).
 Notes: Cause unknown.
 
-### B-007 The focus thread times out on UIA in Notepad after the read key, and caret speech stops there
-
-Found: 2026-12-21, during 11.5
-Severity: normal
-Repro: not given (not reproduced). Seen once at the end of the fullscreen run: release build, mouse echo and speech on, magnifier toggled with Ctrl+Alt+Shift+Z.
-Notes: The log line was `[focus] uia timed out in 14672; skipped until the foreground changes`.
-
-Seen again (2026-12-24, with the test setup in scripts/verify on integration/reading): about a second after Ctrl+Alt+Shift+R with Windows 11 Notepad in front, when reading had started, the same line (`[focus] uia timed out in <pid>; skipped until the foreground changes`), then `[focus] typing gate: Notepad.exe class "Notepad": no echo: no control`. From then on arrow keys in Notepad gave no `[focus] caret` line and no speech until a browser window had been in front; a click in Notepad did not bring it back. In 4 of 4 runs where nothing else touched the mouse or keyboard (debug build, keys sent by a script, speech on, magnifier on, fullscreen 10x). Severity raised from minor for that. Not tried: a real keyboard, a release build, which UIA call timed out (the reader thread is reading the same window at that moment).
-
 ### B-012 Mouse echo times out over a text box in a .NET window
 
 Found: 2026-12-22, during B-010
@@ -27,6 +18,20 @@ Severity: minor
 Area: cv-platform-win `hover/read.rs` (not looked into)
 Repro: a WinForms window (pwsh 7, `System.Windows.Forms.TextBox`, multiline) with text, speech on, mouse echo Word, hover delay 100 ms. Move the focus to a button in it, then rest on a word in the box. The log gives `[hover] timed out (word) in pwsh.exe at 370,1008, 533 ms`, and the next rest in the window gives `hung`. Seen 2 of 2.
 Notes: Cause unknown. In the second run a separate UI Automation client had already read the word at that point three times, so a slow first read does not explain it. The reader thread read the same text box in about 4 ms per chunk. Seen only in Claude's test window; no real program has shown it. Not checked on master, but B-010 changes only cv-tts.
+
+## Closed, not reproducible
+
+### B-007 The focus thread times out on UIA in Notepad after the read key, and caret speech stops there
+
+Found: 2026-12-21, during 11.5
+Severity: normal
+Closed: 2026-12-27, not reproducible, your decision in chat. No code was changed. If it comes back, open a new bug and keep the log.
+Repro: not given (not reproduced). Seen once at the end of the fullscreen run: release build, mouse echo and speech on, magnifier toggled with Ctrl+Alt+Shift+Z.
+Notes: The log line was `[focus] uia timed out in 14672; skipped until the foreground changes`.
+
+Seen again (2026-12-24, with the test setup in scripts/verify on integration/reading): about a second after Ctrl+Alt+Shift+R with Windows 11 Notepad in front, when reading had started, the same line (`[focus] uia timed out in <pid>; skipped until the foreground changes`), then `[focus] typing gate: Notepad.exe class "Notepad": no echo: no control`. From then on arrow keys in Notepad gave no `[focus] caret` line and no speech until a browser window had been in front; a click in Notepad did not bring it back. In 4 of 4 runs where nothing else touched the mouse or keyboard (debug build, keys sent by a script, speech on, magnifier on, fullscreen 10x). Severity raised from minor for that. Not tried: a real keyboard, a release build, which UIA call timed out (the reader thread is reading the same window at that moment).
+
+Not seen in the current build (2026-12-27, master at 9f9f21c, debug build, Notepad, fullscreen 10x, speech on, simulated keys, `scripts/verify/t-b007.ps1`): 6 of 6 fresh starts, 3 with the key order the bug was seen with (Ctrl, Alt, Shift, R) and 3 with the later one (Ctrl, Shift, Alt, R). Reading began each time, no `timed out` line within 2.5 s of the read key or in the whole log, and both Right presses afterwards gave a `[focus] caret` line, 4 ms each. Notepad's File menu did not take the focus in any of them, not even with the old order, so the state of 2026-12-24 may not have come back. Why the call timed out then is still unknown. From the code: one timed-out call marks the window hung until the foreground changes (ADR 0015 "Hung windows"), which is why a click in Notepad did not bring caret speech back; that part is as the ADR says and unchanged.
 
 ## Fixed
 
