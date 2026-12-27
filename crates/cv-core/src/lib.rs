@@ -198,6 +198,9 @@ pub struct AppState {
     pub sharpen_text: bool,
     /// How much of the sharpened picture is used (0–1), while `sharpen_text` is on.
     pub sharpen_strength: f32,
+    /// Take the coloured edges ClearType gives text out of the magnified view (ADR 0059), in every
+    /// interpolation mode. Old files load it off.
+    pub remove_fringes: bool,
     pub display_mode: DisplayMode,
     /// Panel size as a percentage of the relevant screen dimension
     /// (`PANEL_SIZE_MIN`–`PANEL_SIZE_MAX`). Ignored in Fullscreen mode.
@@ -278,6 +281,7 @@ impl Default for AppState {
             edge_threshold: 0.1,
             sharpen_text: false,
             sharpen_strength: 1.0,
+            remove_fringes: false,
             display_mode: DisplayMode::Fullscreen,
             panel_size: 50,
             panel_follows_monitor: false,
@@ -571,6 +575,7 @@ mod tests {
             edge_threshold: 0.25,
             sharpen_text: true,
             sharpen_strength: 0.6,
+            remove_fringes: true,
             display_mode: DisplayMode::Docked(Edge::Left),
             panel_size: 30,
             panel_follows_monitor: true,
@@ -625,6 +630,16 @@ mod tests {
             assert_eq!(s.sharpen_strength, 1.0);
             assert_eq!(s.sharpening(), 0.0);
         }
+    }
+
+    /// ADR 0059: off, also for a file from before the setting.
+    #[test]
+    fn fringe_removal_defaults_off_and_old_files_load_it() {
+        assert!(!AppState::default().remove_fringes);
+        let s: AppState = serde_json::from_str(r#"{"sharpen_text": true}"#).unwrap();
+        assert!(!s.remove_fringes);
+        let s: AppState = serde_json::from_str(r#"{"remove_fringes": true}"#).unwrap();
+        assert!(s.remove_fringes);
     }
 
     #[test]
