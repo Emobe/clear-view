@@ -89,3 +89,5 @@ What gets easier, what gets harder, what to revisit and when.
 - 0055 UIAccess in a separate release build (Accepted; extends 0004, supersedes nothing)
 - 0056 Signing with a certificate in the owner's name (Accepted; supersedes nothing)
 - 0057 An Inno Setup installer (Accepted; supersedes nothing)
+- 0058 Sharpen text edges from their grey pixels (Proposed; supersedes in part 0006: a multi-pass pipeline as the next step if cleanEdge fails)
+- 0059 Remove ClearType colour fringes (Proposed; supersedes nothing)

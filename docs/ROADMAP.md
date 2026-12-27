@@ -126,6 +126,8 @@ The riskiest part of v1. Every app reports the caret differently, so this phase 
 6.5b Signing and checking the signature in `scripts/build-release.ps1` (pending ADR 0056).
 6.6 Installer: `installer/clearview.iss`, `mark_running`, `THIRD-PARTY.txt`, the installer step in `scripts/build-release.ps1` (pending ADR 0057).
 6.7 (you) Test on a clean Windows 11 install, online, as administrator and as a standard user (list in ADR 0057, pending).
+6.9 Sharpen text edges: `sharpen_text` and `sharpen_strength`, the shader, the panel, a bench row. You compare it with Bicubic at 10x and 20x, still and while following, and pick the defaults. Before 6.8 (pending ADR 0058).
+6.10 Remove ClearType colour fringes: `remove_fringes`, `load_texel` in the shader, the panel, bench rows. After 6.9, before 6.8 (pending ADR 0059).
 6.8 (you) One week of normal use by the tester instead of ZoomText. v1 is done when this passes.
 
 ## Phase 7: Docked pan (found 2026-10-11)
