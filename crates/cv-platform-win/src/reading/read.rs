@@ -8,7 +8,7 @@
 use std::{ffi::c_void, time::Instant};
 
 use cv_core::{ReadUnit, ScreenPoint, ScreenRect, WordSpan};
-use cv_core::reading::{ChunkEnd, SentenceStep, StepFrom, clean, is_blank, sentence_start, sentence_step};
+use cv_core::reading::{ChunkEnd, SentenceStep, StepFrom, clean, sentence_start, sentence_step};
 use windows::{
     Win32::{
         Foundation::{HWND, POINT, RECT},
@@ -114,9 +114,17 @@ pub(super) struct Unit {
     range: Range,
     /// `None` when the guard refused it.
     pub(super) text: Option<String>,
+    /// It lies inside a password field (ADR 0053).
+    in_password: bool,
 }
 
 impl Unit {
+    /// A whole paragraph, which a step by sentence came to. Only a step by Word asks whether a unit
+    /// is inside a password field.
+    fn paragraph(range: Range, text: Option<String>) -> Self {
+        Self { range, text, in_password: false }
+    }
+
     /// Its start, as an empty range.
     pub(super) fn start(&self) -> Outcome<Range> {
         collapsed(&self.range, START)
@@ -212,6 +220,9 @@ impl Reader {
                     return Ok(Found::NotReady(why));
                 }
                 let id = runtime_id(&current);
+                // Every place is compared with a copy: a browser's end after an empty password field at
+                // the end of the page is past the last place reading gets to until it is copied (B-016).
+                let document = timed(|| unsafe { document.Clone() })?;
                 let pid = unsafe { current.CachedProcessId() }.map_or(0, |pid| pid as u32);
                 return Ok(Found::Holder(Holder { element: current, pattern, id, document, pid }));
             }
@@ -392,7 +403,8 @@ impl Reader {
         Ok(Chunk { how, text, end, next: collapsed(range, END)?, gap, seen })
     }
 
-    /// The step keys (ADR 0029): `moves` units on from the one holding `at`, over blank ones.
+    /// The step keys (ADR 0029): `moves` units on from the one holding `at`, over blank ones and, by
+    /// Word, password fields (ADR 0053).
     pub(super) fn step(
         &self,
         holder: &Holder,
@@ -401,22 +413,22 @@ impl Reader {
         moves: i32,
         opening: bool,
     ) -> Outcome<Walked<Unit>> {
-        let blank = |unit: &Unit| unit.text.as_deref().is_some_and(is_blank);
+        let over = |u: &Unit| map::passed_over(unit, u.text.as_deref(), u.in_password);
         match text_unit(unit) {
             Some(unit) => {
                 let there = self.unit(holder, expanded(at, unit)?)?;
-                map::walk(there, moves, opening, blank, |u, forward| self.neighbour(holder, &u.range, unit, forward))
+                map::walk(there, moves, opening, over, |u, forward| self.neighbour(holder, &u.range, unit, forward))
             }
             None => {
                 let there = self.sentence_there(holder, at)?;
-                map::walk(there, moves, opening, blank, |u, forward| self.next_sentence(holder, &u.range, forward))
+                map::walk(there, moves, opening, over, |u, forward| self.next_sentence(holder, &u.range, forward))
             }
         }
     }
 
     fn unit(&self, holder: &Holder, range: Range) -> Outcome<Unit> {
-        let text = self.guarded_text(holder, &range)?.0;
-        Ok(Unit { range, text })
+        let (text, seen) = self.guarded_text(holder, &range)?;
+        Ok(Unit { range, text, in_password: seen.in_password })
     }
 
     fn neighbour(&self, holder: &Holder, range: &Range, unit: TextUnit, forward: bool) -> Outcome<Option<Unit>> {
@@ -444,11 +456,11 @@ impl Reader {
     fn sentence_there(&self, holder: &Holder, at: &Range) -> Outcome<Unit> {
         let paragraph = expanded(at, TextUnit_Paragraph)?;
         let Some(text) = self.paragraph_text(holder, &paragraph)? else {
-            return Ok(Unit { range: paragraph, text: None });
+            return Ok(Unit::paragraph(paragraph, None));
         };
         if map::steps_by_sentence(utf16_len(&text)) {
             let Some(offset) = self.offset_in(holder, &paragraph, at)? else {
-                return Ok(Unit { range: paragraph, text: None });
+                return Ok(Unit::paragraph(paragraph, None));
             };
             match sentence_step(&clean(&text), StepFrom::At(offset), 0) {
                 SentenceStep::Sentence(found) => {
@@ -456,7 +468,7 @@ impl Reader {
                         return Ok(unit);
                     }
                 }
-                SentenceStep::Beyond(_) => return Ok(Unit { range: paragraph, text: Some(text) }),
+                SentenceStep::Beyond(_) => return Ok(Unit::paragraph(paragraph, Some(text))),
             }
         }
         self.unit(holder, expanded(at, TextUnit_Line)?)
@@ -484,7 +496,7 @@ impl Reader {
 
         let Some(beside) = moved(&paragraph, TextUnit_Paragraph, forward)? else { return Ok(None) };
         let Some(text) = self.paragraph_text(holder, &beside)? else {
-            return Ok(Some(Unit { range: beside, text: None }));
+            return Ok(Some(Unit::paragraph(beside, None)));
         };
         if map::steps_by_sentence(utf16_len(&text)) {
             let (from, step) = if forward { (StepFrom::Before, 1) } else { (StepFrom::After, -1) };
@@ -494,7 +506,7 @@ impl Reader {
                         return Ok(Some(unit));
                     }
                 }
-                SentenceStep::Beyond(_) => return Ok(Some(Unit { range: beside, text: Some(text) })),
+                SentenceStep::Beyond(_) => return Ok(Some(Unit::paragraph(beside, Some(text)))),
             }
         }
         // Its line nearest to this paragraph.
@@ -623,7 +635,7 @@ impl Reader {
         };
         let text_element = TextElement { pattern: &holder.pattern, id: holder.id.as_deref(), path: &[] };
         let facts = guard(&tools, &text_element, range)?.facts;
-        let seen = Seen { steps: facts.steps(), fields: facts.fields.len() };
+        let seen = Seen { steps: facts.steps(), fields: facts.fields.len(), in_password: facts.inside_password() };
         if !range_allowed(&facts) {
             return Ok((None, seen));
         }
@@ -829,6 +841,9 @@ fn line_start(point: &Range) -> Outcome<Range> {
 }
 
 /// From `at` to the end of a line, at most to the end of `until`. `None` when that is not past `at`.
+///
+/// Told by a copy of the end, which is where the next chunk starts: in a browser the end of an empty
+/// password field's next line is past `at` until the range is copied, and at `at` after (B-016).
 fn line_from(at: &Range, until: &Range, by: LineBy) -> Outcome<Option<Range>> {
     let line = match by {
         LineBy::There => to_end_of(at, &expanded(at, TextUnit_Line)?)?,
@@ -840,7 +855,8 @@ fn line_from(at: &Range, until: &Range, by: LineBy) -> Outcome<Option<Range>> {
         LineBy::Rest => to_end_of(at, until)?,
     };
     clamp_end(&line, until)?;
-    Ok((order(&line, END, at, START)? > 0).then_some(line))
+    let next = collapsed(&line, END)?;
+    Ok((order(&next, START, at, START)? > 0).then_some(line))
 }
 
 /// From the start of `at` to the end of `unit`.

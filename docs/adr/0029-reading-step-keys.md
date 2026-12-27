@@ -1,6 +1,6 @@
 # 0029: Stepping keys for reading
 
-Status: Accepted
+Status: Accepted; superseded in part by 0053 (a refused word inside a password field)
 Date: 2026-12-21
 Item: 12.1 (builds 12.3)
 Supersedes: none (fills in the row ADR 0014 left to 12.1)
