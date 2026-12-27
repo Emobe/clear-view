@@ -1,10 +1,10 @@
 # Next
 
-State: ready
-Item: B-016 Reading may tell a filled password field from an empty one (normal). One bug at a time (your decision, 2026-12-25). Chosen by Claude as the first open bug in docs/BUGS.md; the others open are B-006, B-007 and B-012, none blocks. Its repro has never been tried, so start by finding out what an empty field gives in Brave; if the two sound different, a fix that changes what reading says needs a new ADR first. 13.2 waits for the UIAccess build (6.3 to 6.5, on hold), 13.3 and 13.4 are yours.
-Branch: none
-ADR: none yet for B-016; 0028, 0029 and 0031 (Accepted) cover the area.
-Last approved: B-018, fix/B-018-caret-did-not-move (PR #174, not merged yet: /flow:merge 174), 2026-12-26, by your /flow:approve B-018 with no notes; ADR 0051 and 0052 were accepted on 2026-12-25. 0008 needs "partly superseded by 0052" on its Status line, and 0028 and 0035 still need "partly superseded by 0049", all from you. Before it: B-022 (PR #173, merged), 2026-12-25.
+State: awaiting-approval
+Item: B-016 Reading may tell a filled password field from an empty one (normal). One bug at a time (your decision, 2026-12-25). Open after it: B-006, B-007 and B-012, none blocks. 13.2 waits for the UIAccess build (6.3 to 6.5, on hold), 13.3 and 13.4 are yours.
+Branch: fix/B-016-password-field-filled-or-empty
+ADR: 0053 (Accepted with the plan for B-016, 2026-12-26)
+Last approved: B-018, fix/B-018-caret-did-not-move (PR #174, merged), 2026-12-26, by your /flow:approve B-018 with no notes; ADR 0051 and 0052 were accepted on 2026-12-25. 0008 needs "partly superseded by 0052" on its Status line, and 0028 and 0035 still need "partly superseded by 0049", all from you. Before it: B-022 (PR #173, merged), 2026-12-25.
 Stacking: off (your decision, 2026-12-25). It was on from 2026-12-24 on integration/13-speech.
 Integration branch: none
 
@@ -13,6 +13,35 @@ Started fresh on 2026-12-25 (your decision): the unapproved work on B-019, B-018
 Probe run of 2026-12-25 (plan approved in chat; run by Claude at your request with `scripts/verify`, self-test all PASS, 0 `timed out` lines; settings.json restored with the same hash). Numbers and table in docs/prototypes/caret-sources.md "The unit at the end of a web text box". Brave and Edge alike, End and Right at the end of a text input, a textarea and `abc` before a filled or empty password field, 16 of 16 keys: `fit unit-doc 1 1 1 1  caret-doc 1 1  unit-at-doc-end 1 0`. ADR 0047 needs `unit-at-doc-end 0 0`, so the fix was not written. Notepad: `unit-doc 0 1 1 0`, `unit-at-doc-end 0 0`, "blank" as before.
 
 B-019 was built on 2026-12-25 from ADR 0048 and approved the same day (docs/BUGS.md "Fixed", docs/STATUS.md "Works"). The Status lines of 0038 ("partly superseded by 0047 and 0048") and 0047 ("superseded in part by 0048") are still yours to change or ask for.
+
+## Verify B-016
+
+Run by Claude on 2026-12-26 at the owner's request; results below the list. Brave and Edge, speech on, `CV_READ_LOG=1`, a page with text before and after each field.
+
+1. A filled and an empty password field with `aria-label`, stepped by word, both ways: the same speech, no "Part not read".
+2. The same with `<label>`, a placeholder, no label, and two fields in a row: filled and empty sound the same.
+3. The same fields by line, sentence and paragraph, and with R: "Part not read" for both.
+4. Rows of four one-character boxes (empty, two filled, full): the same in every unit.
+5. A field last on the page, by word: "End of text" for both.
+6. Notepad and Wikipedia by word: as before.
+7. Speech off: the magnifier behaves as before.
+
+If 3 or 4 differs, the bug is wider than this fix: raise ADR 0053 again.
+
+**Result: steps pass, reading with R fails one case, so B-016 is only partly fixed.** Debug builds, new browser profiles, simulated keys, judged from the log (speech not heard); self-test all PASS, 0 `timed out` lines, settings.json restored with the same hash. Master was built beside it as the comparison.
+
+- The bug is real: on master, in Brave and Edge, by word, a filled `aria-label` field says "Part not read" and an empty one nothing. In a row of four one-character boxes with `aria-label` the number of "Part not read" was the number of filled boxes (0, 2, 4; Brave).
+- 1, 2, 4, 5: with the fix, filled and empty (and part filled) give the same steps in all four units, both ways, in both browsers. The filled case at the end of the page says "End of text" like the empty one.
+- **3 fails for R:** a password field with an `aria-label` that is a paragraph of its own. Empty: "Part not read", then reading stops, nothing after the field is read and there is no "End of text". Filled: reads on to the end. Same in Brave and Edge, and on master, so it is older than this fix. With no label or a placeholder both read on. Log: `chunk by line: REFUSED`, `the chunk by next line did not advance`, `ended`. Likely cause (not proven): `map::next_line` takes "next line" because its end compares as after the position, but the place it gives for the next chunk is not after it, so "rest" is never tried. A leftover of B-017.
+- 6: Notepad and a fixed copy of the Wikipedia article (`action=render`): the same 35 and 50 steps on both builds. The live article differed between two loads, so it was not used.
+- 7: speech off: no `[read]` or `[tts] speak` line, Z hides and shows the overlay, exit 0, cursor shown.
+- Scripts (untracked): scripts/verify/`t-b016.ps1`, `t-b016-read.ps1`, `t-b016-same.ps1`, `pages/b016.html`. `t-b016-read.ps1` shows the failing case in about a minute.
+
+## How B-016 got here
+
+- Plan approved in chat on 2026-12-26 with ADR 0053, with "don't test it yet": no app, browser or probe was run. Cause, from the code and Chromium's `main` (not seen in a browser): a filled field is one word, which is refused and said as "Part not read"; an empty one with an `aria-label` has no word start, so a step by word goes past it in silence.
+- Fix: by word, a unit inside a password field is passed over like a blank one. `RangeFacts::inside_password` (range_guard/rules.rs), `Seen::in_password` and `map::passed_over` (reading/). A word refused because it can't be told still says "Part not read". This changes your decision of 2026-12-22 that "Part not read" stays when stepping, for words only.
+- Gate passed on 2026-12-26. The new test failed before the fix and passes after.
 
 ## How B-018 got here
 

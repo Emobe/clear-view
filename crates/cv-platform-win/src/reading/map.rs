@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 /// The longest chunk, in UTF-16 units.
 pub(super) use cv_core::reading::READ_CHUNK_MAX;
 use cv_core::{ReadProgress, ReadUnit, ScreenRect, WordSpan};
-use cv_core::reading::{ChunkEnd, READ_BLANK_MAX, ReadStep, clean, sentence_start, sentences};
+use cv_core::reading::{ChunkEnd, READ_BLANK_MAX, ReadStep, clean, is_blank, sentence_start, sentences};
 
 use windows::Win32::UI::Accessibility::{UIA_CONTROLTYPE_ID, UIA_E_ELEMENTNOTAVAILABLE, UIA_PaneControlTypeId};
 
@@ -410,6 +410,16 @@ pub(super) enum Walked<U> {
     Blank(U),
 }
 
+/// Whether a step passes over a unit in silence: a blank one, and by Word also one inside a password
+/// field (ADR 0053). A filled field is a word and an empty one may be none, so saying "Part not
+/// read" for it would tell them apart. `text` is `None` for a refused unit.
+pub(super) fn passed_over(by: ReadUnit, text: Option<&str>, in_password: bool) -> bool {
+    match text {
+        Some(text) => is_blank(text),
+        None => by == ReadUnit::Word && in_password,
+    }
+}
+
 /// Moves `moves` units on from `there`, the unit holding the position. Blank units use up no move,
 /// at most [`READ_BLANK_MAX`] in a row. `next` gives the unit after (`true`) or before one, `None`
 /// at the edge.
@@ -684,12 +694,14 @@ pub(super) fn word_line(
     )
 }
 
-/// What a chunk's guard saw, as counts for the log.
+/// What a range's guard saw: counts for the log, and what a step passes over.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(super) struct Seen {
     pub(super) steps: usize,
     /// Password fields compared with it.
     pub(super) fields: usize,
+    /// It lies inside a password field. Not logged.
+    pub(super) in_password: bool,
 }
 
 /// The `[read]` line for one chunk. `units` is `None` when the guard refused it: then not even a
@@ -815,7 +827,7 @@ mod tests {
 
     #[test]
     fn log_line_has_no_text() {
-        let seen = Seen { steps: 2, fields: 1 };
+        let seen = Seen { steps: 2, fields: 1, in_password: true };
         assert_eq!(
             chunk_line(3, "paragraph", Some(120), seen, Duration::from_micros(2500)),
             "[read] session 3 chunk by paragraph: allowed, 120 units, 2 steps, 1 fields, 2.5 ms"
@@ -1062,6 +1074,60 @@ mod tests {
         assert_eq!(walked(&units, 0, 1, false), Walked::Unit((3, "b")));
         assert_eq!(walked(&units, 0, 2, false), Walked::Unit((5, "c")));
         assert_eq!(walked(&units, 5, -2, false), Walked::Unit((0, "a")));
+    }
+
+    /// A unit in a password field: refused, with no text.
+    const FIELD: (Option<&str>, bool) = (None, true);
+
+    /// What the first `presses` steps say, one press at a time, from the first unit on (or, with
+    /// `back`, from the last one back).
+    fn steps_said(by: ReadUnit, units: &[(Option<&str>, bool)], presses: usize, back: bool) -> Vec<String> {
+        let next = |i: &usize, forward: bool| {
+            let i = if forward { Some(i + 1) } else { i.checked_sub(1) };
+            Ok::<_, ()>(i.filter(|i| *i < units.len()))
+        };
+        let over = |i: &usize| passed_over(by, units[*i].0, units[*i].1);
+        let (mut at, moves) = if back { (units.len() - 1, -1) } else { (0, 1) };
+        let mut said = Vec::new();
+        for _ in 0..presses {
+            said.push(match walk(at, moves, false, over, next).unwrap() {
+                Walked::Unit(i) => {
+                    at = i;
+                    units[i].0.unwrap_or("Part not read").to_string()
+                }
+                Walked::Edge { .. } => "edge".to_string(),
+                Walked::Blank(_) => "blank".to_string(),
+            });
+        }
+        said
+    }
+
+    #[test]
+    fn stepping_by_word_does_not_tell_a_filled_password_field_from_an_empty_one() {
+        // B-016, from Chromium's source: a filled field is one word, which is refused. An empty one
+        // with an `aria-label` has no word at all, so the browser never stops there.
+        let (before, after) = ((Some("Before "), false), (Some("after"), false));
+        for back in [false, true] {
+            let said = |units: &[_]| steps_said(ReadUnit::Word, units, 2, back);
+            let empty = said(&[before, after]);
+            assert_eq!(said(&[before, FIELD, after]), empty, "back: {back}");
+            assert_eq!(said(&[before, FIELD, FIELD, after]), empty, "back: {back}");
+        }
+        // At the end of the page.
+        let said = |units: &[_]| steps_said(ReadUnit::Word, units, 1, false);
+        assert_eq!(said(&[before, FIELD]), said(&[before]));
+    }
+
+    #[test]
+    fn other_refused_units_still_stop_a_step() {
+        let word = Some("a");
+        for by in ReadUnit::ALL {
+            let refused = steps_said(by, &[(word, false), (None, false), (word, false)], 1, false);
+            assert_eq!(refused, ["Part not read"], "can't tell, by {by:?}");
+            assert!(passed_over(by, Some(" \n"), false), "blank, by {by:?}");
+            assert!(!passed_over(by, word, false), "{by:?}");
+            assert_eq!(passed_over(by, None, true), by == ReadUnit::Word, "{by:?}");
+        }
     }
 
     #[test]

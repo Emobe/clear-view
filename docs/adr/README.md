@@ -63,7 +63,7 @@ What gets easier, what gets harder, what to revisit and when.
 - 0026 Mouse echo speaks the value of an Edit with no Text pattern (Accepted; supersedes in part 0022 read step 5 "Element mode never reads a value" and the same sentence in 0023)
 - 0027 Mouse echo reads LibreOffice words from version 25.2 on (Accepted; supersedes in part 0025: which child counts as the object itself, the order of its steps 5 and 6, and `NoChar` outside a document)
 - 0028 Reading documents (Accepted; supersedes in part 0013: the `Kind::Reading` row's "no resume", and batch queueing for reading; partly superseded by 0031)
-- 0029 Stepping keys for reading (Accepted; fills in the row 0014 left to 12.1, supersedes nothing)
+- 0029 Stepping keys for reading (Accepted; fills in the row 0014 left to 12.1, supersedes nothing; superseded in part by 0053)
 - 0030 Following and highlighting the spoken word (Accepted; extends 0004, 0010 and 0013, supersedes nothing)
 - 0031 The range guard searches the enclosing element for password fields (Accepted; supersedes in part 0024: the range's children in steps 3 to 5; and 0028's `READ_CHILDREN_MAX`)
 - 0032 Scrolling to the word being read (Accepted; supersedes in part 0030: `ScrollIntoView(false)` on the word)
@@ -84,3 +84,4 @@ What gets easier, what gets harder, what to revisit and when.
 - 0050 A blank web page is a document that cannot be compared (Accepted with the fix for B-021; supersedes in part 0035: the test for an empty document)
 - 0051 A caret at the same place from another source is not a move (Accepted; extends 0008, adds to 0033, supersedes nothing)
 - 0052 A caret off every monitor counts as no caret (Accepted; supersedes in part 0008: the first source with a non-empty rectangle wins)
+- 0053 A step by word passes over a password field without a word (Accepted with the fix for B-016; supersedes in part 0029: a refused word inside a password field says "Part not read")

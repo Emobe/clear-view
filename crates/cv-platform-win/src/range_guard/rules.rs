@@ -17,6 +17,11 @@ impl Chain {
     pub(crate) fn clean(&self) -> bool {
         self.reached && self.passwords.iter().all(|p| *p == Some(false))
     }
+
+    /// An element on it says that it is a password field. "Can't tell" does not.
+    fn in_password(&self) -> bool {
+        self.passwords.contains(&Some(true))
+    }
 }
 
 /// What the range guard found about a range (ADR 0031, 0037).
@@ -40,6 +45,13 @@ impl RangeFacts {
     /// The longer of the two walks, for the logs.
     pub(crate) fn steps(&self) -> usize {
         self.last.passwords.len().max(self.body.as_ref().map_or(0, |b| b.passwords.len()))
+    }
+
+    /// The range is known to lie inside a password field: every part of it has one around it (ADR
+    /// 0053). False when that can't be told, and when a field covers only some of the range. Only a
+    /// range that [`range_allowed`] refuses can be.
+    pub(crate) fn inside_password(&self) -> bool {
+        self.last.in_password() && self.body.as_ref().is_none_or(Chain::in_password)
     }
 }
 
@@ -176,6 +188,23 @@ mod tests {
     fn notepad_shape_allows() {
         // Both parts enclose in the Document itself, which holds no fields.
         assert!(range_allowed(&facts(&[], &[], &[])));
+    }
+
+    #[test]
+    fn inside_password_needs_a_field_around_every_part() {
+        const YES: Option<bool> = Some(true);
+        for inside in [one_character(&[YES], &[]), one_character(&[NO, YES], &[]), facts(&[YES], &[NO, YES], &[])] {
+            assert!(inside.inside_password(), "{inside:?}");
+            assert!(!range_allowed(&inside), "{inside:?}");
+        }
+        // Text before or after a field, with some of the field.
+        assert!(!facts(&[NO], &[YES], &[]).inside_password());
+        assert!(!facts(&[YES], &[NO], &[true]).inside_password());
+        assert!(!facts(&[NO], &[NO], &[true]).inside_password());
+        // Refused because it can't be told.
+        assert!(!facts(&[None], &[None], &[]).inside_password());
+        assert!(!RangeFacts { too_many: true, ..facts(&[NO], &[NO], &[]) }.inside_password());
+        assert!(!RangeFacts::default().inside_password());
     }
 
     #[test]
