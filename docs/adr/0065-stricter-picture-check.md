@@ -1,6 +1,6 @@
 # 0065: A stricter check against the picture, and a second read after scrolling
 
-Status: Proposed
+Status: Accepted
 Date: 2026-12-27
 Item: 14.2a, 14.2b, 14.4 and 14.5 (Phase 14, M7)
 Supersedes: in part 0063 (the limits 0.6 and 0.4, the 3 pixel blur, and when text is read again). The rest of 0063 stays.

@@ -1,6 +1,6 @@
 # 0064: Find the text in the view by walking the element tree
 
-Status: Proposed
+Status: Accepted
 Date: 2026-12-27
 Item: 14.2a, 14.2b and 14.4 (Phase 14, M7)
 Supersedes: in part 0061 ("What it reads": `GetVisibleRanges`, then the rest of the window; the range guard for each line; which page the stop rule is about). Its thread, `TextRun`, size rule and setting stay.
