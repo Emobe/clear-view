@@ -134,6 +134,7 @@ Speech is no longer here: it is "Speech (v1.1)" above.
 2. Lens and other window types if testers ask for them.
 3. Linux: X11, then Wayland.
 4. Scripting: per-app scripts in the spirit of JAWS. Likely a separate project; the core's event API should not rule it out.
+5. A remake of the settings UI (ROADMAP Phase 15, not planned yet).
 
 ## Open questions
 

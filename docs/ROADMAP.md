@@ -1,6 +1,6 @@
 # ROADMAP
 
-Windows v1 only. Read docs/PRODUCT.md first: it says what v1 is and what it isn't, and it wins if this file disagrees with it. Speech (v1.1) is planned in "Speech track (v1.1)" below, and redrawn text (M7) in Phase 14. Other work after v1 is listed under "Later" in PRODUCT.md and is not planned here.
+Windows v1 only. Read docs/PRODUCT.md first: it says what v1 is and what it isn't, and it wins if this file disagrees with it. Speech (v1.1) is planned in "Speech track (v1.1)" below, and redrawn text (M7) in Phase 14. Phase 15 (UI remake) is named but not planned yet. Other work after v1 is listed under "Later" in PRODUCT.md and is not planned here.
 
 Numbered items. Commands take the number: `/flow:step 1.3`, `/flow:adr 2.1`. Status lives in docs/STATUS.md, decisions in docs/adr/. Each phase ends in a state that builds, runs and does not regress the one before. Items marked (ADR first) need an Accepted ADR before any code. Items marked (you) are done by you, not the agent: `/flow:next` tells you what to do, and you run `/flow:approve` with that number once it's done.
 
@@ -287,6 +287,10 @@ Acceptance: at 10x in Brave, ordinary text on a still page has even stems in one
 14.9 (ADR first) LibreOffice, if it works: it gives no text through UI Automation (ADR 0025), so through IAccessible2. A probe first.
 14.10 (ADR first) Keep text sharp while scrolling, by moving it with the picture.
 14.11 (you) One week of normal use with it on. Decide the default. M7 is done when this passes.
+
+## Phase 15: UI remake
+
+Added 2026-12-27 at your request, to be planned later: it has no steps, order or ADR yet. A remake of Clearview's own UI, the settings panel. Before any code, decide with you what is wrong with the panel today and what the new one must do, then write the steps here.
 
 ## Speech track: later, not planned here
 
