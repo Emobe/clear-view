@@ -275,10 +275,12 @@ Text drawn again from its own font at the zoomed size, like ZoomText's xFont (PR
 Acceptance: at 10x in Brave, ordinary text on a still page has even stems in one solid colour; no wrong, doubled or covered text ever shows; with the setting off the output and the speed are as before.
 
 14.1 Measure: a dev-only `text_probe` example, run by Claude on a hidden desktop: reading speed with batched calls and the range guard, at 100% and 150%, in Brave, Notepad and File Explorer, and what the picture check gives. Results in docs/prototypes/redrawn-text.md. Stops the phase if a 10x view takes over 300 ms in Brave (pending ADR 0061, 0063).
-14.2 Core: `TextRun`, `TextScene`, sizes and fitting, `text_check`, when to read again; unit tests, nothing visible (pending ADR 0061, 0062, 0063).
+14.2 Split by ADR 0064 into 14.2a and 14.2b, because 14.1 met the stop rule:
+14.2a Measure again: `text_probe` finds the text by walking the element tree, with the stricter check, on still and scrolled pages and on a local page with password fields; run by Claude on a hidden desktop. Results in docs/prototypes/redrawn-text.md. Stops the phase if a 10x view takes over 300 ms on Wikipedia, GitHub or BBC News, if password text is read, or if the check lets too much wrong text through (pending ADR 0064, 0065).
+14.2b Core: `TextRun`, `TextScene`, sizes and fitting, `text_check`, the walk's rules, when to read again; unit tests, nothing visible (ADR 0061, 0062, 0063; pending ADR 0064, 0065).
 14.3 Text layer: DirectWrite glyph masks, the atlas, the layer and the shader, with a fixed test scene; bench row (pending ADR 0062).
-14.4 The text thread and the setting `redraw_text`, off by default, for Brave, Chrome and Edge, in fullscreen and docked. The first build you can use (pending ADR 0061, 0063).
-14.5 A similar font where the page's font is unknown, such as BBC News (pending ADR 0063).
+14.4 The text thread and the setting `redraw_text`, off by default, for Brave, Chrome and Edge, in fullscreen and docked. The first build you can use (ADR 0061, 0063, pending ADR 0064, 0065).
+14.5 A similar font where the page's font is unknown, such as BBC News (ADR 0063, pending ADR 0065). First you decide, with 14.2a's numbers, whether a page that is about half redrawn is worth it.
 14.6 (you) Use it in the browser for a few days: what looks wrong, whether the change after scrolling bothers you, and whether the next steps are worth it.
 14.7 File Explorer and Windows: file names, menus, Settings and dialogs. Measured first; may need sub-items.
 14.8 Notepad and code editors. The line you type on is looked at again here.

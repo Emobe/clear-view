@@ -72,3 +72,14 @@ A run is a line, or a part of one with one look. "Clear" means nothing was on to
 - "Segoe UI Semibold" is not found as a family, so it got the similar font (3 runs, all passed).
 - Drawing and checking took 2 to 4 ms a run.
 - To judge the covered runs, pictures of the BBC page and Wikipedia were saved for a few minutes and deleted. The probe itself saves none.
+
+## Second trial: other ways to find the text (2026-12-27, for ADR 0064 and 0065)
+
+Throwaway code beside `text_probe`, deleted afterwards; Brave on a hidden desktop, the same places, 100% unless said. The numbers are in ADR 0064 and 0065. What else came out:
+
+- One `FindAll` for all Text elements of a page: 0.11 to 0.25 s for the search alone. Only those on the screen: 0.04 to 0.12 s, but 0.72 s on Wikipedia's "United States".
+- `RangeFromPoint` takes 0.3 to 1.0 ms, `ElementFromPoint` 2.0 to 5.5 ms.
+- The walk at 150%, without the nine points: 30 to 52 ms on Wikipedia, 49 to 103 ms on GitHub, 23 to 65 ms on BBC News.
+- The whole window by the walk, with the nine points: 0.7 s on Wikipedia, 0.8 s on GitHub, 0.7 s on BBC News, 1.0 s on "United States". Without them, on a quieter PC: 0.4, 0.6, 0.4 and 0.7 s.
+- After scrolling to 15, 45, 46 and 80% (with UI Automation's own scroll call): all own-font runs matched on Wikipedia down to 46%, 21 of 35 in its references. GitHub: all 11, 3 of 4, 6 of 8 and 5 of 9. BBC News, similar font at 0.85: 0 of 2, 1 of 5, no text there, and 5 of 14.
+- Not tried: password fields, Chrome, Edge, Notepad, File Explorer, scrolling by hand.
