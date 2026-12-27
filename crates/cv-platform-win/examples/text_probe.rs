@@ -1,33 +1,39 @@
-//! Redrawn text probe (roadmap 14.1, ADR 0061, 0063). A dev tool for measuring how fast the text on
-//! the screen can be read through UI Automation with its fonts, and what the check against the
-//! picture says of it; not shipped.
+//! Redrawn text probe (roadmap 14.1, 14.2a, ADR 0061, 0063 to 0065). A dev tool for measuring how
+//! fast the text on the screen can be read through UI Automation with its fonts, and what the check
+//! against the picture says of it; not shipped.
 //!
 //! It reads one window of its own desktop and uses no keys, pointer or focus, so it can run with
-//! that window on a hidden desktop (`scripts/verify/t-14.1.ps1`). It never prints page text, window
+//! that window on a hidden desktop (`scripts/verify/t-14.2a.ps1`). It never prints page text, window
 //! titles or names of elements: only counts, sizes, fonts, rectangles and times.
 //!
-//! - `view` lines: a view of the magnifier (`--zoom`, 10) at several places in the window. For each
-//!   one the Document or Edit with a Text pattern at its middle (at most 32 control-view parents
-//!   up, every element on the way `IsPassword` false), its visible ranges, the rectangle of every
-//!   line, and for the lines in the view with half a view around it the range guard, the text and
-//!   the attributes. A line of mixed attributes, or whose rectangles do not join, is split by
-//!   Format, then by Word. `ms` is from `GetVisibleRanges` to the last attribute; `find` is before
-//!   it. `one call` reads the attributes with `GetAttributeValues`, `one by one` with a call each
-//!   (only for the first view with text).
-//! - `window`: the same for the whole window, the first view's lines first.
+//! - `raw check`: whether `FindAll` for an element's children gives what the raw view walker gives.
+//! - `place` lines: the page as it is and, with `--scroll 0,15,45,80`, scrolled there with UI
+//!   Automation's own scroll call. After a scroll, `after scroll` says what the reads 150, 650, 1150
+//!   and 1650 ms later gave.
+//! - `view` lines: a view of the magnifier (`--zoom`, 10) at several places in the window, read as
+//!   ADR 0064 says: the Document or Edit with a Text pattern at its middle (at most 32 control-view
+//!   parents up, every element on the way `IsPassword` false), nine points, the walk down the raw
+//!   tree (common/text_walk.rs), then each leaf's rectangles, enclosing element, attributes and text.
+//!   `ms` is all of it, the finding included.
+//! - `window`: the same for the whole window, for the check only.
 //! - `check`: every run of the window drawn at 1x with DirectWrite and compared with the window's
-//!   picture (ADR 0063; common/text_check.rs). `covered` is what `ElementFromPoint` at the run's
-//!   middle says: an element that neither holds the run, nor lies around it, nor has the run's
-//!   words in its own name is on top of it. None of those may pass.
+//!   picture (ADR 0063, 0065; common/text_check.rs). `covered` is what `ElementFromPoint` at the
+//!   run's middle says: an element that neither holds the run, nor lies around it, nor has the run's
+//!   words in its own name is on top of it.
+//! - `wrong text`: the words of the page's other runs, drawn in each clear run's place and look: they
+//!   must fail. `as if unknown` treats every font as one that is not installed.
+//! - `password`: with `--secret <the test page's password>`, how many runs may hold a password, for
+//!   every view, the window, and a view at the middle of every text box. `--around <word>` counts the
+//!   runs with a word that stands around the fields, so that reading nothing is no pass.
 //! - `census`: where no view found a text element: the kinds of element in the window, and how many
 //!   of each have a Text pattern.
-//! - `stop`: ADR 0061's rule, over 300 ms.
+//! - `stop`: ADR 0064's rule, a place whose views take over 300 ms.
 //!
 //! Run: `cargo run --release -p cv-platform-win --example text_probe -- --title <part of a title>`.
 //! `--pid` picks the window by its process instead, or as well; `--front` first puts it in front of
-//! the other windows of its desktop. `--scale 1.5` for a browser started at 150%, `--repeat` for the reads per view (5), `--timeout` for UI
-//! Automation's limit in ms (500, the app's; more shows how long a call that fails with it takes),
-//! `--list` for the windows of this desktop.
+//! the other windows of its desktop. `--scale 1.5` for a browser started at 150%, `--repeat` for the
+//! reads per view (5), `--timeout` for UI Automation's limit in ms (500, the app's), `--list` for the
+//! windows of this desktop.
 
 #[cfg(windows)]
 fn main() {
@@ -41,83 +47,79 @@ fn main() {}
 #[path = "common/text_check.rs"]
 mod text_check;
 
-/// The app's own range guard, so that what is measured is what the app would do.
 #[cfg(windows)]
-#[path = "../src/range_guard.rs"]
-#[allow(dead_code)] // The probe uses only some of it.
-mod range_guard;
+#[path = "common/text_walk.rs"]
+mod text_walk;
 
-/// What range_guard.rs takes from the hover thread's read.rs, as there.
+/// Calls with their failures sorted, and cached properties, as in the hover thread's read.rs.
 #[cfg(windows)]
-mod hover {
-    pub(crate) mod read {
-        use std::{
-            sync::atomic::{AtomicU32, Ordering::Relaxed},
-            time::Instant,
-        };
+mod uia {
+    use std::{
+        sync::atomic::{AtomicU32, Ordering::Relaxed},
+        time::Instant,
+    };
 
-        use windows::{
-            Win32::{
-                System::{
-                    Com::SAFEARRAY,
-                    Ole::{SafeArrayGetElement, SafeArrayGetLBound, SafeArrayGetUBound},
-                    Variant::{VARENUM, VT_ARRAY, VT_I4},
-                },
-                UI::Accessibility::{IUIAutomationElement, UIA_E_TIMEOUT, UIA_RuntimeIdPropertyId},
+    use windows::{
+        Win32::{
+            System::{
+                Com::SAFEARRAY,
+                Ole::{SafeArrayGetElement, SafeArrayGetLBound, SafeArrayGetUBound},
+                Variant::{VARENUM, VT_ARRAY, VT_I4},
             },
-            core::Result,
+            UI::Accessibility::{IUIAutomationElement, UIA_E_TIMEOUT, UIA_RuntimeIdPropertyId},
+        },
+        core::Result,
+    };
+
+    /// UI Automation's timeout, 500 ms as on the app's threads; `--timeout` changes it.
+    pub static UIA_TIMEOUT_MS: AtomicU32 = AtomicU32::new(500);
+
+    pub struct Failed {
+        pub hung: bool,
+    }
+
+    fn failed(code: i32, started: Instant) -> Failed {
+        let long = started.elapsed().as_millis() >= 2 * u128::from(UIA_TIMEOUT_MS.load(Relaxed));
+        Failed { hung: code == UIA_E_TIMEOUT as i32 || long }
+    }
+
+    pub fn timed<T>(call: impl FnOnce() -> Result<T>) -> std::result::Result<T, Failed> {
+        let started = Instant::now();
+        call().map_err(|e| failed(e.code().0, started))
+    }
+
+    pub fn timed_opt<T>(call: impl FnOnce() -> Result<T>) -> std::result::Result<Option<T>, Failed> {
+        let started = Instant::now();
+        match call() {
+            Ok(value) => Ok(Some(value)),
+            Err(e) if e.code().is_ok() => Ok(None),
+            Err(e) => Err(failed(e.code().0, started)),
+        }
+    }
+
+    pub fn cached_password(element: &IUIAutomationElement) -> Option<bool> {
+        unsafe { element.CachedIsPassword() }.ok().map(|b| b.as_bool())
+    }
+
+    pub fn runtime_id(element: &IUIAutomationElement) -> Option<Vec<i32>> {
+        let variant = unsafe { element.GetCachedPropertyValue(UIA_RuntimeIdPropertyId) }.ok()?;
+        // SAFETY: the union field reads are the ones `vt` says are set.
+        let (vt, array): (VARENUM, *mut SAFEARRAY) = unsafe {
+            let inner = &*variant.Anonymous.Anonymous;
+            (inner.vt, inner.Anonymous.parray)
         };
-
-        /// UI Automation's timeout, 500 ms as on the app's threads; `--timeout` changes it.
-        pub(crate) static UIA_TIMEOUT_MS: AtomicU32 = AtomicU32::new(500);
-
-        pub(crate) struct Failed {
-            pub(crate) hung: bool,
+        if vt != VARENUM(VT_ARRAY.0 | VT_I4.0) || array.is_null() {
+            return None;
         }
-
-        fn failed(code: i32, started: Instant) -> Failed {
-            let long = started.elapsed().as_millis() >= 2 * u128::from(UIA_TIMEOUT_MS.load(Relaxed));
-            Failed { hung: code == UIA_E_TIMEOUT as i32 || long }
+        let low = unsafe { SafeArrayGetLBound(array, 1) }.ok()?;
+        let high = unsafe { SafeArrayGetUBound(array, 1) }.ok()?;
+        let mut out = Vec::new();
+        for i in low..=high {
+            let mut value = 0i32;
+            unsafe { SafeArrayGetElement(array, &i, (&mut value as *mut i32).cast()) }.ok()?;
+            out.push(value);
         }
-
-        pub(crate) fn timed<T>(call: impl FnOnce() -> Result<T>) -> std::result::Result<T, Failed> {
-            let started = Instant::now();
-            call().map_err(|e| failed(e.code().0, started))
-        }
-
-        pub(crate) fn timed_opt<T>(call: impl FnOnce() -> Result<T>) -> std::result::Result<Option<T>, Failed> {
-            let started = Instant::now();
-            match call() {
-                Ok(value) => Ok(Some(value)),
-                Err(e) if e.code().is_ok() => Ok(None),
-                Err(e) => Err(failed(e.code().0, started)),
-            }
-        }
-
-        pub(crate) fn cached_password(element: &IUIAutomationElement) -> Option<bool> {
-            unsafe { element.CachedIsPassword() }.ok().map(|b| b.as_bool())
-        }
-
-        pub(crate) fn runtime_id(element: &IUIAutomationElement) -> Option<Vec<i32>> {
-            let variant = unsafe { element.GetCachedPropertyValue(UIA_RuntimeIdPropertyId) }.ok()?;
-            // SAFETY: the union field reads are the ones `vt` says are set.
-            let (vt, array): (VARENUM, *mut SAFEARRAY) = unsafe {
-                let inner = &*variant.Anonymous.Anonymous;
-                (inner.vt, inner.Anonymous.parray)
-            };
-            if vt != VARENUM(VT_ARRAY.0 | VT_I4.0) || array.is_null() {
-                return None;
-            }
-            let low = unsafe { SafeArrayGetLBound(array, 1) }.ok()?;
-            let high = unsafe { SafeArrayGetUBound(array, 1) }.ok()?;
-            let mut out = Vec::new();
-            for i in low..=high {
-                let mut value = 0i32;
-                unsafe { SafeArrayGetElement(array, &i, (&mut value as *mut i32).cast()) }.ok()?;
-                out.push(value);
-            }
-            Some(out)
-        }
+        Some(out)
     }
 }
 
@@ -163,13 +165,13 @@ mod probe {
             UI::{
                 Accessibility::{
                     CUIAutomation8, IUIAutomation, IUIAutomation2, IUIAutomationCacheRequest, IUIAutomationCondition,
-                    IUIAutomationElement, IUIAutomationTextPattern, IUIAutomationTextRange, IUIAutomationTextRange3,
+                    IUIAutomationElement, IUIAutomationScrollPattern, IUIAutomationTextPattern, IUIAutomationTextRange, IUIAutomationTextRange3,
                     IUIAutomationTreeWalker, TextPatternRangeEndpoint_End as END,
                     TextPatternRangeEndpoint_Start as START, TextUnit, TextUnit_Format, TextUnit_Line, TextUnit_Word,
-                    TreeScope_Subtree, UIA_ControlTypePropertyId, UIA_DocumentControlTypeId, UIA_EditControlTypeId,
+                    TreeScope_Children, TreeScope_Subtree, UIA_BoundingRectanglePropertyId, UIA_ControlTypePropertyId, UIA_DocumentControlTypeId, UIA_EditControlTypeId,
                     UIA_FontNameAttributeId, UIA_FontSizeAttributeId, UIA_FontWeightAttributeId,
                     UIA_ForegroundColorAttributeId, UIA_IsItalicAttributeId, UIA_IsPasswordPropertyId,
-                    UIA_RuntimeIdPropertyId, UIA_TEXTATTRIBUTE_ID, UIA_TextPatternId, UIA_UnderlineStyleAttributeId,
+                    UIA_PROPERTY_ID, UIA_RuntimeIdPropertyId, UIA_ScrollPatternId, UIA_ScrollPatternNoScroll, UIA_TEXTATTRIBUTE_ID, UIA_TextControlTypeId, UIA_TextPatternId, UIA_UnderlineStyleAttributeId,
                 },
                 WindowsAndMessaging::{
                     EnumWindows, GA_ROOT, GetAncestor, GetClassNameW, GetWindowRect, GetWindowTextW,
@@ -182,21 +184,27 @@ mod probe {
     };
 
     use crate::{
-        hover::read::{Failed, UIA_TIMEOUT_MS, cached_password, runtime_id, timed, timed_opt},
-        range_guard::{PathEntry, TextElement, Tools, guard, rules::range_allowed},
         text_check::{
-            Coverage, Cut, Fit, Verdict, check, fit, has_icon, intersects, joined, may_read, median, read_order,
+            ALIKE_MAX, Coverage, Cut, Fit, Verdict, alike, check, fit, has_icon, intersects, joined, may_read, median,
             size_px, with_margin,
         },
+        text_walk::{
+            Children, ELEMENTS_MAX, Facts, PARENTS_MAX, leaks, points, run_text, walk, within, without_slivers,
+        },
+        uia::{Failed, UIA_TIMEOUT_MS, cached_password, runtime_id, timed, timed_opt},
     };
 
-    /// ADR 0061: the most control-view parents on the way to the text element, and the guard's walk.
+    /// ADR 0061: the most control-view parents on the way to the text element.
     const WALK: usize = 32;
-    /// ADR 0061: a 10x view that takes longer than this stops the phase.
+    /// ADR 0064: a 10x view that takes longer than this stops the phase.
     const LIMIT_MS: f64 = 300.0;
-    /// The most lines looked at in one read; a page that has more is cut there, and it says so.
-    const LINES_MAX: usize = 3000;
-    /// This many lines in a row with no new place end the walk through a visible range.
+    /// ADR 0064: how long a read may take; then what is there is used.
+    const READ_MAX: Duration = Duration::from_secs(1);
+    /// For the whole window, read only for the check.
+    const WINDOW_MAX: Duration = Duration::from_secs(20);
+    /// ADR 0064: the most lines looked at in one leaf.
+    const LINES_MAX: usize = 300;
+    /// This many lines in a row with no new place end the walk through a leaf.
     const NOTHING_NEW_MAX: usize = 10;
     /// The longest text asked for.
     const TEXT_MAX: i32 = 2000;
@@ -227,10 +235,24 @@ mod probe {
         zoom: u32,
         repeat: usize,
         list: bool,
+        scroll: Vec<f64>,
+        secret: Option<String>,
+        around: Option<String>,
     }
 
     fn options() -> Options {
-        let mut options = Options { title: None, pid: None, front: false, scale: 1.0, zoom: 10, repeat: 5, list: false };
+        let mut options = Options {
+            title: None,
+            pid: None,
+            front: false,
+            scale: 1.0,
+            zoom: 10,
+            repeat: 5,
+            list: false,
+            scroll: vec![0.0],
+            secret: None,
+            around: None,
+        };
         let mut args = std::env::args().skip(1);
         while let Some(arg) = args.next() {
             let mut value = || args.next().unwrap_or_default();
@@ -242,6 +264,9 @@ mod probe {
                 "--scale" => options.scale = value().parse().unwrap_or(options.scale),
                 "--zoom" => options.zoom = value().parse().unwrap_or(options.zoom).max(1),
                 "--timeout" => UIA_TIMEOUT_MS.store(value().parse().unwrap_or(500), Relaxed),
+                "--scroll" => options.scroll = value().split(',').filter_map(|v| v.parse().ok()).collect(),
+                "--secret" => options.secret = Some(value()),
+                "--around" => options.around = Some(value()),
                 "--repeat" => options.repeat = value().parse().unwrap_or(options.repeat).max(1),
                 other => eprintln!("[probe] unknown argument {other:?} ignored"),
             }
@@ -336,12 +361,7 @@ mod probe {
     fn rect_of(window: HWND) -> Option<ScreenRect> {
         let mut r = RECT::default();
         unsafe { GetWindowRect(window, &mut r) }.ok()?;
-        (r.right > r.left && r.bottom > r.top).then(|| ScreenRect {
-            left: r.left,
-            top: r.top,
-            width: (r.right - r.left) as u32,
-            height: (r.bottom - r.top) as u32,
-        })
+        whole(&r)
     }
 
     fn list() {
@@ -366,20 +386,23 @@ mod probe {
 
     struct Reader {
         uia: IUIAutomation,
+        /// Caches in the raw view.
         request: IUIAutomationCacheRequest,
+        /// The control view, for finding the holder.
         walker: IUIAutomationTreeWalker,
-        /// Every element, for telling what lies on top of what.
+        /// Every element.
         raw: IUIAutomationTreeWalker,
-        password_condition: IUIAutomationCondition,
+        everything: IUIAutomationCondition,
         /// The object that stands for "mixed". "Not supported" is another one.
         mixed: IUnknown,
     }
 
-    /// The text element at a point, with the elements walked through on the way up to it.
+    /// The text element at a point.
     struct Holder {
+        element: IUIAutomationElement,
         pattern: IUIAutomationTextPattern,
-        id: Option<Vec<i32>>,
-        path: Vec<PathEntry>,
+        id: Vec<i32>,
+        rect: ScreenRect,
     }
 
     enum Found {
@@ -395,34 +418,36 @@ mod probe {
     #[derive(Default, Clone, Copy)]
     struct Times {
         find: f64,
-        ranges: f64,
+        points: f64,
+        walk: f64,
         rects: f64,
-        guard: f64,
-        text: f64,
+        enclosing: f64,
         attributes: f64,
-        /// Until the lines of the view were done.
-        view: f64,
-        /// Until all were.
+        text: f64,
         all: f64,
     }
 
     #[derive(Default)]
     struct Read {
         times: Times,
-        ranges: usize,
-        /// Lines whose rectangles were asked for, and the most in one visible range.
-        looked: usize,
-        longest: usize,
-        /// Ranges left before their end, because the next unit was the same again.
-        stuck: usize,
-        lines: usize,
-        /// The lines in the view, with the half view around it.
-        in_view: usize,
-        refused: usize,
+        /// Elements kept because a point hit something in them.
+        kept: usize,
+        elements: usize,
+        passwords: usize,
+        failed: usize,
+        leaves: usize,
+        without_rect: usize,
+        /// Leaves whose range has another enclosing element.
+        foreign: usize,
+        /// Leaves read line by line.
+        in_lines: usize,
         split: usize,
         /// Text whose rectangles do not join even word by word.
         scattered: usize,
+        /// Walks through a leaf left before its end, because the next unit was the same again.
+        stuck: usize,
         cut: bool,
+        timed_out: bool,
         runs: Vec<Run>,
     }
 
@@ -481,15 +506,23 @@ mod probe {
                 uia2.SetTransactionTimeout(timeout)?;
             }
             let request = unsafe { uia.CreateCacheRequest() }?;
-            for property in [UIA_ControlTypePropertyId, UIA_IsPasswordPropertyId, UIA_RuntimeIdPropertyId] {
+            for property in [
+                UIA_ControlTypePropertyId,
+                UIA_IsPasswordPropertyId,
+                UIA_RuntimeIdPropertyId,
+                UIA_BoundingRectanglePropertyId,
+            ] {
                 unsafe { request.AddProperty(property) }?;
             }
-            unsafe { request.AddPattern(UIA_TextPatternId) }?;
+            unsafe {
+                request.AddPattern(UIA_TextPatternId)?;
+                request.SetTreeFilter(&uia.RawViewCondition()?)?;
+            }
             let walker = unsafe { uia.ControlViewWalker() }?;
             let raw = unsafe { uia.RawViewWalker() }?;
-            let password_condition = unsafe { uia.CreatePropertyCondition(UIA_IsPasswordPropertyId, &true.into()) }?;
+            let everything = unsafe { uia.CreateTrueCondition() }?;
             let mixed = unsafe { uia.ReservedMixedAttributeValue() }?;
-            Ok(Self { uia, request, walker, raw, password_condition, mixed })
+            Ok(Self { uia, request, walker, raw, everything, mixed })
         }
 
         fn at(&self, p: ScreenPoint) -> Outcome<Option<IUIAutomationElement>> {
@@ -504,7 +537,6 @@ mod probe {
             }
             let Some(mut current) = self.at(p)? else { return Ok(Found::Nothing) };
             let mut passwords = Vec::new();
-            let mut path = Vec::new();
             for _ in 0..=WALK {
                 passwords.push(cached_password(&current));
                 let kind = unsafe { current.CachedControlType() }.unwrap_or_default();
@@ -515,131 +547,214 @@ mod probe {
                         if !may_read(&passwords) {
                             return Ok(Found::Password);
                         }
-                        return Ok(Found::Text(Box::new(Holder { pattern, id: runtime_id(&current), path })));
+                        let (Some(id), Some(rect)) = (runtime_id(&current), rect_in_cache(&current)) else {
+                            return Ok(Found::Nothing);
+                        };
+                        return Ok(Found::Text(Box::new(Holder { element: current, pattern, id, rect })));
                     }
                 }
                 let parent =
                     timed_opt(|| unsafe { self.walker.GetParentElementBuildCache(&current, &self.request) })?;
-                path.push(PathEntry { id: runtime_id(&current), element: current });
                 let Some(parent) = parent else { return Ok(Found::Nothing) };
                 current = parent;
             }
             Ok(Found::Nothing)
         }
 
-        /// The lines with a rectangle in `limit`, those in `first` read first.
-        fn read(&self, holder: &Holder, limit: &ScreenRect, first: &ScreenRect, batched: bool) -> Outcome<Read> {
+        /// ADR 0064: the text in `area` around `middle`. The inner error says why there is none.
+        fn read(
+            &self,
+            window: HWND,
+            middle: ScreenPoint,
+            area: &ScreenRect,
+            limit: Duration,
+        ) -> Outcome<std::result::Result<Read, String>> {
             let started = Instant::now();
             let mut read = Read::default();
-            let (lines, rects) = self.lines(holder, limit, &mut read)?;
-            let (order, in_view) = read_order(&rects, first);
-            read.lines = lines.len();
-            read.in_view = in_view;
-            let tools = Tools {
-                walker: &self.walker,
-                request: &self.request,
-                password_condition: &self.password_condition,
-                walk: WALK,
-            };
-            let element = TextElement { pattern: &holder.pattern, id: holder.id.as_deref(), path: &holder.path };
-            if in_view == 0 {
-                read.times.view = ms(started.elapsed());
-            }
-            for (done, i) in order.into_iter().enumerate() {
-                let line = &lines[i];
-                let looked = clock(&mut read.times.guard, || guard(&tools, &element, line))?;
-                if range_allowed(&looked.facts) {
-                    self.line(line, &rects[i], batched, &mut read)?;
-                } else {
-                    read.refused += 1;
+            let holder = match clock(&mut read.times.find, || self.find(window, middle))? {
+                Found::Text(holder) => holder,
+                Found::OtherWindow(class, pid) => {
+                    return Ok(Err(format!("a window of class {class}, pid {pid}, is in front there")));
                 }
-                if done + 1 == in_view {
-                    read.times.view = ms(started.elapsed());
+                Found::Nothing => return Ok(Err("no text element".into())),
+                Found::Password => return Ok(Err("a password field, or can't tell: not read".into())),
+            };
+            let Some(area) = within(area, &holder.rect) else {
+                return Ok(Err(format!("the text element at {} does not meet the view", holder.rect)));
+            };
+            let kept = clock(&mut read.times.points, || self.kept(&holder, &area))?;
+            let late = || started.elapsed() >= limit;
+            let walked = clock(&mut read.times.walk, || {
+                walk(holder.element.clone(), &area, &kept, ELEMENTS_MAX, late, |e| self.children(e))
+            });
+            read.kept = kept.len();
+            read.elements = walked.elements;
+            read.passwords = walked.passwords;
+            read.failed = walked.failed;
+            read.leaves = walked.leaves.len();
+            read.without_rect = walked.without_rect;
+            read.cut = walked.cut;
+            read.timed_out = walked.timed_out;
+            for (element, facts) in &walked.leaves {
+                if read.timed_out || late() {
+                    read.cut |= !read.timed_out;
+                    break;
+                }
+                match self.leaf(&holder, element, facts, &area, &mut read) {
+                    Ok(()) => {}
+                    Err(Failed { hung: true }) => read.timed_out = true,
+                    Err(_) => read.failed += 1,
                 }
             }
             read.times.all = ms(started.elapsed());
-            Ok(read)
+            Ok(Ok(read))
         }
 
-        /// The visible lines that have a rectangle in `limit`, with their rectangles.
+        /// The runtime ids of the elements around the nine points, up to the holder.
+        fn kept(&self, holder: &Holder, area: &ScreenRect) -> Outcome<Vec<Vec<i32>>> {
+            let mut kept: Vec<Vec<i32>> = Vec::new();
+            for p in points(area) {
+                let mut current = match self.at(p) {
+                    Ok(element) => element,
+                    Err(Failed { hung: true }) => return Err(Failed { hung: true }),
+                    Err(_) => None,
+                };
+                let mut way = Vec::new();
+                while let Some(element) = current.take() {
+                    let Some(id) = runtime_id(&element) else { break };
+                    if id == holder.id || kept.contains(&id) {
+                        kept.append(&mut way);
+                        break;
+                    }
+                    way.push(id);
+                    if way.len() < PARENTS_MAX {
+                        let parent = || unsafe { self.raw.GetParentElementBuildCache(&element, &self.request) };
+                        current = match timed_opt(parent) {
+                            Ok(parent) => parent,
+                            Err(Failed { hung: true }) => return Err(Failed { hung: true }),
+                            Err(_) => None,
+                        };
+                    }
+                }
+            }
+            Ok(kept)
+        }
+
+        fn children(&self, element: &IUIAutomationElement) -> Children<IUIAutomationElement> {
+            let all = || -> Outcome<Vec<(IUIAutomationElement, Facts)>> {
+                let find = || unsafe { element.FindAllBuildCache(TreeScope_Children, &self.everything, &self.request) };
+                let Some(found) = timed_opt(find)? else { return Ok(Vec::new()) };
+                (0..timed(|| unsafe { found.Length() })?)
+                    .map(|i| timed(|| unsafe { found.GetElement(i) }).map(|e| (e.clone(), facts(&e))))
+                    .collect()
+            };
+            match all() {
+                Ok(found) => Children::These(found),
+                Err(Failed { hung: true }) => Children::TimedOut,
+                Err(_) => Children::Failed,
+            }
+        }
+
+        /// The runs of one leaf in the area. Its range is only this element's text, and everything
+        /// from the holder down to it said `IsPassword` false.
+        fn leaf(
+            &self,
+            holder: &Holder,
+            element: &IUIAutomationElement,
+            facts: &Facts,
+            area: &ScreenRect,
+            read: &mut Read,
+        ) -> Outcome<()> {
+            let range = clock(&mut read.times.rects, || timed(|| unsafe { holder.pattern.RangeFromChild(element) }))?;
+            let whole = clock(&mut read.times.rects, || rects(&range))?;
+            if whole.is_empty() {
+                read.without_rect += 1;
+                return Ok(());
+            }
+            if !whole.iter().any(|r| intersects(r, area)) {
+                return Ok(());
+            }
+            let enclosing = clock(&mut read.times.enclosing, || self.enclosing(&range))?;
+            if facts.id.is_none() || enclosing != facts.id {
+                read.foreign += 1;
+                return Ok(());
+            }
+            if joined(&whole).is_some() {
+                return self.part(&range, &whole, false, area, read);
+            }
+            read.in_lines += 1;
+            for (line, rects) in self.lines(&range, read)? {
+                let (rects, sliver) = without_slivers(&rects);
+                if rects.iter().any(|r| intersects(r, area)) {
+                    self.part(&line, &rects, sliver, area, read)?;
+                }
+            }
+            Ok(())
+        }
+
+        /// The runtime id of the innermost element around `range`.
+        fn enclosing(&self, range: &IUIAutomationTextRange) -> Outcome<Option<Vec<i32>>> {
+            let element = match range.cast::<IUIAutomationTextRange3>() {
+                Ok(range) => timed(|| unsafe { range.GetEnclosingElementBuildCache(&self.request) })?,
+                Err(_) => return Ok(None),
+            };
+            Ok(runtime_id(&element))
+        }
+
+        /// A leaf's lines that have a place, with their rectangles.
         #[allow(clippy::type_complexity)]
         fn lines(
             &self,
-            holder: &Holder,
-            limit: &ScreenRect,
+            range: &IUIAutomationTextRange,
             read: &mut Read,
-        ) -> Outcome<(Vec<IUIAutomationTextRange>, Vec<Vec<ScreenRect>>)> {
-            let (mut lines, mut all) = (Vec::new(), Vec::new());
-            let visible =
-                clock(&mut read.times.ranges, || timed_opt(|| unsafe { holder.pattern.GetVisibleRanges() }))?;
-            let Some(visible) = visible else { return Ok((lines, all)) };
-            let count = timed(|| unsafe { visible.Length() })?;
-            read.ranges = count.max(0) as usize;
-            for i in 0..count {
-                let range = timed(|| unsafe { visible.GetElement(i) })?;
-                // The whole range first: most of a page's ranges may lie outside.
-                let rects = clock(&mut read.times.rects, || rects(&range))?;
-                if !rects.iter().any(|r| intersects(r, limit)) {
-                    continue;
-                }
-                let mut at = timed(|| unsafe { range.Clone() })?;
-                timed(|| unsafe { at.MoveEndpointByRange(END, &at, START) })?;
-                let before = read.looked;
-                let (mut seen, mut nothing_new) = (Vec::new(), 0);
-                loop {
-                    let line = clock(&mut read.times.rects, || next(&at, &range, TextUnit_Line, &mut read.stuck))?;
-                    let Some(line) = line else { break };
-                    read.looked += 1;
-                    read.longest = read.longest.max(read.looked - before);
-                    if read.looked > LINES_MAX {
-                        read.cut = true;
-                        return Ok((lines, all));
+        ) -> Outcome<Vec<(IUIAutomationTextRange, Vec<ScreenRect>)>> {
+            let mut lines: Vec<(IUIAutomationTextRange, Vec<ScreenRect>)> = Vec::new();
+            let mut at = timed(|| unsafe { range.Clone() })?;
+            timed(|| unsafe { at.MoveEndpointByRange(END, range, START) })?;
+            let mut nothing_new = 0;
+            for _ in 0..LINES_MAX {
+                let line = clock(&mut read.times.rects, || next(&at, range, TextUnit_Line, &mut read.stuck))?;
+                let Some(line) = line else { return Ok(lines) };
+                let rects = clock(&mut read.times.rects, || rects(&line))?;
+                // A place it has been before, or nowhere, although the ends say that it is further
+                // on: some elements of a page send the walk round for ever.
+                if rects.is_empty() || lines.iter().any(|(_, r)| *r == rects) {
+                    nothing_new += 1;
+                    if nothing_new >= NOTHING_NEW_MAX {
+                        read.stuck += 1;
+                        return Ok(lines);
                     }
-                    let rects = clock(&mut read.times.rects, || self::rects(&line))?;
-                    // A place it has been before, or nowhere, although the ends say that it is
-                    // further on: some elements of a page send the walk round for ever.
-                    if rects.is_empty() || seen.contains(&rects) {
-                        nothing_new += 1;
-                        if nothing_new >= NOTHING_NEW_MAX {
-                            read.stuck += 1;
-                            break;
-                        }
-                        at = line;
-                        continue;
-                    }
+                } else {
                     nothing_new = 0;
-                    seen.push(rects.clone());
-                    if rects.iter().any(|r| intersects(r, limit)) {
-                        lines.push(line.clone());
-                        all.push(rects);
-                    }
-                    at = line;
+                    lines.push((line.clone(), rects));
                 }
+                at = line;
             }
-            Ok((lines, all))
+            read.cut = true;
+            Ok(lines)
         }
 
-        /// The runs of a line the guard allows: the line, or its parts by Format, then by Word. Its
-        /// parts never reach past it, so they need no guard of their own.
-        fn line(
+        /// The runs of one row: all of it, or its parts by Format, then by Word.
+        fn part(
             &self,
-            line: &IUIAutomationTextRange,
-            rects: &[ScreenRect],
-            batched: bool,
+            row: &IUIAutomationTextRange,
+            place: &[ScreenRect],
+            sliver: bool,
+            area: &ScreenRect,
             read: &mut Read,
         ) -> Outcome<()> {
-            if self.run(line, rects, batched, read)? {
+            if self.run(row, place, sliver, area, read)? {
                 return Ok(());
             }
             read.split += 1;
-            for format in parts(line, TextUnit_Format, &mut read.times.rects, &mut read.stuck)? {
-                let rects = clock(&mut read.times.rects, || self::rects(&format))?;
-                if rects.is_empty() || self.run(&format, &rects, batched, read)? {
+            for format in parts(row, TextUnit_Format, &mut read.times.rects, &mut read.stuck)? {
+                let (place, sliver) = without_slivers(&clock(&mut read.times.rects, || rects(&format))?);
+                if place.is_empty() || self.run(&format, &place, sliver, area, read)? {
                     continue;
                 }
                 for word in parts(&format, TextUnit_Word, &mut read.times.rects, &mut read.stuck)? {
-                    let rects = clock(&mut read.times.rects, || self::rects(&word))?;
-                    if !rects.is_empty() && !self.run(&word, &rects, batched, read)? {
+                    let (place, sliver) = without_slivers(&clock(&mut read.times.rects, || rects(&word))?);
+                    if !place.is_empty() && !self.run(&word, &place, sliver, area, read)? {
                         read.scattered += 1;
                     }
                 }
@@ -647,24 +762,73 @@ mod probe {
             Ok(())
         }
 
-        /// Reads `range` as one run; false when it has to be split.
+        /// Reads `range` as one run; false when it has to be split. The text comes last, and only
+        /// inside the area.
         fn run(
             &self,
             range: &IUIAutomationTextRange,
-            rects: &[ScreenRect],
-            batched: bool,
+            place: &[ScreenRect],
+            sliver: bool,
+            area: &ScreenRect,
             read: &mut Read,
         ) -> Outcome<bool> {
-            let Some(rect) = joined(rects) else { return Ok(false) };
-            let look = clock(&mut read.times.attributes, || attributes(range, &self.mixed, batched))?;
+            let Some(rect) = joined(place) else { return Ok(false) };
+            if !intersects(&rect, area) {
+                return Ok(true);
+            }
+            let look = clock(&mut read.times.attributes, || attributes(range, &self.mixed))?;
             let Some(look) = look else { return Ok(false) };
-            let text = clock(&mut read.times.text, || timed(|| unsafe { range.GetText(TEXT_MAX) }))?;
-            let text = text.to_string();
-            let text = text.trim_end_matches(['\r', '\n']).to_string();
+            let text = clock(&mut read.times.text, || timed(|| unsafe { range.GetText(TEXT_MAX) }))?.to_string();
+            let text = run_text(&text, sliver).to_string();
             if !text.trim().is_empty() {
                 read.runs.push(Run { range: range.clone(), words: Words { text, rect, look } });
             }
             Ok(true)
+        }
+
+        /// Scrolls the text element at `at` to `percent`; what it then says it is at.
+        fn scroll(&self, window: HWND, at: ScreenPoint, percent: f64) -> Outcome<Option<f64>> {
+            let Found::Text(holder) = self.find(window, at)? else { return Ok(None) };
+            let pattern = unsafe { holder.element.GetCurrentPatternAs::<IUIAutomationScrollPattern>(UIA_ScrollPatternId) };
+            let Ok(pattern) = pattern else { return Ok(None) };
+            timed(|| unsafe { pattern.SetScrollPercent(UIA_ScrollPatternNoScroll, percent) })?;
+            timed(|| unsafe { pattern.CurrentVerticalScrollPercent() }).map(Some)
+        }
+
+        /// The rectangles of the window's elements with `property` equal to `value`.
+        fn places(&self, window: HWND, property: UIA_PROPERTY_ID, value: VARIANT) -> Outcome<Vec<ScreenRect>> {
+            let root = timed(|| unsafe { self.uia.ElementFromHandle(window) })?;
+            let condition = timed(|| unsafe { self.uia.CreatePropertyCondition(property, &value) })?;
+            let found = timed_opt(|| unsafe { root.FindAllBuildCache(TreeScope_Subtree, &condition, &self.request) })?;
+            let Some(found) = found else { return Ok(Vec::new()) };
+            let mut places = Vec::new();
+            for i in 0..timed(|| unsafe { found.Length() })? {
+                places.extend(rect_in_cache(&timed(|| unsafe { found.GetElement(i) })?));
+            }
+            Ok(places)
+        }
+
+        /// Whether `FindAll` gives the children the raw view walker gives, for up to 300 elements.
+        fn raw_check(&self, window: HWND, at: ScreenPoint) -> Outcome<()> {
+            let Found::Text(holder) = self.find(window, at)? else { return Ok(()) };
+            let (mut waiting, mut looked, mut differ) = (vec![holder.element], 0, 0);
+            while let Some(element) = waiting.pop()
+                && looked < 300
+            {
+                looked += 1;
+                let Children::These(found) = self.children(&element) else { continue };
+                let mut walked = Vec::new();
+                let mut child =
+                    timed_opt(|| unsafe { self.raw.GetFirstChildElementBuildCache(&element, &self.request) })?;
+                while let Some(element) = child {
+                    walked.push(runtime_id(&element));
+                    child = timed_opt(|| unsafe { self.raw.GetNextSiblingElementBuildCache(&element, &self.request) })?;
+                }
+                differ += usize::from(found.iter().map(|(_, f)| f.id.clone()).ne(walked));
+                waiting.extend(found.into_iter().map(|(e, _)| e));
+            }
+            println!("raw check: {looked} elements, children differ for {differ}");
+            Ok(())
         }
 
         /// The runtime ids of an element and everything around it, itself first.
@@ -703,8 +867,8 @@ mod probe {
         fn census(&self, window: HWND) -> Outcome<()> {
             let started = Instant::now();
             let root = timed(|| unsafe { self.uia.ElementFromHandle(window) })?;
-            let all = timed(|| unsafe { self.uia.CreateTrueCondition() })?;
-            let found = timed_opt(|| unsafe { root.FindAllBuildCache(TreeScope_Subtree, &all, &self.request) })?;
+            let all = &self.everything;
+            let found = timed_opt(|| unsafe { root.FindAllBuildCache(TreeScope_Subtree, all, &self.request) })?;
             let Some(found) = found else { return Ok(()) };
             let mut kinds: BTreeMap<i32, (usize, usize)> = BTreeMap::new();
             for i in 0..timed(|| unsafe { found.Length() })? {
@@ -720,6 +884,29 @@ mod probe {
             }
             Ok(())
         }
+    }
+
+    fn facts(element: &IUIAutomationElement) -> Facts {
+        Facts {
+            id: runtime_id(element),
+            password: cached_password(element),
+            rect: rect_in_cache(element),
+            text: unsafe { element.CachedControlType() }.is_ok_and(|t| t == UIA_TextControlTypeId),
+        }
+    }
+
+    /// `None` when it is empty.
+    fn rect_in_cache(element: &IUIAutomationElement) -> Option<ScreenRect> {
+        whole(&unsafe { element.CachedBoundingRectangle() }.ok()?)
+    }
+
+    fn whole(r: &RECT) -> Option<ScreenRect> {
+        (r.right > r.left && r.bottom > r.top).then(|| ScreenRect {
+            left: r.left,
+            top: r.top,
+            width: (r.right - r.left) as u32,
+            height: (r.bottom - r.top) as u32,
+        })
     }
 
     /// The next `unit` after `at`, not past `within`'s end. Its start is `at`'s end, so nothing
@@ -784,13 +971,13 @@ mod probe {
             Err(_) => return Ok(Vec::new()),
         };
         let values = elements::<f64>(array);
-        let whole = |v: f64| v.round() as i32;
+        let near = |v: f64| v.round() as i32;
         Ok(values
             .as_chunks::<4>()
             .0
             .iter()
             .filter(|r| r[2] >= 1.0 && r[3] >= 1.0)
-            .map(|r| ScreenRect { left: whole(r[0]), top: whole(r[1]), width: whole(r[2]) as u32, height: whole(r[3]) as u32 })
+            .map(|r| ScreenRect { left: near(r[0]), top: near(r[1]), width: near(r[2]) as u32, height: near(r[3]) as u32 })
             .collect())
     }
 
@@ -817,11 +1004,10 @@ mod probe {
     }
 
     /// The six attributes; `None` when one of them is mixed.
-    fn attributes(range: &IUIAutomationTextRange, mixed: &IUnknown, batched: bool) -> Outcome<Option<Look>> {
-        let range3 = range.cast::<IUIAutomationTextRange3>();
-        let values: Vec<VARIANT> = match (batched, range3) {
-            (true, Ok(range3)) => elements(timed(|| unsafe { range3.GetAttributeValues(&ATTRIBUTES) })?),
-            _ => {
+    fn attributes(range: &IUIAutomationTextRange, mixed: &IUnknown) -> Outcome<Option<Look>> {
+        let values: Vec<VARIANT> = match range.cast::<IUIAutomationTextRange3>() {
+            Ok(range3) => elements(timed(|| unsafe { range3.GetAttributeValues(&ATTRIBUTES) })?),
+            Err(_) => {
                 let one = |id: &UIA_TEXTATTRIBUTE_ID| timed(|| unsafe { range.GetAttributeValue(*id) });
                 ATTRIBUTES.iter().map(one).collect::<Outcome<_>>()?
             }
@@ -1017,8 +1203,8 @@ mod probe {
         }
 
         /// The run at 1x in a picture as big as its rectangle, and whether that is with the
-        /// similar font.
-        fn draw(&self, run: &Words, scale: f32) -> std::result::Result<(Coverage, bool), Skip> {
+        /// similar font. `unknown` treats its own font as not installed.
+        fn draw(&self, run: &Words, scale: f32, unknown: bool) -> std::result::Result<(Coverage, bool), Skip> {
             if has_icon(&run.text) {
                 return Err(Skip::Icon);
             }
@@ -1026,7 +1212,7 @@ mod probe {
             let (Some(points), Some(_)) = (look.points, look.colour) else { return Err(Skip::NoLook) };
             let weight = DWRITE_FONT_WEIGHT(look.weight.filter(|w| (1..=999).contains(w)).unwrap_or(400));
             let italic = look.italic.unwrap_or(false);
-            let own = look.font.as_deref().filter(|f| !f.is_empty() && *f != ".");
+            let own = look.font.as_deref().filter(|f| !unknown && !f.is_empty() && *f != ".");
             let own = own.and_then(|f| Some((f, self.font(f, weight, italic)?)));
             let similar = own.is_none();
             let (family, metrics) = match own {
@@ -1144,210 +1330,416 @@ mod probe {
 
     // ── What is measured ─────────────────────────────────────────────────────────
 
+    /// How many were tried and how many of those passed.
+    #[derive(Default, Clone, Copy)]
+    struct Count {
+        passed: usize,
+        tried: usize,
+    }
+
+    impl Count {
+        fn add(&mut self, pass: bool) {
+            self.tried += 1;
+            self.passed += usize::from(pass);
+        }
+
+        fn join(&mut self, other: Count) {
+            self.passed += other.passed;
+            self.tried += other.tried;
+        }
+    }
+
+    impl std::fmt::Display for Count {
+        fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+            write!(f, "{} of {}", self.passed, self.tried)
+        }
+    }
+
+    /// Right words and wrong ones, with the page's own font and with the similar one.
+    #[derive(Default, Clone, Copy)]
+    struct Worth {
+        right_own: Count,
+        wrong_own: Count,
+        /// Only runs whose font is not known.
+        right_similar: Count,
+        wrong_similar: Count,
+        /// Every run, as if its font were not known.
+        right_unknown: Count,
+        wrong_unknown: Count,
+    }
+
+    impl Worth {
+        fn join(&mut self, other: &Worth) {
+            self.right_own.join(other.right_own);
+            self.wrong_own.join(other.wrong_own);
+            self.right_similar.join(other.right_similar);
+            self.wrong_similar.join(other.wrong_similar);
+            self.right_unknown.join(other.right_unknown);
+            self.wrong_unknown.join(other.wrong_unknown);
+        }
+
+        fn print(&self, name: &str) {
+            println!("{name}: own font: right text kept {}, wrong text let through {}", self.right_own, self.wrong_own);
+            println!(
+                "{name}: similar font: right text kept {}, wrong text let through {}",
+                self.right_similar, self.wrong_similar
+            );
+            println!(
+                "{name}: as if unknown: right text kept {}, wrong text let through {}",
+                self.right_unknown, self.wrong_unknown
+            );
+        }
+    }
+
+    /// The window that is measured.
+    struct Target<'a> {
+        window: HWND,
+        rect: ScreenRect,
+        /// A view's size.
+        size: (u32, u32),
+        options: &'a Options,
+    }
+
+    impl Target<'_> {
+        fn at(&self, (x, y): (f64, f64)) -> ScreenPoint {
+            ScreenPoint {
+                x: self.rect.left + (f64::from(self.rect.width) * x) as i32,
+                y: self.rect.top + (f64::from(self.rect.height) * y) as i32,
+            }
+        }
+
+        /// The view around `middle` with half a view around it.
+        fn area(&self, middle: ScreenPoint) -> ScreenRect {
+            with_margin(ScreenRect {
+                left: middle.x - (self.size.0 / 2) as i32,
+                top: middle.y - (self.size.1 / 2) as i32,
+                width: self.size.0,
+                height: self.size.1,
+            })
+        }
+    }
+
     fn measure(reader: &Reader, drawer: &Drawer, window: HWND, options: &Options) {
         let (Some(rect), Some((width, height))) = (rect_of(window), monitor_size(window)) else {
             println!("the window has no size");
             return;
         };
-        let size = (width / options.zoom, height / options.zoom);
+        let target = Target { window, rect, size: (width / options.zoom, height / options.zoom), options };
         println!(
             "window class {} {rect}, monitor {width}x{height}, view at {}x {}x{}, scale {}",
             class_of(window),
             options.zoom,
-            size.0,
-            size.1,
+            target.size.0,
+            target.size.1,
             options.scale
         );
+        ready(reader, &target);
+        let middle = target.at((0.5, 0.5));
+        if let Err(failed) = reader.raw_check(window, middle) {
+            println!("raw check: {}", why(&failed));
+        }
 
-        let middle_of = |(x, y): (f64, f64)| ScreenPoint {
-            x: rect.left + (f64::from(rect.width) * x) as i32,
-            y: rect.top + (f64::from(rect.height) * y) as i32,
-        };
-        // A browser builds what it answers from only when it is first asked.
-        let started = Instant::now();
-        let ready = loop {
-            let found = |at| matches!(reader.find(window, middle_of(at)), Ok(Found::Text(_)));
-            if VIEWS.into_iter().any(found) {
-                break true;
-            }
-            if started.elapsed() >= READY_MAX {
-                break false;
-            }
-            std::thread::sleep(Duration::from_millis(100));
-        };
-        println!("text element {} after {:.0} ms", if ready { "found" } else { "NOT found" }, ms(started.elapsed()));
-
-        let mut medians = Vec::new();
-        let mut first_text = None;
-        for (i, at) in VIEWS.into_iter().enumerate() {
-            let middle = middle_of(at);
-            let view = with_margin(ScreenRect {
-                left: middle.x - (size.0 / 2) as i32,
-                top: middle.y - (size.1 / 2) as i32,
-                width: size.0,
-                height: size.1,
-            });
-            match view_block(reader, window, i, middle, &view, options.repeat, first_text.is_none()) {
-                Ok(Some(median)) => {
-                    medians.extend(median);
-                    first_text.get_or_insert((middle, view));
+        let mut stops = Vec::new();
+        let mut worth = Worth::default();
+        for (i, percent) in options.scroll.iter().enumerate() {
+            // The page as it was loaded needs no scrolling.
+            if i > 0 || *percent > 0.0 {
+                match reader.scroll(window, middle, *percent) {
+                    Ok(Some(now)) => println!("place {percent}%: scrolled, now at {now:.1}%"),
+                    Ok(None) => {
+                        println!("place {percent}%: can't be scrolled, not measured");
+                        continue;
+                    }
+                    Err(failed) => {
+                        println!("place {percent}%: {}", why(&failed));
+                        continue;
+                    }
                 }
-                Ok(None) => {}
-                Err(failed) => println!("view {i}: {}", why(&failed)),
+                after_scroll(reader, drawer, &target);
+            } else {
+                println!("place {percent}%: as loaded");
+            }
+            let medians = measure_place(reader, drawer, &target, &mut worth);
+            stops.push((*percent, medians));
+        }
+        if let Some(secret) = &options.secret {
+            text_boxes(reader, &target, secret);
+        }
+        worth.print("all places");
+        for (percent, medians) in stops {
+            match (median(&medians), medians.iter().copied().reduce(f64::max)) {
+                (Some(middle), Some(worst)) => println!(
+                    "stop {percent}%: a view takes {middle:.0} ms (median of {} views' medians, lowest {:.0}, highest \
+                     {worst:.0}), limit {LIMIT_MS:.0}: {}",
+                    medians.len(),
+                    medians.iter().copied().fold(f64::MAX, f64::min),
+                    if middle > LIMIT_MS { "OVER, stop" } else { "passes" }
+                ),
+                _ => println!("stop {percent}%: no view with text in it"),
             }
         }
+    }
 
-        let Some((middle, view)) = first_text else {
-            println!("no view found a Document or an Edit with a Text pattern");
-            if let Err(failed) = reader.census(window) {
-                println!("census: {}", why(&failed));
+    /// Waits for text with a place: a browser builds what it answers from only when it is first
+    /// asked, and gives the elements before their rectangles.
+    fn ready(reader: &Reader, target: &Target) {
+        let started = Instant::now();
+        let mut found = false;
+        while !found && started.elapsed() < READY_MAX {
+            found = VIEWS.into_iter().any(|at| {
+                let middle = target.at(at);
+                let read = reader.read(target.window, middle, &target.area(middle), READ_MAX);
+                matches!(read, Ok(Ok(read)) if !read.runs.is_empty())
+            });
+            if !found {
+                std::thread::sleep(Duration::from_millis(100));
             }
-            return;
-        };
-        if let Err(failed) = window_block(reader, drawer, window, middle, &view, &rect, options) {
-            println!("window: {}", why(&failed));
         }
-        match (median(&medians), medians.iter().copied().reduce(f64::max)) {
-            (Some(middle), Some(worst)) => println!(
-                "stop: a view takes {middle:.0} ms (median of {} views' medians, worst {worst:.0}), limit {LIMIT_MS:.0}: {}",
-                medians.len(),
-                if middle > LIMIT_MS { "OVER, stop" } else { "passes" }
-            ),
-            _ => println!("stop: no view with text in it"),
-        }
+        println!("text {} after {:.0} ms", if found { "found" } else { "NOT found" }, ms(started.elapsed()));
     }
 
     fn why(failed: &Failed) -> &'static str {
         if failed.hung { "TIMED OUT" } else { "a call failed" }
     }
 
-    /// One place's reads. `None` when there is no text element; else its median ms, where lines
+    /// What the reads right after a scroll give (ADR 0065's second read).
+    fn after_scroll(reader: &Reader, drawer: &Drawer, target: &Target) {
+        let started = Instant::now();
+        let middle = target.at((0.5, 0.5));
+        for at in [150, 650, 1150, 1650] {
+            std::thread::sleep(Duration::from_millis(at).saturating_sub(started.elapsed()));
+            let read = match reader.read(target.window, middle, &target.area(middle), READ_MAX) {
+                Ok(Ok(read)) => read,
+                Ok(Err(why)) => {
+                    println!("after scroll {at} ms: {why}");
+                    continue;
+                }
+                Err(failed) => {
+                    println!("after scroll {at} ms: {}", why(&failed));
+                    continue;
+                }
+            };
+            let picture = Picture::of(target.window);
+            let matched = |run: &&Run| {
+                let words = &run.words;
+                let drawn = drawer.draw(words, target.options.scale, false);
+                let cut = picture.as_ref().and_then(|p| p.cut(&words.rect));
+                match (drawn, cut, words.look.colour) {
+                    (Ok((drawn, similar)), Some(cut), Some(colour)) => check(&cut, colour, &drawn, similar).pass,
+                    _ => false,
+                }
+            };
+            println!(
+                "after scroll {at} ms: {:.0} ms, {} leaves, {} without a rectangle, {} runs, {} match the picture{}",
+                read.times.all,
+                read.leaves,
+                read.without_rect,
+                read.runs.len(),
+                read.runs.iter().filter(matched).count(),
+                if read.timed_out { ", TIMED OUT" } else { "" },
+            );
+        }
+    }
+
+    /// One place of the page: its views' reads and the check of the window. The views' medians.
+    fn measure_place(reader: &Reader, drawer: &Drawer, target: &Target, worth: &mut Worth) -> Vec<f64> {
+        let fields = target.options.secret.as_ref().map(|_| {
+            reader.places(target.window, UIA_IsPasswordPropertyId, true.into()).unwrap_or_else(|failed| {
+                println!("password: the fields can't be looked for: {}", why(&failed));
+                Vec::new()
+            })
+        });
+        if let Some(fields) = &fields {
+            println!("password: {} fields on the page", fields.len());
+        }
+        let mut medians = Vec::new();
+        let mut first = None;
+        for (i, at) in VIEWS.into_iter().enumerate() {
+            let middle = target.at(at);
+            match view_block(reader, target, i, middle, fields.as_deref()) {
+                Ok(Some(median)) => {
+                    medians.extend(median);
+                    first.get_or_insert(middle);
+                }
+                Ok(None) => {}
+                Err(failed) => println!("view {i}: {}", why(&failed)),
+            }
+        }
+        let Some(middle) = first else {
+            println!("no view found a Document or an Edit with a Text pattern");
+            if let Err(failed) = reader.census(target.window) {
+                println!("census: {}", why(&failed));
+            }
+            return medians;
+        };
+        match window_block(reader, drawer, target, middle, fields.as_deref()) {
+            Ok(here) => worth.join(&here),
+            Err(failed) => println!("window: {}", why(&failed)),
+        }
+        medians
+    }
+
+    /// How many of a read's runs may hold a password.
+    fn password_line(name: &str, read: &Read, fields: &[ScreenRect], options: &Options) {
+        let secret = options.secret.as_deref().unwrap_or_default();
+        let leaked = read.runs.iter().filter(|r| leaks(&r.words.text, &r.words.rect, fields, secret)).count();
+        println!(
+            "password {name}: {} runs, {leaked} may hold a password{}; {} elements dropped",
+            read.runs.len(),
+            if leaked > 0 { " STOP" } else { "" },
+            read.passwords
+        );
+        if let Some(word) = &options.around {
+            let around = read.runs.iter().filter(|r| r.words.text.contains(word.as_str())).count();
+            println!("password {name}: {around} runs hold the word that stands around the fields");
+        }
+    }
+
+    /// A view at the middle of every text box, password fields with them.
+    fn text_boxes(reader: &Reader, target: &Target, secret: &str) {
+        let boxes = reader
+            .places(target.window, UIA_ControlTypePropertyId, UIA_EditControlTypeId.0.into())
+            .and_then(|b| Ok((b, reader.places(target.window, UIA_IsPasswordPropertyId, true.into())?)));
+        let (boxes, fields) = match boxes {
+            Ok(both) => both,
+            Err(failed) => {
+                println!("text boxes: {}", why(&failed));
+                return;
+            }
+        };
+        for (i, r) in boxes.iter().enumerate() {
+            let middle = ScreenPoint { x: r.left + (r.width / 2) as i32, y: r.top + (r.height / 2) as i32 };
+            let kind = if fields.contains(r) { "password field" } else { "text box" };
+            match reader.read(target.window, middle, &target.area(middle), READ_MAX) {
+                Ok(Ok(read)) => {
+                    let leaked = read.runs.iter().filter(|r| leaks(&r.words.text, &r.words.rect, &fields, secret)).count();
+                    println!(
+                        "text box {i} ({kind}): {} elements, {} leaves, {} runs, {leaked} may hold a password{}",
+                        read.elements,
+                        read.leaves,
+                        read.runs.len(),
+                        if leaked > 0 { " STOP" } else { "" }
+                    );
+                }
+                Ok(Err(why)) => println!("text box {i} ({kind}): {why}"),
+                Err(failed) => println!("text box {i} ({kind}): {}", why(&failed)),
+            }
+        }
+    }
+
+    /// One place's reads. `None` when there is no text element; else its median ms, where runs
     /// were in the view.
     fn view_block(
         reader: &Reader,
-        window: HWND,
+        target: &Target,
         i: usize,
         middle: ScreenPoint,
-        view: &ScreenRect,
-        repeat: usize,
-        compare: bool,
+        fields: Option<&[ScreenRect]>,
     ) -> Outcome<Option<Option<f64>>> {
-        let read = |batched| -> Outcome<std::result::Result<Read, String>> {
-            let mut find = 0.0;
-            let holder = match clock(&mut find, || reader.find(window, middle))? {
-                Found::Text(holder) => holder,
-                Found::OtherWindow(class, pid) => return Ok(Err(format!("a window of class {class}, pid {pid}, is in front there"))),
-                Found::Nothing => return Ok(Err("no text element".into())),
-                Found::Password => return Ok(Err("a password field, or can't tell: not read".into())),
-            };
-            let mut read = reader.read(&holder, view, view, batched)?;
-            read.times.find = find;
-            Ok(Ok(read))
-        };
-
+        let area = target.area(middle);
+        let read = || reader.read(target.window, middle, &area, READ_MAX);
         // The first one is listed apart: a browser may only now build what it answers from.
-        let first = match read(true)? {
+        let first = match read()? {
             Ok(read) => read,
             Err(why) => {
                 println!("view {i} at {middle}: {why}");
                 return Ok(None);
             }
         };
-        println!("view {i} at {middle}: first read {} visible ranges, {} lines", first.ranges, first.lines);
-        print_times("first", &[first.times]);
-        let mut result = None;
-        for (name, batched) in [("one call", true), ("one by one", false)] {
-            if !batched && !compare {
-                continue;
-            }
-            let mut times = Vec::new();
-            let mut last = None;
-            for _ in 0..repeat {
-                match read(batched)? {
-                    Ok(read) => {
-                        times.push(read.times);
-                        last = Some(read);
-                    }
-                    Err(why) => println!("view {i}: {why} on a later read"),
+        println!("view {i} at {middle}: first read {:.1} ms, {} runs", first.times.all, first.runs.len());
+        let mut times = Vec::new();
+        let mut last = first;
+        for _ in 0..target.options.repeat {
+            match read()? {
+                Ok(read) => {
+                    times.push(read.times);
+                    last = read;
                 }
-            }
-            print_times(name, &times);
-            if batched && let Some(last) = last {
-                print_facts(&last);
-                if last.lines > 0 {
-                    result = median(&times.iter().map(|t| t.all).collect::<Vec<_>>());
-                }
+                Err(why) => println!("view {i}: {why} on a later read"),
             }
         }
-        Ok(Some(result))
+        print_times(&times);
+        print_facts(&last);
+        if let Some(fields) = fields {
+            password_line(&format!("view {i}"), &last, fields, target.options);
+        }
+        let all: Vec<f64> = times.iter().map(|t| t.all).collect();
+        // A read that ended early says nothing of how long the view takes.
+        Ok(Some(if last.runs.is_empty() && !last.timed_out && !last.cut { None } else { median(&all) }))
     }
 
     fn print_facts(read: &Read) {
         println!(
-            "  {} visible ranges, {} lines looked at (most in a range {}, stuck {}), {} lines read, {} refused, {} \
-             split, {} scattered, {} runs{}",
-            read.ranges,
-            read.looked,
-            read.longest,
+            "  {} kept, {} elements ({} dropped as password, {} failed), {} leaves ({} without a rectangle, {} foreign, \
+             {} in lines, stuck {}), {} split, {} scattered, {} runs{}{}",
+            read.kept,
+            read.elements,
+            read.passwords,
+            read.failed,
+            read.leaves,
+            read.without_rect,
+            read.foreign,
+            read.in_lines,
             read.stuck,
-            read.lines,
-            read.refused,
             read.split,
             read.scattered,
             read.runs.len(),
-            if read.cut { ", CUT at the most lines looked at" } else { "" }
+            if read.cut { ", CUT by a limit" } else { "" },
+            if read.timed_out { ", TIMED OUT" } else { "" },
         );
     }
 
     /// The medians of some reads, part by part.
-    fn print_times(name: &str, times: &[Times]) {
+    fn print_times(times: &[Times]) {
         let of = |f: fn(&Times) -> f64| median(&times.iter().map(f).collect::<Vec<_>>()).unwrap_or(f64::NAN);
         let worst = times.iter().map(|t| t.all).fold(0.0, f64::max);
         println!(
-            "  {name:<10} {:>6.1} ms (worst {worst:.1}); view done {:.1}; ranges {:.1}, rects {:.1}, guard {:.1}, \
-             text {:.1}, attributes {:.1}; find {:.1}",
+            "  {:.1} ms (worst {worst:.1}); find {:.1}, points {:.1}, walk {:.1}, rects {:.1}, enclosing {:.1}, \
+             attributes {:.1}, text {:.1}",
             of(|t| t.all),
-            of(|t| t.view),
-            of(|t| t.ranges),
-            of(|t| t.rects),
-            of(|t| t.guard),
-            of(|t| t.text),
-            of(|t| t.attributes),
             of(|t| t.find),
+            of(|t| t.points),
+            of(|t| t.walk),
+            of(|t| t.rects),
+            of(|t| t.enclosing),
+            of(|t| t.attributes),
+            of(|t| t.text),
         );
     }
 
-    /// The whole window: its reads, then the check of every run.
+    /// The whole window, read for the check of every run.
     fn window_block(
         reader: &Reader,
         drawer: &Drawer,
-        window: HWND,
+        target: &Target,
         middle: ScreenPoint,
-        view: &ScreenRect,
-        rect: &ScreenRect,
-        options: &Options,
-    ) -> Outcome<()> {
-        let Found::Text(holder) = reader.find(window, middle)? else {
-            println!("window: the text element is gone");
-            return Ok(());
+        fields: Option<&[ScreenRect]>,
+    ) -> Outcome<Worth> {
+        // The picture before and after the read: what differs in between was moving.
+        let before = Picture::of(target.window);
+        let read = match reader.read(target.window, middle, &target.rect, WINDOW_MAX)? {
+            Ok(read) => read,
+            Err(why) => {
+                println!("window: {why}");
+                return Ok(Worth::default());
+            }
         };
-        let mut times = Vec::new();
-        for _ in 1..options.repeat {
-            times.push(reader.read(&holder, rect, view, true)?.times);
-        }
-        // The picture before and after the last read: what differs in between was moving.
-        let before = Picture::of(window);
-        let read = reader.read(&holder, rect, view, true)?;
-        let after = Picture::of(window);
-        times.push(read.times);
-        println!("window: {} lines in the first view", read.in_view);
-        print_times("one call", &times);
+        let after = Picture::of(target.window);
+        println!("window: one read");
+        print_times(&[read.times]);
         print_facts(&read);
-        match (before, after) {
-            (Some(before), Some(after)) => check_block(reader, drawer, &read.runs, &before, &after, options.scale),
-            _ => println!("check: NO PICTURE of the window (it failed or came back in one colour)"),
+        if let Some(fields) = fields {
+            password_line("window", &read, fields, target.options);
         }
-        Ok(())
+        match (before, after) {
+            (Some(before), Some(after)) => {
+                Ok(check_block(reader, drawer, &read.runs, &before, &after, target.options.scale))
+            }
+            _ => {
+                println!("check: NO PICTURE of the window (it failed or came back in one colour)");
+                Ok(Worth::default())
+            }
+        }
     }
 
     /// What the check said of the runs with one kind of font.
@@ -1360,21 +1752,30 @@ mod probe {
         covered_failed: usize,
         unknown: usize,
         scores: Vec<f64>,
-        backgrounds: Vec<f64>,
+        inks: Vec<f64>,
     }
 
-    fn check_block(reader: &Reader, drawer: &Drawer, runs: &[Run], before: &Picture, after: &Picture, scale: f32) {
+    fn check_block(
+        reader: &Reader,
+        drawer: &Drawer,
+        runs: &[Run],
+        before: &Picture,
+        after: &Picture,
+        scale: f32,
+    ) -> Worth {
         let mut tallies = [Tally::default(), Tally::default()];
         let (mut icon, mut no_look, mut outside, mut width, mut failed, mut changed) = (0, 0, 0, 0, 0, 0);
         let mut fonts: BTreeMap<&str, usize> = BTreeMap::new();
         let mut shown = 0;
         let mut spent = 0.0;
+        // The places where other words are tried: nothing on top, and not moving.
+        let mut clear = Vec::new();
         for whole in runs {
             let run = &whole.words;
             *fonts.entry(run.look.font.as_deref().unwrap_or("(none)")).or_default() += 1;
             let checked = clock(&mut spent, || {
                 let cut = after.cut(&run.rect).ok_or(Skip::Outside)?;
-                let (drawn, similar) = drawer.draw(run, scale)?;
+                let (drawn, similar) = drawer.draw(run, scale, false)?;
                 // `draw` has made sure of the colour.
                 let colour = run.look.colour.ok_or(Skip::NoLook)?;
                 Ok((check(&cut, colour, &drawn, similar), similar, cut))
@@ -1408,22 +1809,25 @@ mod probe {
             if covered != Some(true) {
                 tally.moved += usize::from(verdict.pass && verdict.shift != (0, 0));
                 tally.scores.extend(verdict.score.map(f64::from));
-                tally.backgrounds.push(f64::from(verdict.background));
+                tally.inks.extend(verdict.ink.map(f64::from));
+                clear.push((run, cut, similar, verdict.pass));
             }
             // What needs a look: a covered run that passed, or a clear one that failed.
             let wrong = verdict.pass && covered == Some(true);
             if wrong || (!verdict.pass && covered != Some(true) && shown < 20) {
                 shown += usize::from(!wrong);
+                let of = |v: Option<f32>| v.map_or("none".into(), |v| format!("{v:.2}"));
                 println!(
-                    "check: {} {} {} pt weight {} {} characters, background {:.0}%, score {}, {}{}",
+                    "check: {} {} {} pt weight {} {} characters, background {:.0}%, score {}, ink {}, {}{}",
                     run.rect,
                     run.look.font.as_deref().unwrap_or("(none)"),
                     run.look.points.unwrap_or_default(),
                     run.look.weight.unwrap_or_default(),
                     run.text.chars().count(),
                     verdict.background * 100.0,
-                    verdict.score.map_or("none".into(), |s| format!("{s:.2}")),
-                    if verdict.pass { "PASSED ALTHOUGH COVERED" } else { "failed" },
+                    of(verdict.score),
+                    of(verdict.ink),
+                    if wrong { "PASSED ALTHOUGH COVERED" } else { "failed" },
                     if similar { ", similar font" } else { "" },
                 );
             }
@@ -1432,12 +1836,12 @@ mod probe {
         for (name, tally) in ["own font", "similar font"].into_iter().zip(&tallies) {
             let n = tally.passed + tally.failed;
             println!(
-                "check {name}: {n} clear runs, {} passed ({} moved by a pixel), {} failed; score {}; background {}",
+                "check {name}: {n} clear runs, {} passed ({} moved by a pixel), {} failed; score {}; ink {}",
                 tally.passed,
                 tally.moved,
                 tally.failed,
                 spread_of(&tally.scores),
-                spread_of(&tally.backgrounds),
+                spread_of(&tally.inks),
             );
             println!(
                 "check {name}: covered runs that passed {}, that failed {}; can't tell whether covered {}",
@@ -1452,6 +1856,56 @@ mod probe {
         for (font, count) in fonts {
             println!("font {font:?}: {count} runs");
         }
+
+        let mut texts: Vec<&str> = runs.iter().map(|r| r.words.text.as_str()).collect();
+        texts.sort_unstable();
+        texts.dedup();
+        let worth = wrong_text(drawer, &clear, &texts, scale);
+        worth.print("wrong text");
+        worth
+    }
+
+    /// Draws the page's other texts in each clear run's place and look (ADR 0065). Those that do
+    /// not fit its width are not counted: the width limits refuse them before the check.
+    fn wrong_text(drawer: &Drawer, clear: &[(&Words, Cut, bool, bool)], texts: &[&str], scale: f32) -> Worth {
+        let mut worth = Worth::default();
+        // The lengths of the wrong texts that passed.
+        let mut lengths: [Vec<usize>; 2] = Default::default();
+        for (run, cut, similar, pass) in clear {
+            let Some(colour) = run.look.colour else { continue };
+            let try_it = |words: &Words| {
+                let (drawn, _) = drawer.draw(words, scale, true).ok()?;
+                Some(check(cut, colour, &drawn, true).pass)
+            };
+            if *similar { &mut worth.right_similar } else { &mut worth.right_own }.add(*pass);
+            if let Some(pass) = try_it(run) {
+                worth.right_unknown.add(pass);
+            }
+            for text in texts.iter().filter(|t| alike(t, &run.text) <= ALIKE_MAX) {
+                let words = Words { text: (*text).into(), rect: run.rect, look: run.look.clone() };
+                if let Some(pass) = try_it(&words) {
+                    worth.wrong_unknown.add(pass);
+                    if *similar {
+                        worth.wrong_similar.add(pass);
+                    }
+                    if pass {
+                        lengths[1].push(text.trim().chars().count());
+                    }
+                }
+                if !similar && let Ok((drawn, false)) = drawer.draw(&words, scale, false) {
+                    let pass = check(cut, colour, &drawn, false).pass;
+                    worth.wrong_own.add(pass);
+                    if pass {
+                        lengths[0].push(text.trim().chars().count());
+                    }
+                }
+            }
+        }
+        for (name, lengths) in ["own font", "as if unknown"].into_iter().zip(&mut lengths) {
+            lengths.sort_unstable();
+            println!("wrong text {name}: characters in those let through: {lengths:?}");
+        }
+        worth
     }
 
     /// The lowest, the lowest tenth and the middle.
@@ -1498,7 +1952,7 @@ mod probe {
         }
 
         fn draw(drawer: &Drawer, words: &Words) -> (Coverage, bool) {
-            drawer.draw(words, 1.0).unwrap_or_else(|_| panic!("not drawn"))
+            drawer.draw(words, 1.0, false).unwrap_or_else(|_| panic!("not drawn"))
         }
 
         #[test]
@@ -1536,8 +1990,8 @@ mod probe {
             for font in [".", "", "No Such Font 14.1"] {
                 assert!(draw(&drawer, &words("Top stories", font, width)).1, "{font:?}");
             }
-            assert!(matches!(drawer.draw(&words("Top stories", ".", width * 2), 1.0), Err(Skip::Width)));
-            assert!(matches!(drawer.draw(&words("\u{E700}", SIMILAR, 16), 1.0), Err(Skip::Icon)));
+            assert!(matches!(drawer.draw(&words("Top stories", ".", width * 2), 1.0, false), Err(Skip::Width)));
+            assert!(matches!(drawer.draw(&words("\u{E700}", SIMILAR, 16), 1.0, false), Err(Skip::Icon)));
         }
 
         #[test]
@@ -1545,8 +1999,8 @@ mod probe {
             let drawer = Drawer::new().unwrap();
             let mut run = words("Scaled", SIMILAR, natural(&drawer, "Scaled") * 3 / 2);
             run.rect.height = 32;
-            assert!(matches!(drawer.draw(&run, 1.0), Err(Skip::Width)));
-            assert!(drawer.draw(&run, 1.5).is_ok());
+            assert!(matches!(drawer.draw(&run, 1.0, false), Err(Skip::Width)));
+            assert!(drawer.draw(&run, 1.5, false).is_ok());
         }
     }
 }

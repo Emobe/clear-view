@@ -1,14 +1,19 @@
-//! The rules of redrawn text (ADR 0061, 0063) that `text_probe` measures with: no Windows calls,
-//! so all of it is unit-tested. Roadmap 14.2 moves what is kept to cv-core.
+//! The rules of redrawn text (ADR 0061, 0063, 0065) that `text_probe` measures with: no Windows
+//! calls, so all of it is unit-tested. Roadmap 14.2b moves what is kept to cv-core.
 
 use cv_core::ScreenRect;
 
-/// ADR 0063's starting values.
+/// ADR 0063's starting value.
 pub const BACKGROUND_MIN: f32 = 0.30;
-pub const SCORE_NAMED: f32 = 0.60;
-pub const SCORE_SIMILAR: f32 = 0.40;
+/// ADR 0065's limits.
+pub const SCORE_NAMED: f32 = 0.70;
+pub const SCORE_SIMILAR: f32 = 0.85;
 /// How many pixels each side the similar font's check blurs.
-pub const BLUR: usize = 3;
+pub const BLUR: usize = 1;
+/// The picture's ink for one of the drawn run's.
+pub const INK: std::ops::RangeInclusive<f32> = 0.6..=1.6;
+/// Two texts more alike than this are not tried in each other's place.
+pub const ALIKE_MAX: f32 = 0.6;
 /// ADR 0062: the most a run's width may be off and still be spread between its letters.
 pub const SPREAD_MAX: f32 = 0.15;
 
@@ -43,16 +48,6 @@ pub fn intersects(a: &ScreenRect, b: &ScreenRect) -> bool {
         && i64::from(b.left) < end(a.left, a.width)
         && i64::from(a.top) < end(b.top, b.height)
         && i64::from(b.top) < end(a.top, a.height)
-}
-
-/// The order the lines are read in, as indexes: those in `first` as they come, then the rest.
-/// Also how many are in `first`.
-pub fn read_order(lines: &[Vec<ScreenRect>], first: &ScreenRect) -> (Vec<usize>, usize) {
-    let (mut order, rest): (Vec<usize>, Vec<usize>) =
-        (0..lines.len()).partition(|&i| lines[i].iter().any(|r| intersects(r, first)));
-    let count = order.len();
-    order.extend(rest);
-    (order, count)
 }
 
 /// One rectangle for a run whose rectangles lie side by side on one row; `None` when they lie on
@@ -205,18 +200,48 @@ pub struct Verdict {
     /// The best correlation; `None` when it was not asked for: too little background, or text in
     /// the background's own colour.
     pub score: Option<f32>,
+    /// The picture's ink for one of the drawn run's, before any blur; `None` when that has none.
+    pub ink: Option<f32>,
     /// How far the drawn run was moved for the best one.
     pub shift: (isize, isize),
 }
 
-/// ADR 0063's check of one run: `drawn` is the run at 1x, as big as the rectangle `cut` is of.
+/// ADR 0065's limits. No score or no ink fails.
+pub fn passes(score: Option<f32>, ink: Option<f32>, similar: bool) -> bool {
+    let wanted = if similar { SCORE_SIMILAR } else { SCORE_NAMED };
+    score.is_some_and(|s| s >= wanted) && ink.is_some_and(|i| INK.contains(&i))
+}
+
+/// How alike two texts are, 0 to 1: the share of their characters that both have, in order.
+pub fn alike(a: &str, b: &str) -> f32 {
+    let (a, b): (Vec<char>, Vec<char>) = (a.trim().chars().collect(), b.trim().chars().collect());
+    if a.is_empty() || b.is_empty() {
+        return 0.0;
+    }
+    let all = (a.len() + b.len()) as f32;
+    // The longest run of characters in both, in order but with gaps: one row of the table at a time.
+    let mut row = vec![0usize; b.len() + 1];
+    for x in &a {
+        let mut corner = 0;
+        for (j, y) in b.iter().enumerate() {
+            let above = row[j + 1];
+            row[j + 1] = if x == y { corner + 1 } else { above.max(row[j]) };
+            corner = above;
+        }
+    }
+    2.0 * row[b.len()] as f32 / all
+}
+
+/// ADR 0063's check of one run, with ADR 0065's limits: `drawn` is the run at 1x, as big as the rectangle `cut` is of.
 pub fn check(cut: &Cut, colour: [u8; 3], drawn: &Coverage, similar: bool) -> Verdict {
     let (background, share) = cut.background();
-    let none = Verdict { pass: false, background: share, score: None, shift: (0, 0) };
+    let none = Verdict { pass: false, background: share, score: None, ink: None, shift: (0, 0) };
     if share < BACKGROUND_MIN {
         return none;
     }
     let Some(seen) = cut.coverage(background, colour) else { return none };
+    let (seen_ink, drawn_ink) = (seen.values.iter().sum::<f32>(), drawn.values.iter().sum::<f32>());
+    let ink = (drawn_ink > 0.0).then(|| seen_ink / drawn_ink);
     let blurred = similar.then(|| (seen.blurred(BLUR), drawn.blurred(BLUR)));
     let (seen, drawn) = blurred.as_ref().map_or((&seen, drawn), |(s, d)| (s, d));
 
@@ -230,8 +255,8 @@ pub fn check(cut: &Cut, colour: [u8; 3], drawn: &Coverage, similar: bool) -> Ver
             }
         }
     }
-    let wanted = if similar { SCORE_SIMILAR } else { SCORE_NAMED };
-    Verdict { pass: best.0 >= wanted, background: share, score: Some(best.0), shift: best.1 }
+    let score = Some(best.0);
+    Verdict { pass: passes(score, ink, similar), background: share, score, ink, shift: best.1 }
 }
 
 /// Pearson's correlation with `drawn` moved by `dx`, `dy`; 0 when either is flat.
@@ -348,6 +373,55 @@ mod tests {
     }
 
     #[test]
+    fn own_font_limit() {
+        assert!(passes(Some(0.70), Some(1.0), false));
+        assert!(!passes(Some(0.69), Some(1.0), false));
+        assert!(!passes(None, Some(1.0), false));
+    }
+
+    #[test]
+    fn similar_font_limit() {
+        assert!(passes(Some(0.85), Some(1.0), true));
+        assert!(!passes(Some(0.84), Some(1.0), true));
+    }
+
+    #[test]
+    fn ink_limits() {
+        for (ink, pass) in [(0.59, false), (0.61, true), (1.59, true), (1.61, false)] {
+            assert_eq!(passes(Some(1.0), Some(ink), false), pass, "{ink}");
+        }
+    }
+
+    #[test]
+    fn quarter_of_the_ink_fails() {
+        // The same letters a quarter as strong: the shape matches, the ink does not.
+        let mut faint = letters(0);
+        faint.values.iter_mut().for_each(|v| *v *= 0.25);
+        let verdict = check(&picture(&faint, BLACK, WHITE), BLACK, &letters(0), false);
+        assert!(verdict.score.unwrap() > 0.95 && verdict.ink.unwrap() < 0.3, "{verdict:?}");
+        assert!(!verdict.pass);
+    }
+
+    #[test]
+    fn no_ink_fails() {
+        let nothing = Coverage { width: W, height: H, values: vec![0.0; W * H] };
+        for similar in [false, true] {
+            let verdict = check(&picture(&letters(0), BLACK, WHITE), BLACK, &nothing, similar);
+            assert!(!verdict.pass && verdict.ink.is_none(), "{verdict:?}");
+        }
+    }
+
+    #[test]
+    fn alike_texts_are_left_out() {
+        assert_eq!(alike("Sign in", " Sign in "), 1.0);
+        assert_eq!(alike("abc", "xyz"), 0.0);
+        assert_eq!(alike("", "abc"), 0.0);
+        assert!(alike("3 hours ago", "5 hours ago") > ALIKE_MAX);
+        assert!(alike("Accept all cookies", "Top stories") < ALIKE_MAX);
+        assert_eq!(alike("abcd", "bd"), 2.0 * 2.0 / 6.0);
+    }
+
+    #[test]
     fn similar_font_width_limits() {
         for (wanted, expected) in [(69.0, Fit::No), (71.0, Fit::Stretch), (139.0, Fit::Stretch), (141.0, Fit::No)] {
             assert_eq!(fit(100.0, wanted, 1.0, true), expected, "{wanted}");
@@ -384,17 +458,8 @@ mod tests {
     }
 
     #[test]
-    fn view_lines_come_first() {
-        let view = rect(100, 100, 100, 50);
-        let lines = vec![
-            vec![rect(0, 0, 300, 20)],
-            vec![rect(0, 110, 300, 20)],
-            vec![],
-            vec![rect(0, 500, 50, 20), rect(150, 120, 50, 20)],
-            vec![rect(200, 110, 50, 20)],
-        ];
-        assert_eq!(read_order(&lines, &view), (vec![1, 3, 0, 2, 4], 2));
-        assert_eq!(with_margin(view), rect(50, 75, 200, 100));
+    fn margin_is_half_a_view_on_every_side() {
+        assert_eq!(with_margin(rect(100, 100, 100, 50)), rect(50, 75, 200, 100));
     }
 
     #[test]
