@@ -21,6 +21,8 @@ use windows::{
 
 use crate::hover::read::{Failed, cached_password, runtime_id, timed, timed_opt};
 
+// The path is spelled out so that `text_probe` can take this file by `#[path]` too.
+#[path = "range_guard/rules.rs"]
 pub(crate) mod rules;
 
 use rules::{Chain, RANGE_FIELDS_MAX, RangeFacts, chain_join, overlaps};

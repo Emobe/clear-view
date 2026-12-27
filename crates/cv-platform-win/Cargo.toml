@@ -30,3 +30,8 @@ test = true
 [[example]]
 name = "read_probe"
 test = true
+
+# Dev-only (roadmap 14.1). `test = true` so the picture check's unit tests run.
+[[example]]
+name = "text_probe"
+test = true

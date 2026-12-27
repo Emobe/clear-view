@@ -40,4 +40,9 @@ windows = { version = "0.62", features = [
     "Win32_System_Variant",
     # The `[system] uiaccess` line (ADR 0055): the process token.
     "Win32_Security",
+    # `text_probe` (roadmap 14.1, ADR 0061, 0063): drawing text at 1x, and a window's picture.
+    "Win32_Graphics_Direct2D",
+    "Win32_Graphics_Direct2D_Common",
+    "Win32_Graphics_DirectWrite",
+    "Win32_Storage_Xps",
 ] }
