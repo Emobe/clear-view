@@ -39,7 +39,7 @@ Nothing here is recorded as done: only your /flow:approve does that.
 ### Why it stopped, and what you decide
 
 - The case: Smooth edges with fringe removal, 2x, the view moving, 3840x2160, the slowest test picture, RTX 3070. With text over most of the screen: 3.10 to 3.15 ms at first, 0.58 to 0.68 ms after the filter was left out under the text. With text over 3.9% of the screen: 2.91 to 3.45 ms, median 2.93, over 3 ms in 4 of 12 runs.
-- The same mode without any text takes 2.89 to 3.42 ms, over 3 ms in 3 of the same 12 runs. So what is left is the filter of 6.9 and 6.10, not the text. Every other mode is under 2 ms at 2x with little text.
+- The same mode without any text takes 2.89 to 3.42 ms, over 3 ms in 3 of the same 12 runs. So what is left is the Smooth edges filter with fringe removal (6.10), not the text. The other three modes measured with little text stay under 2 ms at 2x.
 - Ways on: (1) let the limit count only what the text adds, or give this one mode its own limit: needs an ADR that changes 0062; (2) make that filter faster first, as its own item; (3) no redrawn text in that mode, also an ADR.
 - Also yours: with `redraw_text` off a frame takes up to 0.04 ms more than before (the pixels are the same). ADR 0063 and PRODUCT.md say "exactly as before". Avoiding it needs a second shader pipeline, which takes about 2 s to compile.
 - The numbers are in docs/prototypes/redrawn-text.md on step/14.3-text-layer, "The text layer".
