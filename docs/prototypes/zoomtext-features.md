@@ -33,7 +33,7 @@ Some ZoomText features are only in the Magnifier/Reader edition (all of the Read
 | M03 Zoom in and out by hotkey | Caps Lock + Up and Down | Ctrl+Alt+Shift+Up and Down (1.3, ADR 0005) | have | [G p.69][G] |
 | M04 Choice of zoom levels | All levels, your favourites only, or whole steps only | No | missing | [G p.70][G] |
 | M05 Mouse wheel zoom | Modifier + wheel | No | missing | [G p.69, p.72][G] |
-| M06 Zoom to 1x and back | One key shows the normal screen; speech and other features stay on | Ctrl+Alt+Shift+Z turns the magnifier off and on; speech is not touched (1.3) | have | [G p.74][G] |
+| M06 Zoom to 1x and back | One key shows the screen at normal size; colour, pointer and speech features stay on | Ctrl+Alt+Shift+Z turns the magnifier off and on. Speech stays; the colour filter and large pointer go (1.3) | partly | [G p.74][G] |
 | M07 One key to switch the whole program off and on | Magnifier and speech together, without quitting | Two keys: Z for the magnifier, S for speech (8.6b) | partly | [G p.23][G] |
 | M08 Full screen view | The whole screen magnified | Fullscreen mode (PRODUCT v1 1) | have | [G p.81][G] |
 | M09 Docked view | Half the screen magnified, at any of four edges | Four edges, 10 to 90% of the screen, over the desktop (3.4, ADR 0007) | have | [G p.82][G] |
@@ -54,14 +54,14 @@ Some ZoomText features are only in the Magnifier/Reader edition (all of the Read
 
 | ZoomText feature | What it does | Clearview | Mark | Source |
 |---|---|---|---|---|
-| M22 View follows the pointer and focus between monitors | The magnified view goes where the activity is | Fullscreen and docked follow across monitors (PRODUCT v1 6, 5.2, 5.3) | have | [G p.83][G] |
+| M22 View follows the pointer and focus between monitors | The magnified view goes where the activity is. ZoomText handles two monitors | Fullscreen and docked follow across monitors (PRODUCT v1 6, 5.2, 5.3); only two-monitor cases are recorded as seen | have | [G p.83, p.104][G] |
 | M23 Span | One large magnified view across all monitors | No | missing | [G p.83][G] |
 | M24 Clone | The same magnified view on two monitors | No | missing | [G p.84][G] |
 | M25 Zoom with 1x | Magnified on one monitor, a normal copy of the work on the other | Only that the other monitor stays unmagnified; nothing is copied or followed on it | missing | [G p.84][G] |
 | M26 MultiView | A separate magnified view on each monitor, each with its own zoom | No | missing | [G p.85][G] |
 | M27 Border help | Holds the pointer at the monitor edge, shows a marker, plays a sound | No | missing | [G p.105][G] |
 | M28 Adjusts when monitors change | Plug, unplug, resolution; settings remembered for each layout | Adjusts (5.4, ADR 0009, not hand-tested). One set of settings for every layout | partly | [G p.112][G] |
-| M29 More than two monitors | The guide says two; more "in a future release" | Any number is handled by the code; only two-monitor cases are recorded as seen | have | [G p.104][G] |
+| M29 Colour and pointer changes on chosen monitors | Pick which monitors get the screen enhancements | No: they apply to the magnified view, wherever it is | missing | [G p.107][G] |
 
 ### Text and picture quality
 
@@ -139,3 +139,193 @@ Some ZoomText features are only in the Magnifier/Reader edition (all of the Read
 | M74 Work in programs run as administrator | ZoomText installs system parts with administrator rights; the guide does not name this case | UIAccess build (6.4) is built; signing and installer (6.5 to 6.7) on hold; speech there is 13.2. Keys typed there are not seen today (Finding 41) | planned | [G p.11][G] |
 | M75 Screen sharing shows the magnified view | A display setting lets others in a meeting see your magnification | No: others see the normal screen | missing | [G p.334][G] |
 | M76 Choose the graphics adapter or capture method | For black screens and slow systems | No | missing | [G p.332][G], [R2605], [W11] |
+
+## Reader
+
+### Voice
+
+| ZoomText feature | What it does | Clearview | Mark | Source |
+|---|---|---|---|---|
+| S01 Voice on and off | A key and a button; AppReader still speaks when the voice is off | Ctrl+Alt+Shift+S and the panel (8.6b, 8.7d). Off also ends reading | have | [G p.157][G] |
+| S02 Ctrl stops the speech | | A lone Ctrl (8.6b, ADR 0014) | have | [G p.157][G] |
+| S03 Speech rate | Spin box, and Caps Lock + Alt + Up and Down | Panel slider. No keys (ADR 0014 keeps Ctrl+Alt+Shift+PageUp and PageDown for them, unbound) | partly | [G p.158][G] |
+| S04 Volume | | Panel slider (8.7d) | have | [G p.159][G] |
+| S05 Pitch | | No | missing | [G p.159][G] |
+| S06 Choose a voice | By language and synthesiser | One list of the Windows OneCore and SAPI 5 voices (8.7c, 8.7d, ADR 0012) | have | [G p.160][G] |
+| S07 Included premium voices | A library of Vocalizer Expressive voices, with a tool to add and remove them | No: only voices installed in Windows. Windows "natural" voices are not available to it (ADR 0012) | missing | [G p.18, p.161][G] |
+| S08 Older SAPI 4 voices | | No | missing | [G p.160][G] |
+| S09 Pronunciation manager | Teach it how to say a word | No | missing | [G p.161][G] |
+| S10 Text processing | Splits MixedCase words, limits repeated characters, ways to say numbers and punctuation | No: the voice decides. Typed and caret characters are named | missing | [G p.163][G] |
+| S11 Hints | "Cap", "Link" or a pitch change for capitals and links | No. A capital is spoken as the letter alone | missing | [G p.167][G] |
+| S12 Stop Bluetooth headphones cutting off the first sounds | Plays silence all the time | No | missing | [G p.170][G] |
+
+### Typing, mouse and program echo
+
+| ZoomText feature | What it does | Clearview | Mark | Source |
+|---|---|---|---|---|
+| S13 Typing echo: keys, words, both or none | | Characters, words, both, off (10.2, 10.3, ADR 0020). Silent in terminals, remote desktops and programs run as administrator | have | [G p.173][G] |
+| S14 Key that cycles typing echo | Caps Lock + Alt + K | Ctrl+Alt+Shift+K (10.3) | have | [G p.173][G] |
+| S15 Choose which key groups are spoken | Printable, navigation, editing, function, modifier, lock and other keys | Printable keys, Backspace, Delete and Enter only; no choice. Arrows speak the text instead (S22) | partly | [G p.175][G] |
+| S16 Announce Caps Lock and other lock states | Off by default | No | missing | [G p.24, p.175][G] |
+| S17 Mouse echo: word or line, after a rest | Also names icons, buttons and title bars | Word, line or off, rest of 0.1 to 2 s; items by name (11.4, ADR 0022 to 0027). LibreOffice needs 25.2 | have | [G p.176][G] |
+| S18 Instant mouse echo | Speaks at once as the pointer moves | No. The shortest rest is 0.1 s | partly | [G p.177][G] |
+| S19 Hold Shift to swap word and line | | No; Ctrl+Alt+Shift+M cycles off, word, line | missing | [G p.178][G] |
+| S20 Key that cycles mouse echo | Caps Lock + Alt + M | Ctrl+Alt+Shift+M (11.4b) | have | [G p.176][G] |
+| S21 Menus, dialogs, lists and controls spoken | As you move to them | Name, role, state, value and position (9.5, 9.7, 9.6). 9.7 and part of 9.6 are not hand-tested | have | [G p.179][G] |
+| S22 Text the caret moves over | Character, word, line, sentence or paragraph | Character, word, line (10.4, ADR 0021). No sentence or paragraph; not in programs run as administrator. Home and End say the character there, not ZoomText's first word and "end of line" | partly | [G p.180, p.215-217][G] |
+| S23 New line: speak the word or the whole line | A setting | Always the line | partly | [G p.180][G] |
+| S24 Speak what you select | ZoomText can read while you select | No: Shift + arrows is silent (ADR 0021) | missing | [G p.5, p.215][G] |
+| S25 Window titles | | When a window comes to the front (9.6a) | have | [G p.180][G] |
+| S26 Tool tips | Spoken as they appear | No, unless the focus or the resting pointer is on one | missing | [G p.180][G] |
+| S27 Alerts and pop-ups | Spoken as they appear | A dialog that takes focus is spoken (9.6); a pop-up that does not is not | partly | [G p.180][G] |
+| S28 Three detail levels | Low, medium, high | Brief, Normal, Full (9.5) | have | [G p.181][G] |
+| S29 Set what each level says | Checkboxes | No | missing | [G p.181][G] |
+| S30 Key that cycles the detail level | Caps Lock + Alt + B | Panel only (ADR 0014 keeps Ctrl+Alt+Shift+V for it, unbound) | missing | [G p.181][G] |
+| S31 ZoomText speaks its own window | Its toolbar and dialogs are used with keyboard and speech | No: Clearview never reads its own settings panel (ADR 0015, 0022) | missing | [G p.33][G] |
+
+### Reading documents (AppReader)
+
+| ZoomText feature | What it does | Clearview | Mark | Source |
+|---|---|---|---|---|
+| S32 Read a document on and on, in the program itself ("App View") | Highlights each word | Ctrl+Alt+Shift+R, with highlight and follow (12.2 to 12.5, ADR 0028, 0030). Seen in Notepad and browsers | have | [G p.185][G] |
+| S33 Reading in Word, email and PDF programs | Word, Outlook, Adobe Reader and others have full support | 12.6 (Word, Edge, Chrome, the tester's email app). Not measured in Word or email; PDFs have no item | planned | [G p.186][G] |
+| S34 Read from the word under the pointer | Caps Lock + Alt + click | R starts at the caret, else the pointer, else the visible page (ADR 0036). No command for "from the pointer" when there is a caret | partly | [G p.190][G] |
+| S35 Step by word, sentence and paragraph | Left, Right, Up, Down while reading | Ctrl+Alt+Shift+Left and Right by word, line, sentence or paragraph; U changes the unit (12.3, ADR 0029) | have | [G p.191][G] |
+| S36 Other reading moves | Page up and down, start and end of line and document | No | missing | [G p.192][G] |
+| S37 Links while reading | Next, previous, and open a link | No | missing | [G p.193][G] |
+| S38 Say, spell and spell phonetically | Press the key again to spell the word, then "Alpha, Bravo" | No | missing | [G p.193, p.216][G] |
+| S39 Say the current character, word, line, sentence or paragraph without moving | Keys that work while editing | No | missing | [G p.215][G] |
+| S40 Move the text cursor by sentence and speak it | Caps Lock + Alt + Left and Right | No: Clearview never moves a program's caret | missing | [G p.215][G] |
+| S41 Caret left at the last word read | When reading ends | No (as S40) | missing | [G p.192][G] |
+| S42 Highlight shape and colour | Block, underline, frame or wedge; thickness; see-through | Frame, underline, block or off; colour and thickness (12.5) | partly | [G p.195][G] |
+| S43 How the view follows the highlight | Edge, centre or jump ahead | Follow on or off, one way (12.4b) | partly | [G p.196][G] |
+| S44 A separate reading speed | | No: one rate | missing | [G p.202][G] |
+| S45 "Beginning of document" and "end of document" | | "Top of text" and "End of text" (ADR 0029) | have | [G p.203][G] |
+| S46 Highlight without speech | Silent mode, with its own speed | No | missing | [G p.203][G] |
+| S47 Reformatted reading view ("Text View", ticker or prompter; "DocReader" on the product page) | The document's text laid out large in your fonts and colours, and read | No. PRODUCT speech "Later": DocReader-style reading view | later | [G p.187, p.197][G], [P] |
+| S48 SpeakIt | Drag a box over anything on screen and hear it | No | missing | [G p.190][G] |
+
+### Reading zones and say commands
+
+| ZoomText feature | What it does | Clearview | Mark | Source |
+|---|---|---|---|---|
+| S49 Reading zones | Up to 10 saved places per program, shown and or spoken on a key | No | missing | [G p.204][G] |
+| S50 Say window title | On a key | Ctrl+Alt+Shift+T (9.8a, not hand-tested) | have | [G p.218][G] |
+| S51 Say focus | | Ctrl+Alt+Shift+F (9.8a, not hand-tested) | have | [G p.218][G] |
+| S52 Say dialog message | | Ctrl+Alt+Shift+W reads the window or dialog (9.8b, not hand-tested) | have | [G p.218][G] |
+| S53 Say default button, group, tab, status bar | Each on its own key | Only as part of W (S52) | partly | [G p.218][G] |
+| S54 Say date and time | | No | missing | [G p.218][G] |
+| S55 Say clipboard and selected text | | No | missing | [G p.218][G] |
+| S56 Say spreadsheet cell titles, formula, comment | Excel | No | missing | [G p.218][G] |
+
+## Tools
+
+| ZoomText feature | What it does | Clearview | Mark | Source |
+|---|---|---|---|---|
+| T01 Finder | Search a page, or list its headings, links and controls, then go there, open or read from it | No | missing | [G p.222][G] |
+| T02 Camera | A webcam as a magnifier for paper and objects, with colours and docked view | No. PRODUCT speech "Later": OCR and camera | later | [G p.231][G] |
+| T03 OCR | Reads text in pictures, scans, image PDFs and screen areas (Magnifier/Reader) | No. PRODUCT speech "Later" | later | [G p.242][G], [R2603] |
+| T04 Background Reader | Reads the clipboard while you do other things | No. PRODUCT speech "Later" | later | [G p.247][G] |
+| T05 Recorder | Saves text as an audio file | No. PRODUCT speech "Later" | later | [G p.251][G] |
+| T06 Voice Assistant | Spoken commands ("Zoomy, zoom in"), over the internet | No | missing | [G p.256][G] |
+| T07 Vispero Companion | An AI help assistant | No | missing | [G p.339][G] |
+| T08 Braille | On the maker's pages only as part of Fusion and JAWS. Not a ZoomText feature; listed because Clearview's later list names it | No. PRODUCT speech "Later" | later | [N26] |
+| T09 Scripting | Your own scripts in VBScript, JScript, C# or Perl | No. PRODUCT "Later" 4 | later | [G p.350][G] |
+
+## The program itself
+
+### Keys and controls
+
+| ZoomText feature | What it does | Clearview | Mark | Source |
+|---|---|---|---|---|
+| P01 A toolbar for all settings | Always on top if wanted | The settings panel, always on top (egui; a remake is Phase 15) | have | [G p.32][G] |
+| P02 Caps Lock (or Scroll Lock or Insert) as the program's key | | No: Ctrl+Alt+Shift (ADR 0005). Not decided again since 0014 | missing | [G p.51][G] |
+| P03 Change, turn off or import hotkeys | A searchable list | No: fixed keys; a key that cannot be registered is shown in the panel | missing | [G p.49][G] |
+| P04 Layered keys | Press one key, then a group, then the command; easier for one hand, never clashes; a banner and sounds show the mode | No | missing | [G p.45, p.54][G] |
+| P05 Pass the next key to the program | For clashes | No | missing | [G p.56][G] |
+| P06 Quick Access Bar | Up to eight of your own shortcuts at the pointer, with search | No | missing | [G p.34][G] |
+| P07 Start from a hotkey | Ctrl+Alt+Shift+Z starts ZoomText | No: the same keys only switch a running Clearview's magnifier | missing | [G p.47][G] |
+| P08 Touch screen | An on-screen icon and gestures | No | missing | [G p.57][G] |
+| P09 The maker's large-print keyboard | Function keys that run ZoomText commands. Its guide found is from 2016 (old) | No | missing | [KB] |
+
+### Settings and starting
+
+| ZoomText feature | What it does | Clearview | Mark | Source |
+|---|---|---|---|---|
+| P10 Settings are kept | Saved on exit (a choice) and carried into new versions | Saved automatically and loaded again (old 2.2, 8.9) | have | [G p.11, p.280][G] |
+| P11 Several saved configurations, with keys | Save, load, ten hotkeys, restore factory settings | No. Deleting the settings file gives the defaults | missing | [G p.272][G] |
+| P12 Settings per program | Loaded when that program is in front | No | missing | [G p.275][G] |
+| P13 Start with Windows | On by default | No (ADR 0057: the installer adds no autostart) | missing | [G p.280][G] |
+| P14 Start minimised, or start unmagnified | | The magnifier always starts off. No start-minimised choice | partly | [G p.280][G] |
+| P15 Welcome window and startup wizard | Steps through zoom, colour and speech on first run | A spoken line at first start (13.1a); no wizard | partly | [G p.19, p.280][G], [R2505] |
+| P16 Ask before quitting | | No | missing | [G p.281][G] |
+| P17 Choose taskbar button, tray icon or both | | Taskbar only, plus a console window | missing | [G p.284][G] |
+| P18 Interface language | | English only | missing | [G p.283][G] |
+| P19 Built-in help | Help inside the program, tooltips, F1 | Hover text on some controls and TESTER.md | partly | [G p.26][G] |
+| P20 Installer | | 6.6 (ADR 0057), on hold | planned | [G p.11][G] |
+| P21 Automatic updates | | No (ADR 0057) | missing | [G p.17, p.281][G] |
+| P22 Windows 11, Windows 10, Server, and ARM | 64-bit | Windows 11 is what is tested; the installer design leaves ARM out; Windows 10 and Server not tried | partly | [G p.10][G] |
+| P23 Remote desktop, Citrix, VMware and published programs | Speech and magnification through a remote session (some need a subscription) | No support built; typing echo is off in remote desktop windows | missing | [G p.323][G], [R2609], [P] |
+
+### Support and licence
+
+These come with a paid, supported product.
+
+| ZoomText feature | What it does | Clearview | Mark | Source |
+|---|---|---|---|---|
+| P24 Activation, dongle, network licence, account | A Vispero account is required in the United States since 2026 | None: free and open (PRODUCT). Nothing to activate | missing | [G p.13-16][G], [R26] |
+| P25 Support reports and system information | A tool that sends logs and settings to the maker; error reports | Log lines in the console only; nothing is sent | missing | [G p.321-327][G] |
+| P26 Fix-It commands, legacy reading per program, early adopter features | Switches for support cases | No | missing | [G p.328-338][G] |
+| P27 Message centre and training centre | News, tips and articles inside the program | No | missing | [G p.341, p.344][G] |
+| P28 Run the full edition as Magnifier only | | Switching speech off is the nearest | have | [G p.290][G] |
+
+## Not ZoomText's own (not marked)
+
+The guide and posts describe these for Fusion (ZoomText with JAWS) only: Screen Shade, the links list in Tethered View, per-program Quick Access shortcuts, Navigation Quick Keys, Picture Smart picture descriptions ([G p.43, p.93, p.38, p.140, p.269][G]), Page Explorer and the 2026 combined toolbar ([R26]). The AI Labeler, multi-line braille and Java support named in the 2026 announcement are not tied to ZoomText there ([N26]).
+
+## Removed or changed lately
+
+- Windows 11 24H2 and later: the older DWM display method is gone; a newer capture method is used ([G p.332][G], [R2605]).
+- September 2026: the compact interface for published programs lost its Show Toolbar and Run Standalone buttons ([R2609]).
+- The maker's pages do not agree on the top zoom (36x on [P], 60x in [G]).
+- "DocReader" is on the product page and in the old keyboard guide, and nowhere in the 2026 user guide, which calls its reformatted view AppReader Text View.
+
+## Not found, or not checked
+
+- The release notes page, the download page, the hotkey guide page, the maker's blog and freedomscientific.com refused automated reading (403). They were not read, so there may be changes between May and November 2026, and in 2027, that are not listed here. Release facts come from the posts on training.vispero.com and vispero.com instead.
+- The full list of what is new in 2027: not found beyond the three items in [R27] and Caps Lock + D in [VC].
+- How Photo Tracking is started: not found.
+- What "reading guides" and "smart focus tools" on [P] are: not found.
+- Whether ZoomText works over windows run as administrator: not found in the guide.
+- The 2023 to 2025 releases were not gone through; a 2026 or 2027 product is what is compared.
+- ZoomText itself was not run.
+
+## Sources
+
+All read on 2026-12-28.
+
+- [G] ZoomText User Guide, English (US), Rev H, May 2026.
+- [KB] ZoomText Large-Print Keyboard v4.1 User's Guide, 2016 (old).
+- [P] ZoomText product page (vispero.com), showing ZoomText 2027.
+- [R27] "Download JAWS, ZoomText, and Fusion 2027", 3 November 2026.
+- [R2609] September update of 2026, post dated 2 October 2026.
+- [R2605] May update, 14 May 2026.
+- [R2603] March update, 26 March 2026.
+- [W11] Windows 11 notice, 1 May 2026, updated 24 September 2026.
+- [R26] "What's New in JAWS, ZoomText, and Fusion 2026", 29 October 2025.
+- [N26] Announcement of version 2026, 29 October 2025.
+- [R2505] May 2025 update.
+- [VC] Vispero Connect, November 2026 (a talk, not a reference page).
+
+[G]: https://support.freedomscientific.com/content/documents/manuals/ZoomText/ZoomText_User_Guide_English_US.pdf
+[KB]: https://support.freedomscientific.com/content/documents/manuals/ZoomText/v41ZoomTextKeyboard_UserGuide_US_English.pdf
+[P]: https://vispero.com/zoomtext-screen-magnifier-software/
+[R27]: https://training.vispero.com/download-jaws-zoomtext-and-fusion-2027/
+[R2609]: https://training.vispero.com/download-the-september-update-of-jaws-zoomtext-and-fusion-2026/
+[R2605]: https://training.vispero.com/download-the-may-update-of-jaws-zoomtext-and-fusion-2026/
+[R2603]: https://training.vispero.com/download-the-march-update-of-jaws-zoomtext-and-fusion-2026/
+[W11]: https://training.vispero.com/important-zoomtext-and-fusion-update-for-windows-11-users/
+[R26]: https://training.vispero.com/whats-new-in-jaws-zoomtext-and-fusion-2026/
+[N26]: https://vispero.com/news/vispero-announces-version-2026-of-its-leading-accessibility-software/
+[R2505]: https://training.vispero.com/download-the-may-2025-update-of-fusion-suite-2025/
+[VC]: https://vispero.com/resources/vispero-connect-november-2026-jaws-power-tips-exploring-zoomtext-and-a-quick-trip-to-argentina/
