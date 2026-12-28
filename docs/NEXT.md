@@ -1,7 +1,7 @@
 # Next
 
-State: in-progress
-Item: Milestone 14, Redrawn text (Phase 14, M7): 14.2b, 14.3 and 14.4. It stops before 14.6 (you). Also open and not waiting for this: 6.8 (you), one week of normal use by the tester with the plain tester build (`cargo build --release`). The defaults for sharpening (6.9) and fringe removal (6.10) are not picked yet; both are off.
+State: blocked
+Item: Milestone 14, Redrawn text (Phase 14, M7): 14.2b, 14.3 and 14.4. The run stopped at 14.3 on 2026-12-28: a 4K frame takes over 3 ms in one mode, where ADR 0062 says "over 3 ms in all, stop and report". You decide how to go on; see "Milestone" below. Also open and not waiting for this: 6.8 (you), one week of normal use by the tester with the plain tester build (`cargo build --release`). The defaults for sharpening (6.9) and fringe removal (6.10) are not picked yet; both are off.
 Branch: milestone/14-redrawn-text
 Yolo run: 14, 16
 ADR: 0061 to 0065 (Accepted), 0066 to 0068 (auto-accepted by your /flow:yolo on 2026-12-28, branch adr/14-redrawn-text-reading)
@@ -26,8 +26,8 @@ B-019 was built on 2026-12-25 from ADR 0048 and approved the same day (docs/BUGS
 Nothing here is recorded as done: only your /flow:approve does that.
 
 - 14.2b: built, step/14.2b-text-core, not tested by you
-- 14.3: pending
-- 14.4: pending
+- 14.3: blocked. Built and its Gate passes, on step/14.3-text-layer, not merged into this branch, because it does not keep ADR 0062's 3 ms (below)
+- 14.4: blocked (needs 14.3)
 - 14.5: dropped (your decision, 2026-12-28)
 - 14.6 (you): yours, after the milestone's test
 - 14.7: blocked (waiting for 14.6, which decides whether the next steps are worth it)
@@ -36,9 +36,25 @@ Nothing here is recorded as done: only your /flow:approve does that.
 - 14.10: blocked (waiting for 14.6; its ADR is not written)
 - 14.11 (you): yours
 
+### Why it stopped, and what you decide
+
+- The case: Smooth edges with fringe removal, 2x, the view moving, 3840x2160, the slowest test picture, RTX 3070. With text over most of the screen: 3.10 to 3.15 ms at first, 0.58 to 0.68 ms after the filter was left out under the text. With text over 3.9% of the screen: 2.91 to 3.45 ms, median 2.93, over 3 ms in 4 of 12 runs.
+- The same mode without any text takes 2.89 to 3.42 ms, over 3 ms in 3 of the same 12 runs. So what is left is the filter of 6.9 and 6.10, not the text. Every other mode is under 2 ms at 2x with little text.
+- Ways on: (1) let the limit count only what the text adds, or give this one mode its own limit: needs an ADR that changes 0062; (2) make that filter faster first, as its own item; (3) no redrawn text in that mode, also an ADR.
+- Also yours: with `redraw_text` off a frame takes up to 0.04 ms more than before (the pixels are the same). ADR 0063 and PRODUCT.md say "exactly as before". Avoiding it needs a second shader pipeline, which takes about 2 s to compile.
+- The numbers are in docs/prototypes/redrawn-text.md on step/14.3-text-layer, "The text layer".
+
+### For 14.4, from 14.2b and 14.3
+
+- app makes one `Arc<TextShare>` for both threads; `spawn_overlay` already takes it on step/14.3-text-layer and gets an empty one now.
+- The render thread does not wake the text thread yet (ADR 0067 "Waking"): `TextShare` needs a way to unpark it.
+- The text thread calls `set_scene(None)` when the view is `None`; the render thread never clears that slot.
+- Give `ReadAgain` the view with its margin, not cut to the holder; otherwise a view that sticks out of the holder is due for ever.
+- CLAUDE.md is not changed yet. It needs the new cv-core modules (14.2b), and with 14.3 and 14.4: "Uniforms are 160 bytes", the text layer, the text thread, `CV_TEXT_LOG` and an Invariant 9 line. The `text_probe` entry still names two files that 14.2b moved to cv-core.
+
 ## Verify
 
-Nothing waits for a test.
+Nothing waits for a test: 14.2b is rules and unit tests, and nothing in the app calls them. `redraw_text` is in the settings file, off, and does nothing yet.
 
 ## How 14.2a got here
 
