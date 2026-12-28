@@ -35,6 +35,7 @@ use windows::{
 use cv_core::{
     CoreEvent, FrameState, OutputInfo, PointerLook, PointerSource, ScreenPoint, ScreenRect, SharedState,
     geometry,
+    screen_text::TextShare,
 };
 use cv_magnifier::{Layout, Magnifier, OverlayHost};
 use raw_window_handle::{RawDisplayHandle, RawWindowHandle, Win32WindowHandle, WindowsDisplayHandle};
@@ -93,17 +94,19 @@ impl OverlayHandle {
 /// machine before the process ends.
 ///
 /// `events` is the render thread's core event subscription; each tick drains it (ADR 0008).
+/// `text` is what it shares with the text thread (ADR 0067).
 pub fn spawn_overlay(
     frame_state: FrameState,
     app_state: SharedState,
     outputs: Vec<OutputInfo>,
     desired_output: Arc<AtomicU32>,
     events: Receiver<CoreEvent>,
+    text: Arc<TextShare>,
 ) -> OverlayHandle {
     // Best-effort: with no console attached there is nothing to hook.
     let _ = unsafe { SetConsoleCtrlHandler(Some(console_ctrl_handler), true) };
     let thread = std::thread::spawn(move || {
-        run_overlay(frame_state, app_state, outputs, desired_output, events);
+        run_overlay(frame_state, app_state, outputs, desired_output, events, text);
     });
     OverlayHandle { thread }
 }
@@ -290,6 +293,7 @@ fn run_overlay(
     outputs: Vec<OutputInfo>,
     desired_output: Arc<AtomicU32>,
     events: Receiver<CoreEvent>,
+    text: Arc<TextShare>,
 ) {
     // Use primary monitor (first in list) as the starting monitor.
     let primary = outputs.first().cloned().unwrap_or(OutputInfo {
@@ -341,6 +345,7 @@ fn run_overlay(
             frame_state,
             desired_output,
             events,
+            text,
         )
     };
     // The list the magnifier has, to tell whether a re-read differs (ADR 0009).

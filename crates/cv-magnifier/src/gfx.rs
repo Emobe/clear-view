@@ -1,12 +1,17 @@
 use raw_window_handle::{RawDisplayHandle, RawWindowHandle};
 
-use crate::magnifier::{Renderer, Uniforms};
+use cv_core::screen_text::TextScene;
+
+use crate::{
+    magnifier::{LayerView, Renderer, Uniforms},
+    text_layer::{TextLayer, make_layer},
+};
 
 /// shader.wgsl with the cleanEdge port (MIT, see clean_edge.wgsl) appended. WGSL has no `#include`.
 const SHADER: &str = concat!(include_str!("shader.wgsl"), "\n", include_str!("clean_edge.wgsl"));
 
 /// Size of the `Uniforms` struct in shader.wgsl.
-const UNIFORM_SIZE: u64 = 144;
+const UNIFORM_SIZE: u64 = 160;
 
 #[allow(dead_code)] // fields kept alive for GPU resource lifetime
 pub struct WgpuState {
@@ -25,6 +30,10 @@ pub struct WgpuState {
     /// first shape arrives.
     mask_tex:       wgpu::Texture,
     mask_view:      wgpu::TextureView,
+    /// Redrawn text (ADR 0062); `None` until the first scene.
+    text:           Option<TextLayer>,
+    /// The text layer, or a single empty pixel while there is none.
+    layer_view:     wgpu::TextureView,
     /// The pan window's surface (ADR 0011) on the same device, or `None` when it could not be
     /// made: the magnifier then never pans.
     pan:            Option<PanSurface>,
@@ -125,19 +134,20 @@ impl WgpuState {
         };
         surface.configure(&device, &surface_config);
 
-        let (pipeline, bgl) = Self::make_pipeline(&device, surface_format);
+        let (pipeline, bgl) = Self::make_pipeline(&device, SHADER, surface_format);
         let (frame_tex, frame_view) = Self::make_frame_texture(&device, tex_w, tex_h);
         let sampler = Self::make_sampler(&device);
         let uniform_buf = Self::make_uniform_buf(&device);
         let (mask_tex, mask_view) = Self::make_mask_texture(&device, 1, 1);
+        let layer_view = Self::make_no_layer(&device);
         let bind_group =
-            Self::make_bind_group(&device, &bgl, &frame_view, &sampler, &uniform_buf, &mask_view);
+            Self::make_bind_group(&device, &bgl, &frame_view, &sampler, &uniform_buf, &mask_view, &layer_view);
 
         // SAFETY: the caller of `new` keeps the pan handles valid for the surface's lifetime.
         let pan = unsafe {
             Self::make_pan_surface(
                 &instance, &adapter, &device, pan, surface_format,
-                &bgl, &frame_view, &sampler, &mask_view,
+                &bgl, &frame_view, &sampler, &mask_view, &layer_view,
             )
         };
 
@@ -146,6 +156,7 @@ impl WgpuState {
             pipeline, frame_tex, frame_view, sampler,
             uniform_buf, bgl, bind_group,
             mask_tex, mask_view,
+            text: None, layer_view,
             pan,
             tex_w, tex_h,
         }
@@ -168,6 +179,7 @@ impl WgpuState {
         frame_view: &wgpu::TextureView,
         sampler:    &wgpu::Sampler,
         mask_view:  &wgpu::TextureView,
+        layer_view: &wgpu::TextureView,
     ) -> Option<PanSurface> {
         // SAFETY: forwarded from the caller.
         let surface = match unsafe {
@@ -199,34 +211,42 @@ impl WgpuState {
             color_space:                    wgpu::SurfaceColorSpace::Auto,
         };
         let uniform_buf = Self::make_uniform_buf(device);
-        let bind_group = Self::make_bind_group(device, bgl, frame_view, sampler, &uniform_buf, mask_view);
+        let bind_group =
+            Self::make_bind_group(device, bgl, frame_view, sampler, &uniform_buf, mask_view, layer_view);
         Some(PanSurface { surface, config, configured: false, uniform_buf, bind_group })
     }
 
-    /// Makes both bind groups again over the current frame and mask textures; a bind group holds
+    /// Makes both bind groups again over the current frame, mask and layer textures; a bind group holds
     /// the views it was made with.
     fn rebuild_bind_groups(&mut self) {
         self.bind_group = Self::make_bind_group(
             &self.device, &self.bgl, &self.frame_view, &self.sampler, &self.uniform_buf, &self.mask_view,
+            &self.layer_view,
         );
         if let Some(pan) = &mut self.pan {
             pan.bind_group = Self::make_bind_group(
                 &self.device, &self.bgl, &self.frame_view, &self.sampler, &pan.uniform_buf, &self.mask_view,
+                &self.layer_view,
             );
         }
     }
 
-    /// The magnify pipeline and its bind group layout, rendering into `format`.
-    fn make_pipeline(device: &wgpu::Device, format: wgpu::TextureFormat) -> (wgpu::RenderPipeline, wgpu::BindGroupLayout) {
+    /// The magnify pipeline and its bind group layout, rendering into `format`. `source` is
+    /// [`SHADER`], but for a test.
+    fn make_pipeline(
+        device: &wgpu::Device,
+        source: &str,
+        format: wgpu::TextureFormat,
+    ) -> (wgpu::RenderPipeline, wgpu::BindGroupLayout) {
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label:  Some("magnify"),
-            source: wgpu::ShaderSource::Wgsl(SHADER.into()),
+            source: wgpu::ShaderSource::Wgsl(source.into()),
         });
 
         let bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label:   Some("magnify-bgl"),
             entries: &[
-                // binding 0 — Uniforms (144 bytes: crop + modes + cursor + edge threshold + pointer + mark + sharpen + defringe)
+                // binding 0 — Uniforms (160 bytes: crop + modes + cursor + edge threshold + pointer + mark + sharpen + defringe + text layer)
                 wgpu::BindGroupLayoutEntry {
                     binding:    0,
                     visibility: wgpu::ShaderStages::FRAGMENT,
@@ -258,6 +278,17 @@ impl WgpuState {
                 // binding 3 — pointer mask texture (R8)
                 wgpu::BindGroupLayoutEntry {
                     binding:    3,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type:    wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled:   false,
+                    },
+                    count: None,
+                },
+                // binding 4 — text layer texture (RGBA8)
+                wgpu::BindGroupLayoutEntry {
+                    binding:    4,
                     visibility: wgpu::ShaderStages::FRAGMENT,
                     ty: wgpu::BindingType::Texture {
                         sample_type:    wgpu::TextureSampleType::Float { filterable: true },
@@ -354,6 +385,11 @@ impl WgpuState {
         (tex, view)
     }
 
+    /// The single empty pixel that stands in for the text layer.
+    fn make_no_layer(device: &wgpu::Device) -> wgpu::TextureView {
+        make_layer(device, 1, 1).create_view(&Default::default())
+    }
+
     fn make_bind_group(
         device:      &wgpu::Device,
         bgl:         &wgpu::BindGroupLayout,
@@ -361,6 +397,7 @@ impl WgpuState {
         sampler:     &wgpu::Sampler,
         uniform_buf: &wgpu::Buffer,
         mask_view:   &wgpu::TextureView,
+        layer_view:  &wgpu::TextureView,
     ) -> wgpu::BindGroup {
         device.create_bind_group(&wgpu::BindGroupDescriptor {
             label:   Some("magnify-bg"),
@@ -370,6 +407,7 @@ impl WgpuState {
                 wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(frame_view) },
                 wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::Sampler(sampler) },
                 wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(mask_view) },
+                wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::TextureView(layer_view) },
             ],
         })
     }
@@ -443,9 +481,36 @@ impl WgpuState {
         );
     }
 
-    /// Write all uniforms to the 144-byte buffer; see `uniform_bytes` for the layout.
+    /// Write all uniforms to the 160-byte buffer; see `uniform_bytes` for the layout.
     pub fn write_uniforms(&self, u: &Uniforms) {
         self.queue.write_buffer(&self.uniform_buf, 0, &uniform_bytes(u));
+    }
+
+    /// Puts a scene's masks on the GPU, in place of the last scene's (ADR 0062).
+    pub fn upload_text(&mut self, scene: &TextScene) {
+        let text = self.text.get_or_insert_with(|| TextLayer::new(&self.device));
+        text.upload(&self.device, &self.queue, &self.sampler, scene);
+    }
+
+    /// Draws the uploaded scene into the text layer, which is made as big as the window first.
+    pub fn draw_text(&mut self, view: &LayerView) {
+        let Some(text) = &mut self.text else { return };
+        let resized = text.resize(&self.device, view.window);
+        let mut enc = self.device.create_command_encoder(&Default::default());
+        text.encode(&self.queue, &mut enc, view);
+        self.queue.submit([enc.finish()]);
+        if let Some(layer_view) = resized {
+            self.layer_view = layer_view;
+            self.rebuild_bind_groups();
+        }
+    }
+
+    /// Frees the atlas and the layer.
+    pub fn free_text(&mut self) {
+        let Some(text) = &mut self.text else { return };
+        text.free();
+        self.layer_view = Self::make_no_layer(&self.device);
+        self.rebuild_bind_groups();
     }
 
     /// Reconfigure the pan surface for the pan window's size (ADR 0011). Does nothing without a
@@ -524,6 +589,18 @@ impl Renderer for WgpuState {
         WgpuState::write_uniforms(self, u);
     }
 
+    fn upload_text(&mut self, scene: &TextScene) {
+        WgpuState::upload_text(self, scene);
+    }
+
+    fn draw_text(&mut self, view: &LayerView) {
+        WgpuState::draw_text(self, view);
+    }
+
+    fn free_text(&mut self) {
+        WgpuState::free_text(self);
+    }
+
     fn render(&mut self) -> bool {
         WgpuState::render(self)
     }
@@ -599,6 +676,7 @@ fn uniform_bytes(u: &Uniforms) -> [u8; UNIFORM_SIZE as usize] {
     put(132, m.thickness.to_ne_bytes());
     put(136, u.sharpen.to_ne_bytes());
     put(140, u.defringe.to_ne_bytes());
+    put(144, u.text_layer.to_ne_bytes());
     bytes
 }
 
@@ -634,8 +712,11 @@ fn encode_pass(
 mod tests {
     use super::*;
     use crate::magnifier::{CURSOR_HIDDEN, MarkDraw, POINTER_NONE, POINTER_SHAPE, PointerDraw};
-    use cv_core::HighlightStyle;
-    use std::time::Instant;
+    use cv_core::{
+        Frame, HighlightStyle, OutputInfo, ScreenRect,
+        screen_text::{GlyphMask, PlacedGlyph, PlacedRun, same_pixels},
+    };
+    use std::{sync::Arc, time::Instant};
     use wgpu::naga;
 
     /// wgpu only validates the shader when the pipeline is created at runtime; this catches errors in `cargo test`.
@@ -674,7 +755,15 @@ mod tests {
         assert_eq!(value, cv_core::POINTER_OUTLINE_MAX);
     }
 
-    /// GPU cost of each interpolation mode at 3840x2160 (roadmap 1.9). Needs a GPU, so it is
+    /// The size the two mode benches draw at: 3840x2160, or `CV_BENCH_SIZE`, such as `2560x1440`
+    /// (ADR 0069 judges redrawn text at the monitor's own size).
+    fn bench_size() -> (u32, u32) {
+        let Ok(size) = std::env::var("CV_BENCH_SIZE") else { return (3840, 2160) };
+        let sides = size.split_once('x').and_then(|(w, h)| Some((w.parse().ok()?, h.parse().ok()?)));
+        sides.unwrap_or_else(|| panic!("CV_BENCH_SIZE is not like 2560x1440: {size}"))
+    }
+
+    /// GPU cost of each interpolation mode at 3840x2160, or at `CV_BENCH_SIZE` (roadmap 1.9). Needs a GPU, so it is
     /// ignored by `cargo test`. Run with
     /// `cargo test --release -p cv-magnifier bench_modes_4k -- --ignored --nocapture`.
     ///
@@ -684,28 +773,29 @@ mod tests {
     #[test]
     #[ignore]
     fn bench_modes_4k() {
-        const W: u32 = 3840;
-        const H: u32 = 2160;
+        let (w, h) = bench_size();
         const FRAMES: u32 = 300;
 
         let Some((device, queue, adapter_name)) = pollster::block_on(headless_device()) else {
             println!("no DX12 adapter; skipped");
             return;
         };
-        println!("adapter: {adapter_name}");
+        println!("adapter: {adapter_name}, {w}x{h}");
 
         let format = wgpu::TextureFormat::Bgra8Unorm;
-        let (pipeline, bgl) = WgpuState::make_pipeline(&device, format);
-        let (frame_tex, frame_view) = WgpuState::make_frame_texture(&device, W, H);
+        let (pipeline, bgl) = WgpuState::make_pipeline(&device, SHADER, format);
+        let (frame_tex, frame_view) = WgpuState::make_frame_texture(&device, w, h);
         let sampler = WgpuState::make_sampler(&device);
         let uniform_buf = WgpuState::make_uniform_buf(&device);
         let (_mask_tex, mask_view) = WgpuState::make_mask_texture(&device, 1, 1);
-        let bind_group =
-            WgpuState::make_bind_group(&device, &bgl, &frame_view, &sampler, &uniform_buf, &mask_view);
+        let layer_view = WgpuState::make_no_layer(&device);
+        let bind_group = WgpuState::make_bind_group(
+            &device, &bgl, &frame_view, &sampler, &uniform_buf, &mask_view, &layer_view,
+        );
 
         let target = device.create_texture(&wgpu::TextureDescriptor {
             label:           Some("bench-target"),
-            size:            wgpu::Extent3d { width: W, height: H, depth_or_array_layers: 1 },
+            size:            wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
             mip_level_count: 1,
             sample_count:    1,
             dimension:       wgpu::TextureDimension::D2,
@@ -728,7 +818,7 @@ mod tests {
         let edge_threshold = cv_core::AppState::default().edge_threshold;
 
         println!("{:<8} {:>5} {:>20} {:>10}", "frame", "zoom", "mode", "ms/frame");
-        for (frame_name, pixels) in bench_frames(W, H) {
+        for (frame_name, pixels) in bench_frames(w, h) {
             queue.write_texture(
                 wgpu::TexelCopyTextureInfo {
                     texture:   &frame_tex,
@@ -737,8 +827,8 @@ mod tests {
                     aspect:    wgpu::TextureAspect::All,
                 },
                 &pixels,
-                wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(W * 4), rows_per_image: None },
-                wgpu::Extent3d { width: W, height: H, depth_or_array_layers: 1 },
+                wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(w * 4), rows_per_image: None },
+                wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
             );
             for zoom in [10.0f32, 20.0] {
                 let side = 1.0 / zoom;
@@ -753,6 +843,7 @@ mod tests {
                         edge_threshold,
                         sharpen,
                         defringe,
+                        text_layer: 0,
                         pointer: PointerDraw::marker(POINTER_NONE),
                         mark: MarkDraw::NONE,
                     };
@@ -884,6 +975,7 @@ mod tests {
             edge_threshold: 0.1,
             sharpen: 0.0,
             defringe: 0,
+            text_layer: 0,
             pointer,
             mark: MarkDraw::NONE,
         };
@@ -922,6 +1014,9 @@ mod tests {
         pipeline: wgpu::RenderPipeline,
         bind_group: wgpu::BindGroup,
         uniform_buf: wgpu::Buffer,
+        sampler: wgpu::Sampler,
+        /// As big as the target.
+        text: TextLayer,
         target: wgpu::Texture,
         readback: wgpu::Buffer,
     }
@@ -938,11 +1033,15 @@ mod tests {
 
         /// A frame of `w * h` RGB pixels, top-down. `None` when there is no DX12 adapter.
         fn with_frame(w: u32, h: u32, frame_rgb: &[[u8; 3]]) -> Option<Self> {
+            Self::with_shader(SHADER, w, h, frame_rgb)
+        }
+
+        fn with_shader(source: &str, w: u32, h: u32, frame_rgb: &[[u8; 3]]) -> Option<Self> {
             let (device, queue, adapter_name) = pollster::block_on(headless_device())?;
             println!("adapter: {adapter_name}");
 
             let format = wgpu::TextureFormat::Bgra8Unorm;
-            let (pipeline, bgl) = WgpuState::make_pipeline(&device, format);
+            let (pipeline, bgl) = WgpuState::make_pipeline(&device, source, format);
             let (frame_tex, frame_view) = WgpuState::make_frame_texture(&device, w, h);
             let sampler = WgpuState::make_sampler(&device);
             let uniform_buf = WgpuState::make_uniform_buf(&device);
@@ -967,8 +1066,11 @@ mod tests {
             let bgra: Vec<u8> = frame_rgb.iter().flat_map(|&[r, g, b]| [b, g, r, 255]).collect();
             upload(&frame_tex, &bgra);
             upload(&mask_tex, &[255; 16]);
-            let bind_group =
-                WgpuState::make_bind_group(&device, &bgl, &frame_view, &sampler, &uniform_buf, &mask_view);
+            let mut text = TextLayer::new(&device);
+            let layer_view = text.resize(&device, (Self::SIDE, Self::SIDE)).expect("a new layer");
+            let bind_group = WgpuState::make_bind_group(
+                &device, &bgl, &frame_view, &sampler, &uniform_buf, &mask_view, &layer_view,
+            );
 
             let target = device.create_texture(&wgpu::TextureDescriptor {
                 label:           Some("offscreen-target"),
@@ -986,7 +1088,17 @@ mod tests {
                 usage:              wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
                 mapped_at_creation: false,
             });
-            Some(Self { device, queue, pipeline, bind_group, uniform_buf, target, readback })
+            Some(Self { device, queue, pipeline, bind_group, uniform_buf, sampler, text, target, readback })
+        }
+
+        /// Draws all runs of `scene` into the text layer, for the renders after this. `view` is the
+        /// part of the screen the target shows.
+        fn draw_text(&mut self, scene: &TextScene, view: [f32; 4]) {
+            self.text.upload(&self.device, &self.queue, &self.sampler, scene);
+            let mut enc = self.device.create_command_encoder(&Default::default());
+            let shown = vec![true; scene.runs.len()];
+            self.text.encode(&self.queue, &mut enc, &LayerView { window: (Self::SIDE, Self::SIDE), view, shown });
+            self.queue.submit([enc.finish()]);
         }
 
         /// Renders once and returns the target as BGRA rows of `ROW` bytes.
@@ -1037,6 +1149,7 @@ mod tests {
             edge_threshold: 0.1,
             sharpen: 0.0,
             defringe: 0,
+            text_layer: 0,
             pointer: PointerDraw::marker(POINTER_NONE),
             mark: MarkDraw::NONE,
         }
@@ -1312,6 +1425,397 @@ mod tests {
         assert!((spread_off - 120.0).abs() <= 2.0);
         assert!((spread_on - 40.0).abs() <= 2.0);
         assert!((luma_on - luma_off).abs() <= 2.0);
+    }
+
+    /// A fixed scene at 10x: one run at (2, 2), 2x1 screen pixels, green on yellow, with one solid
+    /// glyph 4 output pixels wide and high, 0.5 to the right and 0.2 down.
+    fn small_scene() -> TextScene {
+        let rect = ScreenRect { left: 2, top: 2, width: 2, height: 1 };
+        TextScene {
+            id: 1,
+            epoch: 1,
+            output: 0,
+            scale: 10.0,
+            runs: vec![PlacedRun {
+                rect,
+                background: [240, 240, 0],
+                colour: [0, 120, 0],
+                glyphs: vec![PlacedGlyph { mask: 0, x: 0.5, y: 0.2 }],
+                underline: None,
+            }],
+            masks: vec![Arc::new(GlyphMask { width: 4, height: 4, data: vec![255; 16] })],
+            frame: Arc::new(Frame { width: 8, height: 8, data: vec![0; 256], output: 0 }),
+        }
+    }
+
+    /// 3.2 of 8 pixels from (1, 1), so 10x in the target, for `small_scene`.
+    const SMALL_CROP: [f32; 4] = [1.0 / 8.0, 1.0 / 8.0, 3.2 / 8.0, 3.2 / 8.0];
+    const SMALL_VIEW: [f32; 4] = [1.0, 1.0, 3.2, 3.2];
+
+    /// While there is no scene (`text_layer` 0) every pixel is what it was before the shader had a
+    /// text layer (ADR 0062): the same shader without those lines, in all modes and colour filters,
+    /// sharpened and without fringes, under a mark and a pointer. The layer is full of text all the
+    /// while. Needs a GPU, so it is ignored by `cargo test`. Run with
+    /// `cargo test -p cv-magnifier text_layer -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn text_layer_zero_changes_no_pixel() {
+        // The shader that never reads the layer.
+        let read = "        text = textureLoad(layer_tex, vec2<i32>(in.pos.xy), 0);\n";
+        assert_eq!(SHADER.matches(read).count(), 1);
+        let before = SHADER.replace(read, "");
+        assert!(!before.contains("textureLoad(layer_tex"));
+
+        let (_, noise) = bench_frames(8, 8).remove(2);
+        let frame: Vec<[u8; 3]> = noise.chunks(4).map(|p| [p[2], p[1], p[0]]).collect();
+        let target = |source| Offscreen::with_shader(source, 8, 8, &frame);
+        let (Some(before), Some(mut now)) = (target(&before), target(SHADER)) else {
+            println!("no DX12 adapter; skipped");
+            return;
+        };
+        now.draw_text(&small_scene(), SMALL_VIEW);
+        let mark = MarkDraw { rect: [4.0, 5.0, 12.0, 9.0], colour: [1.0, 0.0, 0.0, 0.35], style: 3, thickness: 0.0 };
+        let pointer = PointerDraw {
+            kind: POINTER_SHAPE,
+            mask: (4, 4),
+            hotspot: (0, 0),
+            size: 1.5,
+            outline: 2.0,
+            fill: [0.0, 0.0, 1.0, 1.0],
+            outline_colour: [1.0; 4],
+        };
+        let mut renders = 0;
+        for crop in [SMALL_CROP, [0.23, 0.31, 0.4, 0.4], [0.0, 0.0, 1.0, 1.0]] {
+            for interp_mode in 0..4 {
+                for color_mode in 0..4 {
+                    for (sharpen, defringe) in [(0.0, 0), (1.0, 0), (0.0, 1), (0.6, 1)] {
+                        let uniforms = Uniforms {
+                            crop,
+                            interp_mode,
+                            color_mode,
+                            sharpen,
+                            defringe,
+                            cursor_x: 20,
+                            cursor_y: 18,
+                            pointer,
+                            mark,
+                            ..plain()
+                        };
+                        assert!(
+                            before.render(&uniforms) == now.render(&uniforms),
+                            "crop {crop:?} mode {interp_mode} filter {color_mode} sharpen {sharpen} defringe {defringe}"
+                        );
+                        renders += 1;
+                    }
+                }
+            }
+        }
+        println!("{renders} renders the same");
+    }
+
+    /// Leaving the filter out where text covers the picture changes no pixel: with a scene, every mode,
+    /// colour filter, sharpening and fringe setting gives what the same shader gives when it filters
+    /// every pixel. Ignored and run as `text_layer_zero_changes_no_pixel`.
+    #[test]
+    #[ignore]
+    fn text_layer_skipping_the_filter_changes_no_pixel() {
+        assert_eq!(SHADER.matches("text.a < 1.0").count(), 1);
+        let whole = SHADER.replace("text.a < 1.0", "true");
+
+        let (_, noise) = bench_frames(8, 8).remove(2);
+        let frame: Vec<[u8; 3]> = noise.chunks(4).map(|p| [p[2], p[1], p[0]]).collect();
+        let target = |source| Offscreen::with_shader(source, 8, 8, &frame);
+        let (Some(mut whole), Some(mut now)) = (target(&whole), target(SHADER)) else {
+            println!("no DX12 adapter; skipped");
+            return;
+        };
+        let mut renders = 0;
+        for left in [1.0, 1.37] {
+            let crop = [left / 8.0, 1.0 / 8.0, 3.2 / 8.0, 3.2 / 8.0];
+            for target in [&mut whole, &mut now] {
+                target.draw_text(&small_scene(), [left, 1.0, 3.2, 3.2]);
+            }
+            for interp_mode in 0..4 {
+                for color_mode in 0..4 {
+                    for (sharpen, defringe) in [(0.0, 0), (1.0, 0), (0.0, 1), (0.6, 1)] {
+                        let uniforms =
+                            Uniforms { crop, interp_mode, color_mode, sharpen, defringe, text_layer: 1, ..plain() };
+                        let out = now.render(&uniforms);
+                        assert!(
+                            whole.render(&uniforms) == out,
+                            "left {left} mode {interp_mode} filter {color_mode} sharpen {sharpen} defringe {defringe}"
+                        );
+                        // Text is there, and so is the picture.
+                        assert!(out != now.render(&Uniforms { text_layer: 0, ..uniforms }));
+                        renders += 1;
+                    }
+                }
+            }
+        }
+        println!("{renders} renders the same");
+    }
+
+    /// The run's background and its glyph are on the pixels they belong on at 10x, in every mode; the
+    /// colour filters work on them; the picture is left alone around them. Ignored and run as
+    /// `text_layer_zero_changes_no_pixel`.
+    #[test]
+    #[ignore]
+    fn text_layer_draws_a_glyph_on_the_right_pixels() {
+        let grey = [200; 3];
+        let Some(mut target) = Offscreen::with_frame(8, 8, &[grey; 64]) else {
+            println!("no DX12 adapter; skipped");
+            return;
+        };
+        target.draw_text(&small_scene(), SMALL_VIEW);
+        let luma = |[r, g, b]: [u8; 3]| [(0.299 * f32::from(r) + 0.587 * f32::from(g) + 0.114 * f32::from(b)).round() as u8; 3];
+        let filters: [&dyn Fn([u8; 3]) -> [u8; 3]; 4] =
+            [&|c| c, &|c| c.map(|v| 255 - v), &luma, &|c| luma(c).map(|v| 255 - v)];
+        for interp_mode in 0..4 {
+            for (color_mode, filter) in filters.iter().enumerate() {
+                let uniforms =
+                    Uniforms { crop: SMALL_CROP, interp_mode, color_mode: color_mode as u32, text_layer: 1, ..plain() };
+                let out = target.render(&uniforms);
+                for y in 0..Offscreen::SIDE {
+                    for x in 0..Offscreen::SIDE {
+                        // The run is at 10..30 by 10..20, the glyph 5 and 2 further in.
+                        let base = if (15..19).contains(&x) && (12..16).contains(&y) {
+                            [0, 120, 0]
+                        } else if (10..30).contains(&x) && (10..20).contains(&y) {
+                            [240, 240, 0]
+                        } else {
+                            grey
+                        };
+                        let (got, want) = (Offscreen::rgb(&out, x, y), filter(base));
+                        assert!(
+                            got.iter().zip(want).all(|(g, w)| g.abs_diff(w) <= 1),
+                            "mode {interp_mode} filter {color_mode} ({x}, {y}): {got:?}, not {want:?}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    /// The mark and the pointer lie over redrawn text. Ignored and run as
+    /// `text_layer_zero_changes_no_pixel`.
+    #[test]
+    #[ignore]
+    fn text_layer_lies_under_the_mark_and_the_pointer() {
+        let Some(mut target) = Offscreen::with_frame(8, 8, &[[200; 3]; 64]) else {
+            println!("no DX12 adapter; skipped");
+            return;
+        };
+        target.draw_text(&small_scene(), SMALL_VIEW);
+        let out = target.render(&Uniforms {
+            crop: SMALL_CROP,
+            text_layer: 1,
+            // Inverted leaves both alone.
+            color_mode: 1,
+            cursor_x: 14,
+            cursor_y: 11,
+            pointer: PointerDraw {
+                kind: POINTER_SHAPE,
+                mask: (4, 4),
+                hotspot: (0, 0),
+                size: 1.0,
+                outline: 0.0,
+                fill: [0.0, 0.0, 1.0, 1.0],
+                outline_colour: [0.0; 4],
+            },
+            mark: MarkDraw { rect: [10.0, 10.0, 30.0, 14.0], colour: [1.0, 0.0, 0.0, 1.0], style: 3, thickness: 0.0 },
+            ..plain()
+        });
+        assert_eq!(Offscreen::rgb(&out, 16, 13), [0, 0, 255], "the pointer over the mark and a glyph");
+        assert_eq!(Offscreen::rgb(&out, 18, 13), [255, 0, 0], "the mark over a glyph");
+        assert_eq!(Offscreen::rgb(&out, 18, 15), [255, 135, 255], "the glyph, inverted");
+        assert_eq!(Offscreen::rgb(&out, 25, 18), [15, 15, 255], "the background, inverted");
+    }
+
+    /// A page of text in a view of a monitor of `w` by `h` at `zoom`: 100 runs side by side in rows 20 pixels high,
+    /// a glyph 11 pixels high every 8 pixels, 60 different ones. They cover most of the view, or, when
+    /// `sparse`, are 40 pixels wide each and spread over it.
+    fn bench_scene((w, h): (u32, u32), zoom: u32, sparse: bool) -> (TextScene, [f32; 4]) {
+        let (width, height) = (w / zoom, h / zoom);
+        let rows = height / 20;
+        let (across, pitch) = if sparse { (10, height / 10) } else { (100_u32.div_ceil(rows), 20) };
+        let run_width = if sparse { 40 } else { width / across };
+        let (mask_width, mask_height) = (7 * zoom, 11 * zoom);
+        let masks = (0..60u32).map(|n| {
+            // Two stems and a bar, somewhere else in each.
+            let covered = |i: u32| {
+                let (x, y) = (i % mask_width / zoom, i / mask_width / zoom);
+                x == n % 3 || x == 4 + n % 2 || y == n % 11
+            };
+            let data = (0..mask_width * mask_height).map(|i| if covered(i) { 255 } else { 0 }).collect();
+            Arc::new(GlyphMask { width: mask_width, height: mask_height, data })
+        });
+        let runs = (0..100u32).map(|i| PlacedRun {
+            rect: ScreenRect {
+                left: (i % across * (width / across)) as i32,
+                top: (i / across * pitch) as i32,
+                width: run_width,
+                height: 20,
+            },
+            background: [255; 3],
+            colour: [20; 3],
+            glyphs: (0..run_width / 8)
+                .map(|n| PlacedGlyph { mask: ((i + n) % 60) as usize, x: (n * 8) as f32 + 0.3, y: 5.0 })
+                .collect(),
+            underline: None,
+        });
+        let frame = Arc::new(Frame { width: w, height: h, data: vec![255; (w * h * 4) as usize], output: 0 });
+        let scene = TextScene {
+            id: 1,
+            epoch: 1,
+            output: 0,
+            scale: zoom as f32,
+            runs: runs.collect(),
+            masks: masks.collect(),
+            frame,
+        };
+        (scene, [0.0, 0.0, width as f32, height as f32])
+    }
+
+    /// What 100 runs cost at 3840x2160, or at `CV_BENCH_SIZE` (over 3 ms in all at 2560x1440 is too
+    /// much, ADR 0062 and 0069). Needs a GPU, so it is
+    /// ignored by `cargo test`. Run with
+    /// `cargo test --release -p cv-magnifier bench_text_4k -- --ignored --nocapture`, with the GPU idle.
+    ///
+    /// Per frame, as `bench_modes_4k` measures: the magnify pass alone, with the layer laid over it
+    /// (nothing moves), and with the layer drawn again too (the view moves). Then what the render
+    /// thread does once for a new scene, and for every new captured frame.
+    #[test]
+    #[ignore]
+    fn bench_text_4k() {
+        let (w, h) = bench_size();
+        const FRAMES: u32 = 300;
+
+        let Some((device, queue, adapter_name)) = pollster::block_on(headless_device()) else {
+            println!("no DX12 adapter; skipped");
+            return;
+        };
+        println!("adapter: {adapter_name}, {w}x{h}");
+        let wait = || device.poll(wgpu::PollType::wait_indefinitely()).expect("poll");
+
+        let format = wgpu::TextureFormat::Bgra8Unorm;
+        let (pipeline, bgl) = WgpuState::make_pipeline(&device, SHADER, format);
+        let (frame_tex, frame_view) = WgpuState::make_frame_texture(&device, w, h);
+        // Diagonal stripes, the slowest picture of `bench_modes_4k`.
+        let (_, stripes) = bench_frames(w, h).remove(1);
+        queue.write_texture(
+            frame_tex.as_image_copy(),
+            &stripes,
+            wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(w * 4), rows_per_image: None },
+            frame_tex.size(),
+        );
+        let sampler = WgpuState::make_sampler(&device);
+        let uniform_buf = WgpuState::make_uniform_buf(&device);
+        let (_mask_tex, mask_view) = WgpuState::make_mask_texture(&device, 1, 1);
+        let start = Instant::now();
+        let mut text = TextLayer::new(&device);
+        println!("text layer pipeline: {:.1} ms", start.elapsed().as_secs_f64() * 1000.0);
+        let layer_view = text.resize(&device, (w, h)).expect("a new layer");
+        let bind_group = WgpuState::make_bind_group(
+            &device, &bgl, &frame_view, &sampler, &uniform_buf, &mask_view, &layer_view,
+        );
+        let target = device.create_texture(&wgpu::TextureDescriptor {
+            label:           Some("bench-target"),
+            size:            wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count:    1,
+            dimension:       wgpu::TextureDimension::D2,
+            format,
+            usage:           wgpu::TextureUsages::RENDER_ATTACHMENT,
+            view_formats:    &[],
+        });
+        let target_view = target.create_view(&Default::default());
+
+        for (zoom, sparse) in [(10, false), (2, false), (2, true)] {
+            let (scene, view) = bench_scene((w, h), zoom, sparse);
+            let glyphs: usize = scene.runs.iter().map(|r| r.glyphs.len()).sum();
+            let covered: u32 = scene.runs.iter().map(|r| r.rect.width * r.rect.height).sum();
+            println!(
+                "{zoom}x: {} runs over {:.1}% of the view, {glyphs} glyphs, {} masks",
+                scene.runs.len(),
+                100.0 * covered as f32 / (view[2] * view[3]),
+                scene.masks.len()
+            );
+            let start = Instant::now();
+            text.upload(&device, &queue, &sampler, &scene);
+            let call = start.elapsed();
+            queue.submit([]);
+            wait();
+            println!(
+                "  a new scene: {:.2} ms for the render thread, {:.2} ms until it is on the GPU",
+                call.as_secs_f64() * 1000.0,
+                start.elapsed().as_secs_f64() * 1000.0
+            );
+            let output = OutputInfo { idx: 0, left: 0, top: 0, width: w, height: h };
+            let again = Frame { data: scene.frame.data.clone(), ..*scene.frame };
+            let start = Instant::now();
+            for _ in 0..20 {
+                assert!(scene.runs.iter().all(|r| same_pixels(&scene.frame, &again, &output, &r.rect)));
+            }
+            println!("  comparing the runs with a new frame: {:.2} ms", start.elapsed().as_secs_f64() * 1000.0 / 20.0);
+
+            let layer = LayerView { window: (w, h), view, shown: vec![true; scene.runs.len()] };
+            let edge_threshold = cv_core::AppState::default().edge_threshold;
+            let modes = [
+                ("Bilinear", 0, 0.0, 0),
+                ("Bicubic", 1, 0.0, 0),
+                ("Sharp", 2, 0.0, 0),
+                ("CleanEdge", 3, 0.0, 0),
+                ("Bicubic sharpened", 1, 1.0, 0),
+                ("Bicubic no fringes", 1, 0.0, 1),
+                ("Bicubic both", 1, 1.0, 1),
+                ("CleanEdge no fringes", 3, 0.0, 1),
+            ];
+            for (name, interp_mode, sharpen, defringe) in modes {
+                let ms = [(0, false), (1, false), (1, true)].map(|(text_layer, moving)| {
+                    let crop = [0.0, 0.0, view[2] / w as f32, view[3] / h as f32];
+                    let uniforms = Uniforms { crop, interp_mode, sharpen, defringe, edge_threshold, text_layer, ..plain() };
+                    queue.write_buffer(&uniform_buf, 0, &uniform_bytes(&uniforms));
+                    let frame = || {
+                        if moving {
+                            let mut enc = device.create_command_encoder(&Default::default());
+                            text.encode(&queue, &mut enc, &layer);
+                            queue.submit([enc.finish()]);
+                        }
+                        let mut enc = device.create_command_encoder(&Default::default());
+                        encode_pass(&mut enc, &target_view, &pipeline, &bind_group);
+                        queue.submit([enc.finish()]);
+                    };
+                    // The layer once, for the frames that only lay it over.
+                    let mut enc = device.create_command_encoder(&Default::default());
+                    text.encode(&queue, &mut enc, &layer);
+                    queue.submit([enc.finish()]);
+                    (0..10).for_each(|_| frame());
+                    wait();
+                    let start = Instant::now();
+                    (0..FRAMES).for_each(|_| frame());
+                    wait();
+                    start.elapsed().as_secs_f64() * 1000.0 / FRAMES as f64
+                });
+                println!("  {name:>20}: {:.3} ms, with text {:.3}, with text moving {:.3}", ms[0], ms[1], ms[2]);
+            }
+        }
+    }
+
+    /// How long the magnify pipeline takes to compile, which every start of the app waits for (ADR
+    /// 0059 nearly added 3 s). Needs a GPU, so it is ignored by `cargo test`. Run with
+    /// `cargo test --release -p cv-magnifier bench_pipeline -- --ignored --nocapture`, more than once:
+    /// within one run a second pipeline takes a few ms.
+    #[test]
+    #[ignore]
+    fn bench_pipeline() {
+        let Some((device, _queue, adapter_name)) = pollster::block_on(headless_device()) else {
+            println!("no DX12 adapter; skipped");
+            return;
+        };
+        println!("adapter: {adapter_name}");
+        let start = Instant::now();
+        WgpuState::make_pipeline(&device, SHADER, wgpu::TextureFormat::Bgra8Unorm);
+        println!("magnify pipeline: {:.0} ms", start.elapsed().as_secs_f64() * 1000.0);
     }
 
     async fn headless_device() -> Option<(wgpu::Device, wgpu::Queue, String)> {

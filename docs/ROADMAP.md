@@ -279,7 +279,7 @@ Acceptance: at 10x in Brave, ordinary text on a still page has even stems in one
 14.2a Measure again: `text_probe` finds the text by walking the element tree, with the stricter check, on still and scrolled pages and on a local page with password fields; run by Claude on a hidden desktop. Results in docs/prototypes/redrawn-text.md. Stops the phase if a 10x view takes over 300 ms on Wikipedia, GitHub or BBC News, if password text is read, or if the check lets too much wrong text through (pending ADR 0064, 0065).
 14.2b Core: `TextRun`, `TextScene`, sizes and fitting, `text_check`, the walk's rules, when to read again; unit tests, nothing visible (ADR 0061 to 0068). Links are read and whole views are not missed; no similar font.
 14.3 Text layer: DirectWrite glyph masks, the atlas, the layer and the shader, with a fixed test scene; bench row (ADR 0062, 0067, 0068).
-14.4 The text thread and the setting `redraw_text`, off by default, for Brave, Chrome and Edge, in fullscreen and docked. The first build you can use (ADR 0061, 0063 to 0068).
+14.4 The text thread and the setting `redraw_text`, off by default, for Brave, Chrome and Edge, in fullscreen and docked. The first build you can use (ADR 0061, 0063 to 0070).
 14.5 Dropped (your decision, 2026-12-28, after 14.2a): a similar font where the page's font is unknown, such as BBC News. It let wrong text through and kept only 28% of that page at 100% and 11% at 150%. Such pages stay as they are today. The number is not reused.
 14.6 (you) Use it in the browser for a few days: what looks wrong, whether the change after scrolling bothers you, and whether the next steps are worth it.
 14.7 File Explorer and Windows: file names, menus, Settings and dialogs. Measured first; may need sub-items.

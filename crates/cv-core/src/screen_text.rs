@@ -8,14 +8,14 @@
 //!
 //! Text from other programs is never logged: `Debug` of a run prints its length only.
 
-use std::sync::Arc;
+use std::{
+    sync::Arc,
+    thread::{self, Thread},
+};
 
 use parking_lot::Mutex;
 
-use crate::{
-    CaretSource, Frame, OutputInfo, ScreenPoint, ScreenRect,
-    text_check::Fit,
-};
+use crate::{CaretSource, Frame, OutputInfo, ScreenPoint, ScreenRect, text_check::Fit};
 
 /// The zoom from which text is redrawn (ADR 0061).
 pub const REDRAW_ZOOM_MIN: f32 = 2.0;
@@ -161,6 +161,31 @@ pub fn width_fit(drawn: [f32; 2], rect_width: u32, scale: f32) -> WidthFit {
     } else {
         WidthFit::No
     }
+}
+
+/// The zoom levels of the browsers' menus, in percent; 33 and 67 stand for a third and two thirds.
+const PAGE_ZOOMS: [f32; 17] = [
+    25.0, 100.0 / 3.0, 50.0, 200.0 / 3.0, 75.0, 80.0, 90.0, 100.0, 110.0, 125.0, 150.0, 175.0, 200.0, 250.0, 300.0,
+    400.0, 500.0,
+];
+/// How far a text's width may be from one of them, or from the other texts'.
+const PAGE_ZOOM_OFF: f32 = 0.04;
+/// The least characters of a run whose width tells the page's zoom. Wrong words of this length never
+/// passed the check (ADR 0065), and rounding counts for little in them.
+pub const PAGE_ZOOM_CHARS: usize = 8;
+/// How many runs are asked, the longest first.
+pub const PAGE_ZOOM_RUNS: usize = 9;
+
+/// The scale to give [`width_fit`] for a page (ADR 0070): the display scale times the browser's own
+/// zoom, which it leaves out of the letter sizes it reports. One for the whole page, from `ratios`:
+/// how much wider than drawn at the reported size its longer runs are. `None` when they do not say.
+pub fn page_scale(ratios: &mut [f32], display: f32) -> Option<f32> {
+    ratios.sort_by(f32::total_cmp);
+    let middle = *ratios.get(ratios.len() / 2)?;
+    let off = |a: f32, b: f32| (a / b - 1.0).abs();
+    let alike = ratios.iter().filter(|r| off(**r, middle) <= PAGE_ZOOM_OFF).count();
+    let nearest = PAGE_ZOOMS.iter().map(|z| z / 100.0 * display).min_by(|a, b| off(middle, *a).total_cmp(&off(middle, *b)))?;
+    (alike * 2 > ratios.len() && off(middle, nearest) <= PAGE_ZOOM_OFF).then_some(nearest)
 }
 
 /// The row a run's letters stand on, from its rectangle's top (ADR 0068): the font's ascent and
@@ -369,12 +394,25 @@ pub struct TextView {
 pub struct TextShare {
     view: Mutex<Option<TextView>>,
     scene: Mutex<Option<Arc<TextScene>>>,
+    /// The thread to unpark when a view comes back.
+    sleeper: Mutex<Option<Thread>>,
 }
 
 impl TextShare {
-    /// `None` while no text is to be redrawn.
+    /// `None` while no text is to be redrawn. A view after none unparks the thread that called
+    /// [`wake_me`](Self::wake_me).
     pub fn set_view(&self, view: Option<TextView>) {
-        *self.view.lock() = view;
+        let some = view.is_some();
+        let before = std::mem::replace(&mut *self.view.lock(), view);
+        if some && before.is_none() && let Some(sleeper) = &*self.sleeper.lock() {
+            sleeper.unpark();
+        }
+    }
+
+    /// Has the calling thread unparked each time a view comes back. Call it before looking at the
+    /// view: one that comes between the look and `thread::park` then ends that `park` at once.
+    pub fn wake_me(&self) {
+        *self.sleeper.lock() = Some(thread::current());
     }
 
     pub fn view(&self) -> Option<TextView> {
@@ -503,6 +541,24 @@ mod tests {
         }
         // No whole size gives 9.5 pt: 12 px is 9 pt, 13 px is 10 pt.
         assert!((size_px(9.5) - 12.667).abs() < 0.001);
+    }
+
+    #[test]
+    fn a_pages_zoom_is_told_from_its_longer_texts() {
+        // Each of the browsers' levels, with the display at 100% and 150%.
+        for zoom in PAGE_ZOOMS {
+            for display in [1.0, 1.5] {
+                let scale = zoom / 100.0 * display;
+                assert_eq!(page_scale(&mut [scale * 1.01, scale * 0.985, scale], display), Some(scale));
+            }
+        }
+        // One text of another width does not count, half of them do.
+        assert_eq!(page_scale(&mut [1.5, 1.51, 0.7], 1.0), Some(1.5));
+        assert_eq!(page_scale(&mut [1.5, 1.5, 0.7, 2.6], 1.0), None);
+        // Between two levels, or nothing to go by.
+        assert_eq!(page_scale(&mut [1.36], 1.0), None);
+        assert_eq!(page_scale(&mut [f32::NAN], 1.0), None);
+        assert_eq!(page_scale(&mut [], 1.0), None);
     }
 
     #[test]
@@ -700,18 +756,48 @@ mod tests {
         assert!(text.contains("3 glyphs") && text.contains("2x1") && !text.contains("123"), "{text}");
     }
 
-    #[test]
-    fn each_slot_holds_the_newest() {
-        let share = TextShare::default();
-        assert!(share.view().is_none() && share.scene().is_none());
-        let view = TextView {
+    fn view() -> TextView {
+        TextView {
             epoch: 1,
             output: output(),
             view: rect(100, -50, 10, 10),
             scale: 10.0,
             target: ScreenPoint { x: 105, y: -45 },
             caret: None,
+        }
+    }
+
+    #[test]
+    fn a_view_that_comes_back_wakes_the_sleeper() {
+        let share = Arc::new(TextShare::default());
+        // With no sleeper known, a view is only kept.
+        share.set_view(Some(view()));
+        share.set_view(None);
+        let (woken, wakes) = std::sync::mpsc::channel();
+        let (ready, is_ready) = std::sync::mpsc::channel();
+        let sleeper = {
+            let share = Arc::clone(&share);
+            thread::spawn(move || {
+                share.wake_me();
+                ready.send(()).unwrap();
+                while share.view().is_none() {
+                    thread::park();
+                }
+                woken.send(()).unwrap();
+            })
         };
+        is_ready.recv().unwrap();
+        assert!(wakes.recv_timeout(std::time::Duration::from_millis(50)).is_err(), "no view, no wake");
+        share.set_view(Some(view()));
+        wakes.recv_timeout(std::time::Duration::from_secs(10)).expect("a view wakes it");
+        sleeper.join().unwrap();
+    }
+
+    #[test]
+    fn each_slot_holds_the_newest() {
+        let share = TextShare::default();
+        assert!(share.view().is_none() && share.scene().is_none());
+        let view = view();
         share.set_view(Some(view.clone()));
         assert_eq!(share.view(), Some(view));
         let new = Arc::new(scene());

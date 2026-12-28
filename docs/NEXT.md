@@ -1,10 +1,10 @@
 # Next
 
-State: blocked
-Item: Milestone 14, Redrawn text (Phase 14, M7): 14.2b, 14.3 and 14.4. The run stopped at 14.3 on 2026-12-28: a 4K frame takes over 3 ms in one mode, where ADR 0062 says "over 3 ms in all, stop and report". You decide how to go on; see "Milestone" below. Also open and not waiting for this: 6.8 (you), one week of normal use by the tester with the plain tester build (`cargo build --release`). The defaults for sharpening (6.9) and fringe removal (6.10) are not picked yet; both are off.
+State: awaiting-approval
+Item: Milestone 14, Redrawn text (Phase 14, M7): 14.2b, 14.3 and 14.4, all built, waiting for your test ("Verify" below). 4K is for another time by your decision in chat on 2026-12-28 (ADR 0069). Also open and not waiting for this: 6.8 (you), one week of normal use by the tester with the plain tester build (`cargo build --release`). The defaults for sharpening (6.9) and fringe removal (6.10) are not picked yet; both are off.
 Branch: milestone/14-redrawn-text
 Yolo run: 14, 16
-ADR: 0061 to 0065 (Accepted), 0066 to 0068 (auto-accepted by your /flow:yolo on 2026-12-28, branch adr/14-redrawn-text-reading)
+ADR: 0061 to 0065 (Accepted), 0066 to 0070 (auto-accepted under your /flow:yolo on 2026-12-28, branch adr/14-redrawn-text-reading; 0069 and 0070 are on the milestone branch. 0070 was written after you had stopped the run and said to carry on with 14.4: read it first)
 Last approved: 14.2a, step/14.2a-find-lines (PR #187), 2026-12-28, by your /flow:approve with no notes. Before it: 14.1, step/14.1-text-probe (PR #186), 2026-12-27, by your /flow:approve with no notes. Before it: 6.10, step/6.10-remove-fringes (PR #183), 2026-12-27, by your /flow:approve with no notes. Before it: 6.9, step/6.9-sharpen-text (PR #182), 2026-12-27, by your /flow:approve with no notes. Before it: 6.4, step/6.4-uiaccess-build (PR #180), 2026-12-27, by your /flow:approve with no notes. The signed exe has not been run: docs/STATUS.md "Needs your run", commands in PR #180. Before it: B-012, fix/B-012-dotnet-text-box-timeout (PR #178, merged), 2026-12-27, by your /flow:approve B-012 with no notes; ADR 0054 was accepted with its plan. Still yours: the Status lines of 0008 ("partly superseded by 0052") and of 0028 and 0035 ("partly superseded by 0049").
 Stacking: off (your decision, 2026-12-25). It was on from 2026-12-24 on integration/13-speech.
 Integration branch: none
@@ -26,8 +26,8 @@ B-019 was built on 2026-12-25 from ADR 0048 and approved the same day (docs/BUGS
 Nothing here is recorded as done: only your /flow:approve does that.
 
 - 14.2b: built, step/14.2b-text-core, not tested by you
-- 14.3: blocked. Built and its Gate passes, on step/14.3-text-layer, not merged into this branch, because it does not keep ADR 0062's 3 ms (below)
-- 14.4: blocked (needs 14.3)
+- 14.3: built, step/14.3-text-layer, not tested by you
+- 14.4: built, step/14.4-text-thread, not tested by you
 - 14.5: dropped (your decision, 2026-12-28)
 - 14.6 (you): yours, after the milestone's test
 - 14.7: blocked (waiting for 14.6, which decides whether the next steps are worth it)
@@ -36,25 +36,36 @@ Nothing here is recorded as done: only your /flow:approve does that.
 - 14.10: blocked (waiting for 14.6; its ADR is not written)
 - 14.11 (you): yours
 
-### Why it stopped, and what you decide
+The yolo run was stopped by you on 2026-12-28 and 14.4 went on the same day by your word in chat. Milestone 16: 16.1 is on milestone/16-zoomtext-comparison (docs/prototypes/zoomtext-comparison.md and zoomtext-features.md), stacked on this branch. 16.2 is yours: want, later or no for each row.
 
-- The case: Smooth edges with fringe removal, 2x, the view moving, 3840x2160, the slowest test picture, RTX 3070. With text over most of the screen: 3.10 to 3.15 ms at first, 0.58 to 0.68 ms after the filter was left out under the text. With text over 3.9% of the screen: 2.91 to 3.45 ms, median 2.93, over 3 ms in 4 of 12 runs.
-- The same mode without any text takes 2.89 to 3.42 ms, over 3 ms in 3 of the same 12 runs. So what is left is the Smooth edges filter with fringe removal (6.10), not the text. The other three modes measured with little text stay under 2 ms at 2x.
-- Ways on: (1) let the limit count only what the text adds, or give this one mode its own limit: needs an ADR that changes 0062; (2) make that filter faster first, as its own item; (3) no redrawn text in that mode, also an ADR.
-- Also yours: with `redraw_text` off a frame takes up to 0.04 ms more than before (the pixels are the same). ADR 0063 and PRODUCT.md say "exactly as before". Avoiding it needs a second shader pipeline, which takes about 2 s to compile.
-- The numbers are in docs/prototypes/redrawn-text.md on step/14.3-text-layer, "The text layer".
+### Why it stopped at 14.3, and why it went on
 
-### For 14.4, from 14.2b and 14.3
+- One mode took over 3 ms at 3840x2160 in some runs (Smooth edges with fringe removal, 2x, moving, little text: 2.91 to 3.45 ms). It is about as slow without text (2.89 to 3.42 ms), so the filter costs that, not the text.
+- You decided in chat on 2026-12-28 that 4K is for another time. ADR 0069 judges the 3 ms at 2560x1440 instead, where the slowest of all modes takes 1.34 ms. 4K speed belongs to 5.5c, on hold.
+- You were not asked separately about this: with `redraw_text` off a frame takes up to 0.02 ms more than before at 2560x1440 (0.04 ms at 4K), with the same pixels. ADR 0069 accepts it as the agent's reading.
 
-- app makes one `Arc<TextShare>` for both threads; `spawn_overlay` already takes it on step/14.3-text-layer and gets an empty one now.
-- The render thread does not wake the text thread yet (ADR 0067 "Waking"): `TextShare` needs a way to unpark it.
-- The text thread calls `set_scene(None)` when the view is `None`; the render thread never clears that slot.
-- Give `ReadAgain` the view with its margin, not cut to the holder; otherwise a view that sticks out of the holder is due for ever.
-- CLAUDE.md is not changed yet. It needs the new cv-core modules (14.2b), and with 14.3 and 14.4: "Uniforms are 160 bytes", the text layer, the text thread, `CV_TEXT_LOG` and an Invariant 9 line. The `text_probe` entry still names two files that 14.2b moved to cv-core.
+### How 14.4 got here
+
+- Built: the text thread (crates/cv-platform-win/src/text/), its place in app, and the checkbox "Redraw text from its font (Brave, Chrome, Edge)", off by default.
+- Tried by Claude with `text_events` on a hidden desktop, in Brave and Edge: docs/prototypes/redrawn-text.md "The text thread". **The app itself was not run**: overlay, shader and thread have not been seen together.
+- Found that way: at any browser zoom but 100% nothing was redrawn. ADR 0070 fixes it.
+- Still open, and safe because the picture stays: long lines in an odd letter size are refused (Wikipedia's donation banner). A site with its own font that is not installed stays as it is today; how much of the web that is has not been measured. Measure 20 to 30 sites before 14.6 is judged.
+- Gate on 2026-12-28: build, clippy with 0 warnings, 1461 tests.
 
 ## Verify
 
-Nothing waits for a test: 14.2b is rules and unit tests, and nothing in the app calls them. `redraw_text` is in the settings file, off, and does nothing yet.
+Milestone 14, on milestone/14-redrawn-text, `cargo run --release`, in Brave or Edge.
+
+1. Tick "Redraw text from its font" and go to 10x on a Wikipedia article. A moment after you stop moving, the text turns sharp. It has the right words, in the right place, with no doubled letters.
+2. Scroll and move about. While it moves you see today's blurry text, then it turns sharp again. No old words stay behind over new ones, also when you change tab or window.
+3. Zoom the browser to 150% (Ctrl and +). Text still turns sharp.
+4. Select some text, search on the page, and type in a text box. The selection, the mark and what you type show as they do today.
+5. A page with a password field: nothing of the password appears any clearer than today.
+6. Colour filter Inverted, docked mode, and the pointer over text: all as before, with sharp text under the pointer.
+7. Untick it: the text goes back to today's look at once. Close Clearview: the system cursor is back.
+8. Leave it on for a while on ordinary sites. Say which sites stay blurry, and whether the change from blurry to sharp bothers you (14.6 and 14.10).
+
+If something is wrong, start it with `CV_TEXT_LOG=1` and keep the `[text]` lines. They hold no page text.
 
 ## How 14.2a got here
 

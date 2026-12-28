@@ -255,3 +255,114 @@ Not tried: Chrome, Edge, frames from another site, a film in the view, any of th
 - An underline is taken only when the picture goes better with the line than without any. Without that rule, a run that is said to be underlined but shows no line could pass with a thin line at the feet of its letters.
 
 Not tried: Chrome, Edge, zoom under 10x, a film in the view.
+
+## The text layer (14.3, 2026-12-28, ADR 0062, 0067)
+
+**At 4K the limit is not safely met**; at 2560x1440, where ADR 0069 now judges it, it is (last part). ADR 0062 says to stop over 3 ms in all, the filter included. Smooth edges with fringe removal at 2x, the view moving:
+
+| Shader | 100 runs over 92.6% of the view | 100 runs over 3.9% of the view |
+|---|---|---|
+| First version | **3.10 to 3.15** (3 runs), then 3.07 to 3.62 (7 runs, 7 over 3) | 2.94 to 3.48 (7 runs, 3 over 3) |
+| Filter left out where text covers the picture | 0.58 to 0.68 (12 runs) | 2.91 to **3.45** (12 runs, 4 over 3; median 2.93) |
+
+- The shader now reads the layer first and leaves the filter out for the pixels that text covers altogether. That helps by as much as text covers, so little text costs what no text costs: 2.89 to 3.42 ms in the same 12 runs, median 2.92, 3 over 3. What is left is the filter.
+- The 12 runs are two series. In the first (7 runs, in turn with the first version) the sparse scene gave 3.37, 2.93, 3.12, 3.45, 3.19, 2.98 and 2.93 ms, median 3.12. In the second (5 runs, the graphics card's clock logged, about 1900 MHz and hardly ever held back) 2.91 to 2.94 ms. The first series had slow stretches, about 15% slower, in both shaders, with and without text. Why was not found; the clock was not logged then.
+
+RTX 3070, release build, offscreen, 3840x2160. ms per frame, CPU and GPU together, 300 frames each. The picture is the diagonal stripes of `bench_modes_4k`, its slowest. The scenes are made up, 60 masks each: 400 glyphs at 10x, 12000 at 2x, 500 in the sparse one. `cargo test --release -p cv-magnifier bench_text_4k -- --ignored --nocapture`. The table is the shader as it is now, medians of the 12 runs:
+
+| Mode | Zoom | Covered | No text | Text, view still | Text, view moving |
+|---|---|---|---|---|---|
+| Bilinear | 10x | 91.6% | 0.29 | 0.23 | 0.33 |
+| Bicubic | 10x | 91.6% | 0.41 | 0.23 | 0.33 |
+| Bicubic, sharpened, no fringes | 10x | 91.6% | 1.86 | 0.39 | 0.49 |
+| Smooth edges, no fringes | 10x | 91.6% | 2.66 | 0.51 | 0.62 |
+| Bilinear | 2x | 92.6% | 0.31 | 0.24 | 0.37 |
+| Bicubic | 2x | 92.6% | 0.45 | 0.25 | 0.38 |
+| Bicubic, sharpened, no fringes | 2x | 92.6% | 1.92 | 0.36 | 0.49 |
+| Smooth edges, no fringes | 2x | 92.6% | 2.91 | 0.45 | 0.58 |
+| Bilinear | 2x | 3.9% | 0.31 | 0.34 | 0.36 |
+| Bicubic | 2x | 3.9% | 0.44 | 0.45 | 0.47 |
+| Bicubic, sharpened, no fringes | 2x | 3.9% | 1.92 | 1.89 | 1.92 |
+| Smooth edges, no fringes | 2x | 3.9% | 2.92 | 2.90 | 2.93 |
+
+- Once for a new scene, on the render thread: 0.5 ms at 10x, 0.8 ms at 2x. The first scene also compiles the layer's pipeline, 5 to 18 ms. Comparing 100 runs with a new frame: 0.03 ms at 10x, 0.4 ms at 2x, where they cover most of the monitor. These are not in the table.
+- With text the pixels are those of the first version: 768 renders, 3 pictures, 4 crops, every mode, filter, sharpening and fringe setting.
+
+Switched off, against the build before it (`bench_modes_4k`, builds run in turn, three times; the best of three for each row, averaged over its 3 pictures and 2 zooms):
+
+| Mode | Before | First version | Now |
+|---|---|---|---|
+| Bilinear | 0.257 | 0.285 | 0.266 |
+| Bicubic | 0.370 | 0.412 | 0.410 |
+| Sharp | 0.250 | 0.292 | 0.271 |
+| Smooth edges | 1.740 | 1.772 | 1.752 |
+| Bicubic, sharpened | 1.031 | 1.058 | 1.043 |
+| Bicubic, no fringes | 0.808 | 0.835 | 0.849 |
+| Bicubic, sharpened, no fringes | 1.902 | 1.916 | 1.896 |
+| Smooth edges, no fringes | 2.235 | 2.261 | 2.252 |
+
+- The same pixels as before it: 576 renders, 3 pictures, 3 crops, every mode, filter, sharpening and fringe setting.
+- Up to 0.04 ms more per frame. Less than the first version in every row but Bicubic without fringes, which is 0.01 ms slower.
+- Creating the magnify pipeline, first time in a process, five each in turn: 1.81 to 2.63 s before (median 2.19), 1.87 to 2.34 s with the first version (2.10), 1.88 to 2.47 s now (2.09). No difference shows.
+
+Looked at, at 10x: Segoe UI, underlined Arial, and bold light on dark with a Chinese letter, drawn from the font over a picture DirectWrite made at 1x. Stems are even and in one solid colour, the letters lie where the enlarged ones do, and Inverted inverts them. Right outside a run's rectangle a faint trace of the enlarged letters can show, up to about one screen pixel wide, where a letter reaches the rectangle's edge: the filter mixes neighbouring pixels there.
+
+Not tried: another graphics card, text read from a real window, any of this in the running app.
+
+### At the monitor's own size (2026-12-28, ADR 0069)
+
+**Inside the limit.** ADR 0069 judges the 3 ms at 2560x1440, the main monitor's size; the 4K rows above stop nothing any more. The same bench and picture with `CV_BENCH_SIZE=2560x1440`, now in all eight combinations. Median of 5 runs, the highest in brackets, ms per frame. The slowest frame of all with text: 1.34 ms.
+
+| Mode | Zoom | Covered | No text | Text, view still | Text, view moving |
+|---|---|---|---|---|---|
+| Bilinear | 10x | 92.2% | 0.65 (0.88) | 0.11 (0.40) | 0.27 (0.28) |
+| Bicubic | 10x | 92.2% | 0.21 (0.21) | 0.11 (0.11) | 0.26 (0.29) |
+| Sharp | 10x | 92.2% | 0.13 (0.13) | 0.10 (0.10) | 0.26 (0.27) |
+| Smooth edges | 10x | 92.2% | 0.99 (0.99) | 0.21 (0.21) | 0.27 (0.29) |
+| Bicubic, sharpened | 10x | 92.2% | 0.48 (0.48) | 0.14 (0.14) | 0.28 (0.29) |
+| Bicubic, no fringes | 10x | 92.2% | 0.38 (0.38) | 0.13 (0.13) | 0.26 (0.30) |
+| Bicubic, sharpened, no fringes | 10x | 92.2% | 0.84 (0.85) | 0.18 (0.18) | 0.24 (0.26) |
+| Smooth edges, no fringes | 10x | 92.2% | 1.20 (1.20) | 0.23 (0.23) | 0.29 (0.30) |
+| Bilinear | 2x | 92.4% | 0.14 (0.14) | 0.12 (0.12) | 0.24 (0.26) |
+| Bicubic | 2x | 92.4% | 0.20 (0.20) | 0.12 (0.12) | 0.24 (0.27) |
+| Sharp | 2x | 92.4% | 0.15 (0.15) | 0.12 (0.12) | 0.25 (0.28) |
+| Smooth edges | 2x | 92.4% | 1.11 (1.12) | 0.23 (0.23) | 0.28 (0.28) |
+| Bicubic, sharpened | 2x | 92.4% | 0.48 (0.49) | 0.15 (0.15) | 0.25 (0.26) |
+| Bicubic, no fringes | 2x | 92.4% | 0.39 (0.39) | 0.14 (0.14) | 0.25 (0.26) |
+| Bicubic, sharpened, no fringes | 2x | 92.4% | 0.86 (0.86) | 0.19 (0.19) | 0.26 (0.28) |
+| Smooth edges, no fringes | 2x | 92.4% | 1.31 (1.32) | 0.25 (0.25) | 0.31 (0.32) |
+| Bilinear | 2x | 8.7% | 0.14 (0.14) | 0.16 (0.16) | 0.26 (0.27) |
+| Bicubic | 2x | 8.7% | 0.20 (0.21) | 0.20 (0.20) | 0.26 (0.28) |
+| Sharp | 2x | 8.7% | 0.15 (0.15) | 0.17 (0.17) | 0.24 (0.26) |
+| Smooth edges | 2x | 8.7% | 1.12 (1.12) | 1.11 (1.11) | 1.13 (1.14) |
+| Bicubic, sharpened | 2x | 8.7% | 0.49 (0.49) | 0.47 (0.47) | 0.50 (0.50) |
+| Bicubic, no fringes | 2x | 8.7% | 0.39 (0.39) | 0.38 (0.38) | 0.40 (0.40) |
+| Bicubic, sharpened, no fringes | 2x | 8.7% | 0.86 (0.87) | 0.83 (0.83) | 0.85 (0.86) |
+| Smooth edges, no fringes | 2x | 8.7% | 1.31 (1.31) | 1.30 (1.30) | 1.33 (1.34) |
+
+- The first row of each run (Bilinear, 10x, no text) is high, probably because the graphics card is still waking up (not checked).
+- A new scene: 0.4 to 0.6 ms for the render thread. Comparing 100 runs with a new frame: up to 0.25 ms.
+- **Switched off**, five runs in turn with the build before 14.3, medians, averaged over 3 pictures and 2 zooms: Smooth edges 0.796 before and 0.803 now, with fringes removed 1.008 and 1.021, Bicubic with fringes removed 0.369 and 0.385 (the largest difference), Sharp 0.121 and 0.130, Bicubic sharpened 0.470 and 0.477, with both 0.856 and 0.856. Plain Bilinear and Bicubic jumped by more than the difference between the builds.
+
+## The text thread (14.4, 2026-12-28)
+
+`text_events` runs the app's own text thread on one window, with that window's picture instead of the captured screen and a view that stands still. Release build, hidden desktop, new browser profiles, 10x unless said. **The app itself was not run**, so the overlay, the shader and the thread have not been seen working together.
+
+| Page | Texts in and around the view that match | First read | Later reads |
+|---|---|---|---|
+| Wikipedia, "Screen magnifier", Brave | 17 of 18, further down 13 of 13 | 333 ms | 119 to 240 ms |
+| The same at 2x | 107 of 116 | 963 ms | 664 to 890 ms |
+| GitHub, microsoft/terminal, Brave | 8 of 10 | 197 to 232 ms | 122 to 240 ms |
+| Wikipedia, Edge | 15 of 15, further down 17 of 18 | 292 ms | 125 ms |
+| GitHub, Edge | 9 of 10 | 325 ms | 123 ms |
+| Light text on black, four fonts, page zoom 100, 150 and 200%, Brave | 8 of 8 each | | |
+| The page with password fields, Brave and Edge | 13 of 13 and 9 of 9; the 4 password fields in reach were dropped | 158 and 83 ms | |
+
+- The view's own text comes before the margin's: at 2x the first letters were there after 1.7 s, 65 texts, and the rest half a second later. Those times hold a page that was still loading.
+- With the tracked point in a password field nothing is read at all, as ADR 0066 says.
+- **Beside something that never stops moving** (a box that slides for ever): 7 reads in 20 s, 1.1, 1.0, 2.0, 4.1, 4.0 and 4.0 s apart, 48 to 133 ms each. So about 15 a minute once it has settled. The text beside it stayed all the time.
+- When the view goes the scene goes with it, and the thread stops in 20 to 33 ms.
+- **The browser's own zoom** gave nothing before ADR 0070.
+- **Long lines in an odd letter size are refused.** Wikipedia's banner reports 12.5 points; its lines are 0.13 to 0.16 px wider per character than drawn, and over 90 to 148 characters the letters drift away from the picture's (score 0.43 to 0.45, limit 0.70). The rounding to half a point is the likely cause, not proven. Drawing at the size the width asks for, when it is within that rounding, might bring them back; it would need the wrong-text test again.
+
+Not tried: Chrome (not installed), a monitor at another scale than 100% (Brave's own switch was used), a page being typed in, a slower computer.

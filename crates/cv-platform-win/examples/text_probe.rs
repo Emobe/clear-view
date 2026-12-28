@@ -48,6 +48,10 @@ fn main() {}
 #[path = "common/text_worth.rs"]
 mod text_worth;
 
+#[cfg(windows)]
+#[path = "common/window_picture.rs"]
+mod window_picture;
+
 /// Calls with their failures sorted, and cached properties, as in the hover thread's read.rs.
 #[cfg(windows)]
 mod uia {
@@ -124,45 +128,25 @@ mod uia {
 mod probe {
     use std::{
         collections::BTreeMap,
-        ffi::c_void,
         sync::atomic::Ordering::Relaxed,
         time::{Duration, Instant},
     };
 
     use cv_core::{
         Frame, OutputInfo, ScreenPoint, ScreenRect,
-        screen_text::{Look, NoRun, ODD_STYLE, TextRun, WidthFit, baseline, same_pixels, width_fit},
-        text_check::{Coverage, Cut, Drawn, Verdict, check},
+        screen_text::{Look, NoRun, ODD_STYLE, TextRun, same_pixels},
+        text_check::{Cut, Verdict, check},
         text_walk::{
             Children, ElementId, Facts, HOLDER_PARENTS_MAX, Holder, LEAF_LINES_MAX, Leaf, POINT_PARENTS_MAX, READ_MAX,
             Step, StepKind, accepts, find, holder, holder_points, in_order, joined, line_text, points, read_area,
             with_margin, without_slivers,
         },
     };
+    use cv_platform_win::text::{NotDrawn, TextDrawer};
     use windows::{
         Win32::{
-            Foundation::{HWND, LPARAM, POINT, RECT},
-            Graphics::{
-                Direct2D::{
-                    Common::{D2D1_ALPHA_MODE_IGNORE, D2D1_COLOR_F, D2D1_PIXEL_FORMAT},
-                    D2D1_DRAW_TEXT_OPTIONS_NONE, D2D1_FACTORY_TYPE_SINGLE_THREADED, D2D1_RENDER_TARGET_PROPERTIES,
-                    D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE, D2D1CreateFactory, ID2D1DCRenderTarget, ID2D1Factory,
-                    ID2D1SolidColorBrush,
-                },
-                DirectWrite::{
-                    DWRITE_FACTORY_TYPE_SHARED, DWRITE_FONT_METRICS, DWRITE_FONT_STRETCH_NORMAL,
-                    DWRITE_FONT_STYLE_ITALIC, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_WEIGHT, DWRITE_LINE_METRICS,
-                    DWRITE_TEXT_METRICS, DWRITE_TEXT_RANGE, DWRITE_WORD_WRAPPING_NO_WRAP, DWriteCreateFactory,
-                    IDWriteFactory, IDWriteFontCollection, IDWriteTextLayout, IDWriteTextLayout1,
-                },
-                Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM,
-                Gdi::{
-                    BITMAPINFO, BITMAPINFOHEADER, CreateCompatibleDC, CreateDIBSection, DIB_RGB_COLORS, DeleteDC,
-                    DeleteObject, GdiFlush, GetMonitorInfoW, HBITMAP, HDC, MONITOR_DEFAULTTONEAREST, MONITORINFO,
-                    MonitorFromWindow, SelectObject,
-                },
-            },
-            Storage::Xps::{PRINT_WINDOW_FLAGS, PrintWindow},
+            Foundation::{HWND, POINT},
+            Graphics::Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow},
             System::{
                 Com::{CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, SAFEARRAY},
                 Ole::{SafeArrayDestroy, SafeArrayGetElement, SafeArrayGetLBound, SafeArrayGetUBound},
@@ -180,18 +164,18 @@ mod probe {
                     UIA_PROPERTY_ID, UIA_RuntimeIdPropertyId, UIA_ScrollPatternId, UIA_ScrollPatternNoScroll, UIA_StrikethroughStyleAttributeId, UIA_TEXTATTRIBUTE_ID, UIA_TextControlTypeId, UIA_TextPatternId, UIA_UnderlineStyleAttributeId,
                 },
                 WindowsAndMessaging::{
-                    EnumWindows, GA_ROOT, GetAncestor, GetClassNameW, GetWindowRect, GetWindowTextW,
-                    GetWindowThreadProcessId, HWND_NOTOPMOST, HWND_TOPMOST, IsHungAppWindow, IsWindowVisible, SWP_NOACTIVATE, SWP_NOMOVE,
-                    SWP_NOSIZE, SetWindowPos, WindowFromPhysicalPoint,
+                    GA_ROOT, GetAncestor, GetClassNameW, HWND_NOTOPMOST, HWND_TOPMOST, IsHungAppWindow,
+                    WindowFromPhysicalPoint,
                 },
             },
         },
-        core::{BOOL, HSTRING, IUnknown, Interface, Result, w},
+        core::{IUnknown, Interface, Result},
     };
 
     use crate::{
         text_worth::{ALIKE_MAX, alike, leaks, median},
         uia::{Failed, UIA_TIMEOUT_MS, cached_password, runtime_id, timed, timed_opt},
+        window_picture::{picture_of, pid_of, place, rect_of, whole, window_of, windows},
     };
 
     /// ADR 0064: a 10x view that takes longer than this stops the phase.
@@ -203,8 +187,6 @@ mod probe {
     const NOTHING_NEW_MAX: usize = 10;
     /// The longest text asked for.
     const TEXT_MAX: i32 = 2000;
-    /// Draws DirectComposition content too. Not in Microsoft's page for `PrintWindow`.
-    const PW_RENDERFULLCONTENT: PRINT_WINDOW_FLAGS = PRINT_WINDOW_FLAGS(2);
     /// How long a window may take to have a text element.
     const READY_MAX: Duration = Duration::from_secs(10);
     /// Where the views' middles are, in parts of the window.
@@ -282,10 +264,7 @@ mod probe {
             eprintln!("[probe] --title <part of the window's title> or --pid is needed, or --list");
             return;
         }
-        let wanted = |w: &HWND| title_of(*w).contains(title) && options.pid.is_none_or(|pid| pid_of(*w) == pid);
-        // The largest: a program may have small helper windows too.
-        let area = |w: &HWND| rect_of(*w).map_or(0, |r| u64::from(r.width) * u64::from(r.height));
-        let Some(window) = windows().into_iter().filter(wanted).max_by_key(area) else {
+        let Some(window) = window_of(title, options.pid) else {
             println!("no such window on this desktop");
             return;
         };
@@ -302,7 +281,7 @@ mod probe {
         if let Err(e) = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.ok() {
             eprintln!("[probe] CoInitializeEx failed: {e}");
         }
-        let probe = Reader::new().and_then(|reader| Ok((reader, Drawer::new()?)));
+        let probe = Reader::new().and_then(|reader| Ok((reader, TextDrawer::new()?)));
         match probe {
             Ok((reader, drawer)) => measure(&reader, &drawer, window, &options),
             Err(e) => eprintln!("[probe] could not start: {e}"),
@@ -312,51 +291,12 @@ mod probe {
         }
     }
 
-    fn place(window: HWND, after: HWND) {
-        let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE;
-        if let Err(e) = unsafe { SetWindowPos(window, Some(after), 0, 0, 0, 0, flags) } {
-            eprintln!("[probe] could not bring the window to the front: {e}");
-        }
-    }
-
     // ── Windows ──────────────────────────────────────────────────────────────────
-
-    /// The visible top-level windows of this thread's desktop, front to back.
-    fn windows() -> Vec<HWND> {
-        unsafe extern "system" fn add(window: HWND, list: LPARAM) -> BOOL {
-            if unsafe { IsWindowVisible(window) }.as_bool() {
-                // SAFETY: `list` is the vector below, which outlives the enumeration.
-                unsafe { &mut *(list.0 as *mut Vec<HWND>) }.push(window);
-            }
-            true.into()
-        }
-        let mut found: Vec<HWND> = Vec::new();
-        let _ = unsafe { EnumWindows(Some(add), LPARAM(&raw mut found as isize)) };
-        found
-    }
-
-    fn title_of(window: HWND) -> String {
-        let mut buffer = [0u16; 512];
-        let length = unsafe { GetWindowTextW(window, &mut buffer) };
-        String::from_utf16_lossy(&buffer[..length.max(0) as usize])
-    }
 
     fn class_of(window: HWND) -> String {
         let mut buffer = [0u16; 128];
         let length = unsafe { GetClassNameW(window, &mut buffer) };
         String::from_utf16_lossy(&buffer[..length.max(0) as usize])
-    }
-
-    fn pid_of(window: HWND) -> u32 {
-        let mut pid = 0;
-        unsafe { GetWindowThreadProcessId(window, Some(&mut pid)) };
-        pid
-    }
-
-    fn rect_of(window: HWND) -> Option<ScreenRect> {
-        let mut r = RECT::default();
-        unsafe { GetWindowRect(window, &mut r) }.ok()?;
-        whole(&r)
     }
 
     fn list() {
@@ -944,15 +884,6 @@ mod probe {
         whole(&unsafe { element.CachedBoundingRectangle() }.ok()?)
     }
 
-    fn whole(r: &RECT) -> Option<ScreenRect> {
-        (r.right > r.left && r.bottom > r.top).then(|| ScreenRect {
-            left: r.left,
-            top: r.top,
-            width: (r.right - r.left) as u32,
-            height: (r.bottom - r.top) as u32,
-        })
-    }
-
     /// The next `unit` after `at`, not past `within`'s end. Its start is `at`'s end, so nothing
     /// between two units is lost; `None` at the end.
     fn next(
@@ -1101,61 +1032,6 @@ mod probe {
 
     // ── Pictures ─────────────────────────────────────────────────────────────────
 
-    /// A picture in memory, 32 bits a pixel, that GDI and Direct2D can draw into.
-    struct Dib {
-        dc: HDC,
-        bitmap: HBITMAP,
-        bits: *mut u8,
-        width: usize,
-        height: usize,
-    }
-
-    impl Dib {
-        fn new(width: usize, height: usize) -> Result<Self> {
-            let info = BITMAPINFO {
-                bmiHeader: BITMAPINFOHEADER {
-                    biSize: size_of::<BITMAPINFOHEADER>() as u32,
-                    biWidth: width as i32,
-                    // Negative: the top row first.
-                    biHeight: -(height as i32),
-                    biPlanes: 1,
-                    biBitCount: 32,
-                    ..Default::default()
-                },
-                ..Default::default()
-            };
-            let mut bits: *mut c_void = std::ptr::null_mut();
-            unsafe {
-                let dc = CreateCompatibleDC(None);
-                let bitmap = match CreateDIBSection(Some(dc), &info, DIB_RGB_COLORS, &mut bits, None, 0) {
-                    Ok(bitmap) => bitmap,
-                    Err(e) => {
-                        let _ = DeleteDC(dc);
-                        return Err(e);
-                    }
-                };
-                SelectObject(dc, bitmap.into());
-                Ok(Self { dc, bitmap, bits: bits.cast(), width, height })
-            }
-        }
-
-        /// Blue, green, red and one unused byte for each pixel.
-        fn pixels(&self) -> &[[u8; 4]] {
-            let _ = unsafe { GdiFlush() };
-            // SAFETY: the section is `width * height` pixels of 4 bytes and lives as long as `self`.
-            unsafe { std::slice::from_raw_parts(self.bits.cast(), self.width * self.height) }
-        }
-    }
-
-    impl Drop for Dib {
-        fn drop(&mut self) {
-            unsafe {
-                let _ = DeleteDC(self.dc);
-                let _ = DeleteObject(self.bitmap.into());
-            }
-        }
-    }
-
     /// The window's picture, as if it were a monitor's.
     struct Picture {
         frame: Frame,
@@ -1165,17 +1041,9 @@ mod probe {
     impl Picture {
         /// `None` when it can't be made, or comes back in one colour.
         fn of(window: HWND) -> Option<Self> {
-            let rect = rect_of(window)?;
-            let dib = Dib::new(rect.width as usize, rect.height as usize).ok()?;
-            if !unsafe { PrintWindow(window, dib.dc, PW_RENDERFULLCONTENT) }.as_bool() {
-                return None;
-            }
-            let pixels = dib.pixels();
-            let first = pixels[pixels.len() / 2];
-            let blank = pixels.iter().filter(|p| **p != first).count() < pixels.len() / 1000;
-            let ScreenRect { left, top, width, height } = rect;
-            (!blank).then(|| Self {
-                frame: Frame { width, height, data: pixels.as_flattened().to_vec(), output: 0 },
+            let (ScreenRect { left, top, width, height }, data) = picture_of(window)?;
+            Some(Self {
+                frame: Frame { width, height, data, output: 0 },
                 place: OutputInfo { idx: 0, left, top, width, height },
             })
         }
@@ -1185,152 +1053,11 @@ mod probe {
         }
     }
 
-    /// Draws runs at 1x, black on white, with DirectWrite's grey antialiasing.
-    struct Drawer {
-        dwrite: IDWriteFactory,
-        fonts: IDWriteFontCollection,
-        target: ID2D1DCRenderTarget,
-        black: ID2D1SolidColorBrush,
-    }
-
     /// Why a run was not checked.
     enum Skip {
         No(NoRun),
-        NotInstalled,
         Outside,
-        Width,
-        Failed,
-    }
-
-    impl Drawer {
-        fn new() -> Result<Self> {
-            unsafe {
-                let dwrite: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?;
-                let mut fonts = None;
-                dwrite.GetSystemFontCollection(&mut fonts, false)?;
-                let fonts = fonts.ok_or_else(windows::core::Error::empty)?;
-                let d2d: ID2D1Factory = D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)?;
-                let target = d2d.CreateDCRenderTarget(&D2D1_RENDER_TARGET_PROPERTIES {
-                    pixelFormat: D2D1_PIXEL_FORMAT {
-                        format: DXGI_FORMAT_B8G8R8A8_UNORM,
-                        alphaMode: D2D1_ALPHA_MODE_IGNORE,
-                    },
-                    // One unit is one pixel.
-                    dpiX: 96.0,
-                    dpiY: 96.0,
-                    ..Default::default()
-                })?;
-                target.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
-                let black = target.CreateSolidColorBrush(&D2D1_COLOR_F { a: 1.0, ..Default::default() }, None)?;
-                Ok(Self { dwrite, fonts, target, black })
-            }
-        }
-
-        /// The font's ascent and descent for a size of 1; `None` when it is not installed.
-        fn font(&self, family: &str, weight: DWRITE_FONT_WEIGHT, italic: bool) -> Option<(f32, f32)> {
-            let (mut index, mut exists) = (0, BOOL(0));
-            let style = if italic { DWRITE_FONT_STYLE_ITALIC } else { DWRITE_FONT_STYLE_NORMAL };
-            let mut m = DWRITE_FONT_METRICS::default();
-            unsafe {
-                self.fonts.FindFamilyName(&HSTRING::from(family), &mut index, &mut exists).ok()?;
-                if !exists.as_bool() {
-                    return None;
-                }
-                let family = self.fonts.GetFontFamily(index).ok()?;
-                family.GetFirstMatchingFont(weight, DWRITE_FONT_STRETCH_NORMAL, style).ok()?.GetMetrics(&mut m);
-            }
-            let em = f32::from(m.designUnitsPerEm);
-            Some((f32::from(m.ascent) / em, f32::from(m.descent) / em))
-        }
-
-        /// The run at 1x in a picture as big as its rectangle, without its underline.
-        fn draw(&self, run: &TextRun, scale: f32) -> std::result::Result<Drawn, Skip> {
-            let (ascent, descent) =
-                self.font(&run.font, DWRITE_FONT_WEIGHT(run.weight.into()), run.italic).ok_or(Skip::NotInstalled)?;
-            let mut size_px = run.size_px;
-            let layout = |size_px| self.layout(run, size_px).map_err(|_| Skip::Failed);
-            let mut text = layout(size_px)?;
-            let mut fit = width_fit(text.widths, run.rect.width, scale);
-            if fit == WidthFit::Rescale {
-                size_px *= scale;
-                text = layout(size_px)?;
-                fit = width_fit(text.widths, run.rect.width, 1.0);
-            }
-            let WidthFit::Spread(all) = fit else { return Err(Skip::Width) };
-            let spread = all / text.whole.length.max(1) as f32;
-            let baseline = baseline(run.rect.height, ascent, descent, size_px);
-            let coverage = text.spread(spread).and_then(|()| self.picture(&text, &run.rect, baseline));
-            Ok(Drawn { coverage: coverage.map_err(|_| Skip::Failed)?, baseline, size_px, spread })
-        }
-
-        fn layout(&self, run: &TextRun, size_px: f32) -> Result<Text> {
-            let style = if run.italic { DWRITE_FONT_STYLE_ITALIC } else { DWRITE_FONT_STYLE_NORMAL };
-            let text: Vec<u16> = run.text.encode_utf16().collect();
-            let whole = DWRITE_TEXT_RANGE { startPosition: 0, length: text.len() as u32 };
-            unsafe {
-                let format = self.dwrite.CreateTextFormat(
-                    &HSTRING::from(run.font.as_str()),
-                    None::<&IDWriteFontCollection>,
-                    DWRITE_FONT_WEIGHT(run.weight.into()),
-                    style,
-                    DWRITE_FONT_STRETCH_NORMAL,
-                    size_px,
-                    w!(""),
-                )?;
-                format.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
-                let layout = self.dwrite.CreateTextLayout(&text, &format, 1.0e5, 1.0e4)?;
-                let mut metrics = DWRITE_TEXT_METRICS::default();
-                layout.GetMetrics(&mut metrics)?;
-                let (mut lines, mut count) = ([DWRITE_LINE_METRICS::default(); 1], 0);
-                layout.GetLineMetrics(Some(&mut lines), &mut count)?;
-                Ok(Text {
-                    layout,
-                    whole,
-                    baseline: lines[0].baseline,
-                    widths: [metrics.width, metrics.widthIncludingTrailingWhitespace],
-                })
-            }
-        }
-
-        /// `text` in a picture as big as `rect`, its letters standing on row `baseline`.
-        fn picture(&self, text: &Text, rect: &ScreenRect, baseline: i32) -> Result<Coverage> {
-            let (width, height) = (rect.width as usize, rect.height as usize);
-            // Direct2D puts a line's baseline on a whole pixel: the nearest is the one wanted.
-            let top = (baseline as f32 - text.baseline).round() as i32;
-            // Room above, as the layout may start over the rectangle's top.
-            let room = top.unsigned_abs() as usize;
-            let dib = Dib::new(width, height + 2 * room)?;
-            let part = RECT { left: 0, top: room as i32 + top, right: width as i32, bottom: dib.height as i32 };
-            // SAFETY: as in `pixels`; nothing else reads it here. White, where nothing is drawn.
-            unsafe { std::ptr::write_bytes(dib.bits, 0xFF, dib.width * dib.height * 4) };
-            unsafe {
-                self.target.BindDC(dib.dc, &part)?;
-                self.target.BeginDraw();
-                self.target.Clear(Some(&D2D1_COLOR_F { r: 1.0, g: 1.0, b: 1.0, a: 1.0 }));
-                self.target.DrawTextLayout(Default::default(), &text.layout, &self.black, D2D1_DRAW_TEXT_OPTIONS_NONE);
-                self.target.EndDraw(None, None)?;
-            }
-            let values = dib.pixels()[room * width..][..height * width].iter();
-            let values = values.map(|p| 1.0 - f32::from(p[1]) / 255.0).collect();
-            Ok(Coverage { width, height, values })
-        }
-    }
-
-    /// A run laid out.
-    struct Text {
-        layout: IDWriteTextLayout,
-        whole: DWRITE_TEXT_RANGE,
-        baseline: f32,
-        /// Without and with the spaces at its end.
-        widths: [f32; 2],
-    }
-
-    impl Text {
-        /// Adds `each` after every character (ADR 0062).
-        fn spread(&self, each: f32) -> Result<()> {
-            let layout: IDWriteTextLayout1 = self.layout.cast()?;
-            unsafe { layout.SetCharacterSpacing(0.0, each, 0.0, self.whole) }
-        }
+        NotDrawn(NotDrawn),
     }
 
     // ── What is measured ─────────────────────────────────────────────────────────
@@ -1406,7 +1133,7 @@ mod probe {
         }
     }
 
-    fn measure(reader: &Reader, drawer: &Drawer, window: HWND, options: &Options) {
+    fn measure(reader: &Reader, drawer: &TextDrawer, window: HWND, options: &Options) {
         let (Some(rect), Some((width, height))) = (rect_of(window), monitor_size(window)) else {
             println!("the window has no size");
             return;
@@ -1490,7 +1217,7 @@ mod probe {
     }
 
     /// What the reads right after a scroll give (ADR 0065's second read).
-    fn after_scroll(reader: &Reader, drawer: &Drawer, target: &Target) {
+    fn after_scroll(reader: &Reader, drawer: &TextDrawer, target: &Target) {
         let started = Instant::now();
         let middle = target.at((0.5, 0.5));
         for at in [150, 650, 1150, 1650] {
@@ -1526,7 +1253,7 @@ mod probe {
     }
 
     /// One place of the page: its views' reads and the check of the window. The views' medians.
-    fn measure_place(reader: &Reader, drawer: &Drawer, target: &Target, worth: &mut Worth) -> Vec<f64> {
+    fn measure_place(reader: &Reader, drawer: &TextDrawer, target: &Target, worth: &mut Worth) -> Vec<f64> {
         let fields = target.options.secret.as_ref().map(|_| {
             reader.places(target.window, UIA_IsPasswordPropertyId, true.into()).unwrap_or_else(|failed| {
                 println!("password: the fields can't be looked for: {}", why(&failed));
@@ -1700,7 +1427,7 @@ mod probe {
     /// The whole window, read for the check of every run.
     fn window_block(
         reader: &Reader,
-        drawer: &Drawer,
+        drawer: &TextDrawer,
         target: &Target,
         middle: ScreenPoint,
         fields: Option<&[ScreenRect]>,
@@ -1760,7 +1487,7 @@ mod probe {
 
     fn check_block(
         reader: &Reader,
-        drawer: &Drawer,
+        drawer: &TextDrawer,
         runs: &[Run],
         before: &Picture,
         after: &Picture,
@@ -1778,7 +1505,7 @@ mod probe {
             let checked = clock(&mut spent, || {
                 let run = whole.text_run().map_err(Skip::No)?;
                 let cut = after.cut(&run.rect).ok_or(Skip::Outside)?;
-                let drawn = drawer.draw(&run, scale)?;
+                let drawn = drawer.draw(&run, scale).map_err(Skip::NotDrawn)?;
                 Ok((check(&cut, run.colour, &drawn, run.underline), run, cut))
             });
             let (verdict, run, cut): (Verdict, TextRun, Cut) = match checked {
@@ -1790,10 +1517,11 @@ mod probe {
                         Skip::No(NoRun::Font) => "font not named",
                         Skip::No(NoRun::Look) => "no size or colour",
                         Skip::No(NoRun::Lines) => "lines other than a plain underline",
-                        Skip::NotInstalled => "font not installed",
                         Skip::Outside => "partly outside",
-                        Skip::Width => "width off",
-                        Skip::Failed => "drawing failed",
+                        Skip::NotDrawn(NotDrawn::NotInstalled) => "font not installed",
+                        Skip::NotDrawn(NotDrawn::Width) => "width off",
+                        Skip::NotDrawn(NotDrawn::Colour) => "letters in colour",
+                        Skip::NotDrawn(NotDrawn::Failed) => "drawing failed",
                     };
                     *skipped.entry(why).or_default() += 1;
                     continue;
@@ -1887,7 +1615,7 @@ mod probe {
 
     /// Draws the page's other texts in each clear run's place and look (ADR 0065). Those that do
     /// not fit its width are not counted: the width limits refuse them before the check.
-    fn wrong_text(drawer: &Drawer, clear: &[(TextRun, Cut, bool)], texts: &[String], scale: f32) -> Worth {
+    fn wrong_text(drawer: &TextDrawer, clear: &[(TextRun, Cut, bool)], texts: &[String], scale: f32) -> Worth {
         let mut worth = Worth::default();
         // The lengths of the wrong texts that passed.
         let mut lengths = Vec::new();
@@ -1917,105 +1645,6 @@ mod probe {
                 format!("lowest {low:.2}, lowest tenth {tenth:.2}, middle {middle:.2}")
             }
             _ => "none".into(),
-        }
-    }
-
-    /// Real drawing with DirectWrite, into memory: no window and no UI Automation.
-    #[cfg(test)]
-    mod tests {
-        use super::*;
-
-        const FONT: &str = "Segoe UI";
-
-        fn run(text: &str, font: &str, width: u32) -> TextRun {
-            let look = Look { font: Some(font.into()), points: Some(12.0), colour: Some([0; 3]), ..Look::default() };
-            TextRun::new(text, ScreenRect { left: 0, top: 0, width, height: 21 }, &look).unwrap()
-        }
-
-        /// The width the text has by itself.
-        fn natural(drawer: &Drawer, text: &str) -> u32 {
-            drawer.layout(&run(text, FONT, 1), 16.0).unwrap().widths[0].round() as u32
-        }
-
-        /// `drawn` as a picture in black on white, `down` pixels lower, with a line across `line`.
-        fn cut(drawn: &Coverage, down: usize, line: std::ops::Range<usize>) -> Cut {
-            let mut pixels = vec![[255; 3]; down * drawn.width];
-            pixels.extend(drawn.values.iter().map(|c| [((1.0 - c) * 255.0) as u8; 3]));
-            pixels.truncate(drawn.width * drawn.height);
-            pixels[line.start * drawn.width..line.end * drawn.width].fill([0; 3]);
-            Cut { width: drawn.width, height: drawn.height, pixels }
-        }
-
-        fn draw(drawer: &Drawer, run: &TextRun) -> Drawn {
-            drawer.draw(run, 1.0).unwrap_or_else(|_| panic!("not drawn"))
-        }
-
-        #[test]
-        fn drawn_text_matches_itself_and_no_other() {
-            let drawer = Drawer::new().unwrap();
-            let width = natural(&drawer, "The quick brown fox");
-            let fox = draw(&drawer, &run("The quick brown fox", FONT, width));
-            // Letters, inside the rectangle: some of it is covered, and none of its edge rows.
-            let values = &fox.coverage.values;
-            let share = values.iter().sum::<f32>() / values.len() as f32;
-            assert!((0.05..0.4).contains(&share), "{share}");
-            assert!(values[..fox.coverage.width].iter().all(|c| *c < 0.05));
-
-            let look = |cut: &Cut| check(cut, [0; 3], &fox, false);
-            let verdict = look(&cut(&fox.coverage, 0, 0..0));
-            assert_eq!(verdict.fit.map(|f| f.shift), Some((0, 0)), "{verdict:?}");
-            assert_eq!(look(&cut(&fox.coverage, 1, 0..0)).fit.map(|f| f.shift), Some((0, 1)));
-            let other = draw(&drawer, &run("Accept all cookies", FONT, width));
-            let verdict = look(&cut(&other.coverage, 0, 0..0));
-            assert_eq!(verdict.fit, None, "{verdict:?}");
-        }
-
-        #[test]
-        fn letters_stand_on_the_baseline() {
-            let drawer = Drawer::new().unwrap();
-            // Flat feet, nothing below them.
-            let drawn = draw(&drawer, &run("HILTI", FONT, natural(&drawer, "HILTI")));
-            let Coverage { width, values, .. } = &drawn.coverage;
-            let row = |y: usize| values[y * width..][..*width].iter().sum::<f32>();
-            let baseline = drawn.baseline as usize;
-            assert!(row(baseline - 1) > 5.0 && row(baseline) < 1.0, "{} {}", row(baseline - 1), row(baseline));
-        }
-
-        #[test]
-        fn an_underline_is_found_where_the_picture_has_it() {
-            let drawer = Drawer::new().unwrap();
-            let link = draw(&drawer, &run("Privacy policy", FONT, natural(&drawer, "Privacy policy")));
-            let from = link.baseline as usize + 2;
-            let verdict = check(&cut(&link.coverage, 0, from..from + 1), [0; 3], &link, true);
-            assert_eq!(verdict.fit.and_then(|f| f.underline), Some((2, 1)), "{verdict:?}");
-            assert_eq!(check(&cut(&link.coverage, 0, 0..0), [0; 3], &link, true).fit, None);
-        }
-
-        #[test]
-        fn spread_text_reaches_its_width() {
-            let drawer = Drawer::new().unwrap();
-            let width = natural(&drawer, "Hamburg") * 110 / 100;
-            let drawn = draw(&drawer, &run("Hamburg", FONT, width));
-            assert!(drawn.spread > 0.5);
-            let Coverage { width, height, values } = &drawn.coverage;
-            let last = (0..*width).rev().find(|x| (0..*height).any(|y| values[y * width + x] > 0.5));
-            assert!(last.unwrap() + 5 >= *width, "{last:?} of {width}");
-        }
-
-        #[test]
-        fn a_font_not_installed_is_not_drawn() {
-            let drawer = Drawer::new().unwrap();
-            let run = run("Top stories", "No Such Font 14.1", natural(&drawer, "Top stories"));
-            assert!(matches!(drawer.draw(&run, 1.0), Err(Skip::NotInstalled)));
-        }
-
-        #[test]
-        fn size_off_by_the_scale_is_drawn_larger() {
-            let drawer = Drawer::new().unwrap();
-            let mut run = run("Scaled", FONT, natural(&drawer, "Scaled") * 3 / 2);
-            run.rect.height = 32;
-            assert!(matches!(drawer.draw(&run, 1.0), Err(Skip::Width)));
-            assert_eq!(drawer.draw(&run, 1.5).map_or(0.0, |d| d.size_px), 24.0);
         }
     }
 }
