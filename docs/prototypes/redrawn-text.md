@@ -258,7 +258,7 @@ Not tried: Chrome, Edge, zoom under 10x, a film in the view.
 
 ## The text layer (14.3, 2026-12-28, ADR 0062, 0067)
 
-**The limit is not safely met.** ADR 0062 says to stop over 3 ms in all, the filter included. Smooth edges with fringe removal at 2x, the view moving:
+**At 4K the limit is not safely met**; at 2560x1440, where ADR 0069 now judges it, it is (last part). ADR 0062 says to stop over 3 ms in all, the filter included. Smooth edges with fringe removal at 2x, the view moving:
 
 | Shader | 100 runs over 92.6% of the view | 100 runs over 3.9% of the view |
 |---|---|---|
@@ -308,3 +308,38 @@ Switched off, against the build before it (`bench_modes_4k`, builds run in turn,
 Looked at, at 10x: Segoe UI, underlined Arial, and bold light on dark with a Chinese letter, drawn from the font over a picture DirectWrite made at 1x. Stems are even and in one solid colour, the letters lie where the enlarged ones do, and Inverted inverts them. Right outside a run's rectangle a faint trace of the enlarged letters can show, up to about one screen pixel wide, where a letter reaches the rectangle's edge: the filter mixes neighbouring pixels there.
 
 Not tried: another graphics card, text read from a real window, any of this in the running app.
+
+### At the monitor's own size (2026-12-28, ADR 0069)
+
+**Inside the limit.** ADR 0069 judges the 3 ms at 2560x1440, the main monitor's size; the 4K rows above stop nothing any more. The same bench and picture with `CV_BENCH_SIZE=2560x1440`, now in all eight combinations. Median of 5 runs, the highest in brackets, ms per frame. The slowest frame of all with text: 1.34 ms.
+
+| Mode | Zoom | Covered | No text | Text, view still | Text, view moving |
+|---|---|---|---|---|---|
+| Bilinear | 10x | 92.2% | 0.65 (0.88) | 0.11 (0.40) | 0.27 (0.28) |
+| Bicubic | 10x | 92.2% | 0.21 (0.21) | 0.11 (0.11) | 0.26 (0.29) |
+| Sharp | 10x | 92.2% | 0.13 (0.13) | 0.10 (0.10) | 0.26 (0.27) |
+| Smooth edges | 10x | 92.2% | 0.99 (0.99) | 0.21 (0.21) | 0.27 (0.29) |
+| Bicubic, sharpened | 10x | 92.2% | 0.48 (0.48) | 0.14 (0.14) | 0.28 (0.29) |
+| Bicubic, no fringes | 10x | 92.2% | 0.38 (0.38) | 0.13 (0.13) | 0.26 (0.30) |
+| Bicubic, sharpened, no fringes | 10x | 92.2% | 0.84 (0.85) | 0.18 (0.18) | 0.24 (0.26) |
+| Smooth edges, no fringes | 10x | 92.2% | 1.20 (1.20) | 0.23 (0.23) | 0.29 (0.30) |
+| Bilinear | 2x | 92.4% | 0.14 (0.14) | 0.12 (0.12) | 0.24 (0.26) |
+| Bicubic | 2x | 92.4% | 0.20 (0.20) | 0.12 (0.12) | 0.24 (0.27) |
+| Sharp | 2x | 92.4% | 0.15 (0.15) | 0.12 (0.12) | 0.25 (0.28) |
+| Smooth edges | 2x | 92.4% | 1.11 (1.12) | 0.23 (0.23) | 0.28 (0.28) |
+| Bicubic, sharpened | 2x | 92.4% | 0.48 (0.49) | 0.15 (0.15) | 0.25 (0.26) |
+| Bicubic, no fringes | 2x | 92.4% | 0.39 (0.39) | 0.14 (0.14) | 0.25 (0.26) |
+| Bicubic, sharpened, no fringes | 2x | 92.4% | 0.86 (0.86) | 0.19 (0.19) | 0.26 (0.28) |
+| Smooth edges, no fringes | 2x | 92.4% | 1.31 (1.32) | 0.25 (0.25) | 0.31 (0.32) |
+| Bilinear | 2x | 8.7% | 0.14 (0.14) | 0.16 (0.16) | 0.26 (0.27) |
+| Bicubic | 2x | 8.7% | 0.20 (0.21) | 0.20 (0.20) | 0.26 (0.28) |
+| Sharp | 2x | 8.7% | 0.15 (0.15) | 0.17 (0.17) | 0.24 (0.26) |
+| Smooth edges | 2x | 8.7% | 1.12 (1.12) | 1.11 (1.11) | 1.13 (1.14) |
+| Bicubic, sharpened | 2x | 8.7% | 0.49 (0.49) | 0.47 (0.47) | 0.50 (0.50) |
+| Bicubic, no fringes | 2x | 8.7% | 0.39 (0.39) | 0.38 (0.38) | 0.40 (0.40) |
+| Bicubic, sharpened, no fringes | 2x | 8.7% | 0.86 (0.87) | 0.83 (0.83) | 0.85 (0.86) |
+| Smooth edges, no fringes | 2x | 8.7% | 1.31 (1.31) | 1.30 (1.30) | 1.33 (1.34) |
+
+- The first row of each run (Bilinear, 10x, no text) is high because the graphics card is still waking up.
+- A new scene: 0.4 to 0.6 ms for the render thread. Comparing 100 runs with a new frame: up to 0.25 ms.
+- **Switched off**, five runs in turn with the build before 14.3, medians, averaged over 3 pictures and 2 zooms: Smooth edges 0.796 before and 0.803 now, with fringes removed 1.008 and 1.021, Bicubic with fringes removed 0.369 and 0.385 (the largest difference), Sharp 0.121 and 0.130, Bicubic sharpened 0.470 and 0.477, with both 0.856 and 0.856. Plain Bilinear and Bicubic jumped by more than the difference between the builds.
