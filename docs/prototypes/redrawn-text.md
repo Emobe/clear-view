@@ -343,3 +343,26 @@ Not tried: another graphics card, text read from a real window, any of this in t
 - The first row of each run (Bilinear, 10x, no text) is high, probably because the graphics card is still waking up (not checked).
 - A new scene: 0.4 to 0.6 ms for the render thread. Comparing 100 runs with a new frame: up to 0.25 ms.
 - **Switched off**, five runs in turn with the build before 14.3, medians, averaged over 3 pictures and 2 zooms: Smooth edges 0.796 before and 0.803 now, with fringes removed 1.008 and 1.021, Bicubic with fringes removed 0.369 and 0.385 (the largest difference), Sharp 0.121 and 0.130, Bicubic sharpened 0.470 and 0.477, with both 0.856 and 0.856. Plain Bilinear and Bicubic jumped by more than the difference between the builds.
+
+## The text thread (14.4, 2026-12-28)
+
+`text_events` runs the app's own text thread on one window, with that window's picture instead of the captured screen and a view that stands still. Release build, hidden desktop, new browser profiles, 10x unless said. **The app itself was not run**, so the overlay, the shader and the thread have not been seen working together.
+
+| Page | Texts in and around the view that match | First read | Later reads |
+|---|---|---|---|
+| Wikipedia, "Screen magnifier", Brave | 17 of 18, further down 13 of 13 | 333 ms | 119 to 240 ms |
+| The same at 2x | 107 of 116 | 963 ms | 664 to 890 ms |
+| GitHub, microsoft/terminal, Brave | 8 of 10 | 197 to 232 ms | 122 to 240 ms |
+| Wikipedia, Edge | 15 of 15, further down 17 of 18 | 292 ms | 125 ms |
+| GitHub, Edge | 9 of 10 | 325 ms | 123 ms |
+| Light text on black, four fonts, page zoom 100, 150 and 200%, Brave | 8 of 8 each | | |
+| The page with password fields, Brave and Edge | 13 of 13 and 9 of 9; the 4 password fields in reach were dropped | 158 and 83 ms | |
+
+- The view's own text comes before the margin's: at 2x the first letters were there after 1.7 s, 65 texts, and the rest half a second later. Those times hold a page that was still loading.
+- With the tracked point in a password field nothing is read at all, as ADR 0066 says.
+- **Beside something that never stops moving** (a box that slides for ever): 7 reads in 20 s, 1.1, 1.0, 2.0, 4.1, 4.0 and 4.0 s apart, 48 to 133 ms each. So about 15 a minute once it has settled. The text beside it stayed all the time.
+- When the view goes the scene goes with it, and the thread stops in 20 to 33 ms.
+- **The browser's own zoom** gave nothing before ADR 0070.
+- **Long lines in an odd letter size are refused.** Wikipedia's banner reports 12.5 points; its lines are 0.13 to 0.16 px wider per character than drawn, and over 90 to 148 characters the letters drift away from the picture's (score 0.43 to 0.45, limit 0.70). The rounding to half a point is the likely cause, not proven. Drawing at the size the width asks for, when it is within that rounding, might bring them back; it would need the wrong-text test again.
+
+Not tried: Chrome (not installed), a monitor at another scale than 100% (Brave's own switch was used), a page being typed in, a slower computer.

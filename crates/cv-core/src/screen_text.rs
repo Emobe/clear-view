@@ -163,6 +163,31 @@ pub fn width_fit(drawn: [f32; 2], rect_width: u32, scale: f32) -> WidthFit {
     }
 }
 
+/// The zoom levels of the browsers' menus, in percent; 33 and 67 stand for a third and two thirds.
+const PAGE_ZOOMS: [f32; 17] = [
+    25.0, 100.0 / 3.0, 50.0, 200.0 / 3.0, 75.0, 80.0, 90.0, 100.0, 110.0, 125.0, 150.0, 175.0, 200.0, 250.0, 300.0,
+    400.0, 500.0,
+];
+/// How far a text's width may be from one of them, or from the other texts'.
+const PAGE_ZOOM_OFF: f32 = 0.04;
+/// The least characters of a run whose width tells the page's zoom. Wrong words of this length never
+/// passed the check (ADR 0065), and rounding counts for little in them.
+pub const PAGE_ZOOM_CHARS: usize = 8;
+/// How many runs are asked, the longest first.
+pub const PAGE_ZOOM_RUNS: usize = 9;
+
+/// The scale to give [`width_fit`] for a page (ADR 0070): the display scale times the browser's own
+/// zoom, which it leaves out of the letter sizes it reports. One for the whole page, from `ratios`:
+/// how much wider than drawn at the reported size its longer runs are. `None` when they do not say.
+pub fn page_scale(ratios: &mut [f32], display: f32) -> Option<f32> {
+    ratios.sort_by(f32::total_cmp);
+    let middle = *ratios.get(ratios.len() / 2)?;
+    let off = |a: f32, b: f32| (a / b - 1.0).abs();
+    let alike = ratios.iter().filter(|r| off(**r, middle) <= PAGE_ZOOM_OFF).count();
+    let nearest = PAGE_ZOOMS.iter().map(|z| z / 100.0 * display).min_by(|a, b| off(middle, *a).total_cmp(&off(middle, *b)))?;
+    (alike * 2 > ratios.len() && off(middle, nearest) <= PAGE_ZOOM_OFF).then_some(nearest)
+}
+
 /// The row a run's letters stand on, from its rectangle's top (ADR 0068): the font's ascent and
 /// descent, given for a size of 1, in whole pixels in the middle of the rectangle.
 pub fn baseline(rect_height: u32, ascent: f32, descent: f32, size_px: f32) -> i32 {
@@ -516,6 +541,24 @@ mod tests {
         }
         // No whole size gives 9.5 pt: 12 px is 9 pt, 13 px is 10 pt.
         assert!((size_px(9.5) - 12.667).abs() < 0.001);
+    }
+
+    #[test]
+    fn a_pages_zoom_is_told_from_its_longer_texts() {
+        // Each of the browsers' levels, with the display at 100% and 150%.
+        for zoom in PAGE_ZOOMS {
+            for display in [1.0, 1.5] {
+                let scale = zoom / 100.0 * display;
+                assert_eq!(page_scale(&mut [scale * 1.01, scale * 0.985, scale], display), Some(scale));
+            }
+        }
+        // One text of another width does not count, half of them do.
+        assert_eq!(page_scale(&mut [1.5, 1.51, 0.7], 1.0), Some(1.5));
+        assert_eq!(page_scale(&mut [1.5, 1.5, 0.7, 2.6], 1.0), None);
+        // Between two levels, or nothing to go by.
+        assert_eq!(page_scale(&mut [1.36], 1.0), None);
+        assert_eq!(page_scale(&mut [f32::NAN], 1.0), None);
+        assert_eq!(page_scale(&mut [], 1.0), None);
     }
 
     #[test]

@@ -14,7 +14,10 @@ use std::{
 use cv_core::{
     Frame, FrameState, OutputInfo, ScreenRect,
     read_again::{Gave, ReadAgain, STILL, Why},
-    screen_text::{CheckedRun, TextRun, TextScene, TextShare, TextView, has_changed, keep_runs, same_pixels, same_runs},
+    screen_text::{
+        CheckedRun, PAGE_ZOOM_CHARS, PAGE_ZOOM_RUNS, TextRun, TextScene, TextShare, TextView, has_changed, keep_runs,
+        page_scale, same_pixels, same_runs,
+    },
     text_check::{Cut, Drawn, check},
     text_walk::with_margin,
 };
@@ -29,11 +32,16 @@ const POLL: Duration = Duration::from_millis(30);
 
 /// Draws runs at 1x for the check and at the zoomed size for the scene.
 pub(super) trait Draws {
+    fn width_ratio(&self, run: &TextRun) -> Option<f32>;
     fn draw(&self, run: &TextRun, scale: f32) -> Result<Drawn, NotDrawn>;
     fn place(&mut self, runs: &[CheckedRun], scale: f32) -> Placed;
 }
 
 impl Draws for TextDrawer {
+    fn width_ratio(&self, run: &TextRun) -> Option<f32> {
+        TextDrawer::width_ratio(self, run)
+    }
+
     fn draw(&self, run: &TextRun, scale: f32) -> Result<Drawn, NotDrawn> {
         TextDrawer::draw(self, run, scale)
     }
@@ -92,6 +100,8 @@ struct Since {
     /// The frame and the caret of when it began.
     read: Option<(Arc<Frame>, Option<ScreenRect>)>,
     texts: Texts,
+    /// The display scale times the page's own zoom, as last told by its longer texts.
+    page: Option<f32>,
     /// The magnification, and since when it is that.
     scale: (f32, Instant),
     /// The one the last scene's masks were made for; `None` when there is no scene.
@@ -198,6 +208,7 @@ impl<R: Reads, D: Draws, C: Fn() -> Instant> Worker<R, D, C> {
                 changed: false,
                 read: None,
                 texts: Texts::default(),
+                page: None,
                 scale: (view.scale, now),
                 masks: None,
             });
@@ -210,6 +221,7 @@ impl<R: Reads, D: Draws, C: Fn() -> Instant> Worker<R, D, C> {
         if since.output != view.output {
             since.output = view.output.clone();
             (since.frame, since.read, since.texts, since.masks) = (None, None, Texts::default(), None);
+            since.page = None;
             self.shared.share.set_scene(None);
         }
 
@@ -261,7 +273,8 @@ impl<R: Reads, D: Draws, C: Fn() -> Instant> Worker<R, D, C> {
         let go_on = || shared.is_wanted(view.epoch);
         let report = reads.read(view, &go_on, &mut |part| {
             let Some(frame) = shared.frame_of(&view.output).filter(|_| go_on()) else { return };
-            reading.check(&part, frame, &view.output, draws);
+            since.page = scale_of(&part, draws).or(since.page);
+            reading.check(&part, since.page.unwrap_or(part.scale), frame, &view.output, draws);
             since.texts = Texts {
                 runs: reading.earlier.iter().chain(&reading.fresh).cloned().collect(),
                 frame: reading.frame.clone(),
@@ -313,10 +326,21 @@ fn publish(since: &mut Since, epoch: u64, shared: &Shared, draws: &mut impl Draw
     shared.share.set_scene(Some(Arc::new(TextScene { id: *id, epoch, output: since.output.idx, scale, runs, masks, frame })));
 }
 
+/// The scale of the page a part's texts are on, from the longest of them.
+fn scale_of(part: &Part, draws: &impl Draws) -> Option<f32> {
+    let mut runs: Vec<(usize, &TextRun)> =
+        part.pieces.iter().filter_map(|p| p.run.as_ref().ok()).map(|r| (r.text.trim().chars().count(), r)).collect();
+    runs.retain(|(chars, _)| *chars >= PAGE_ZOOM_CHARS);
+    runs.sort_by_key(|(chars, _)| std::cmp::Reverse(*chars));
+    let mut ratios: Vec<f32> =
+        runs.iter().filter_map(|(_, run)| draws.width_ratio(run)).take(PAGE_ZOOM_RUNS).collect();
+    page_scale(&mut ratios, part.scale)
+}
+
 impl Reading {
-    /// Checks a part's texts against `frame`, the newest there is after they were read, and drops what
-    /// it has already that no longer holds in it.
-    fn check(&mut self, part: &Part, frame: Arc<Frame>, output: &OutputInfo, draws: &impl Draws) {
+    /// Checks a part's texts, on a page at `scale`, against `frame`, the newest there is after they were
+    /// read, and drops what it has already that no longer holds in it.
+    fn check(&mut self, part: &Part, scale: f32, frame: Arc<Frame>, output: &OutputInfo, draws: &impl Draws) {
         let began = Instant::now();
         let given: Vec<ScreenRect> = part.pieces.iter().map(|p| p.rect).collect();
         let last = self.frame.take();
@@ -358,7 +382,7 @@ impl Reading {
                 self.counts.left_out += 1;
                 continue;
             };
-            let Ok(drawn) = draws.draw(run, part.scale) else {
+            let Ok(drawn) = draws.draw(run, scale) else {
                 self.counts.not_drawn += 1;
                 continue;
             };
@@ -480,8 +504,12 @@ mod tests {
     }
 
     fn run_at(rect: ScreenRect) -> Piece {
+        text_at(rect, "made up text")
+    }
+
+    fn text_at(rect: ScreenRect, text: &str) -> Piece {
         let look = Look { font: Some("Made".into()), points: Some(9.0), colour: Some(INK), ..Look::default() };
-        Piece { rect, run: TextRun::new("made up", rect, &look).map_err(Left::No) }
+        Piece { rect, run: TextRun::new(text, rect, &look).map_err(Left::No) }
     }
 
     /// What one read gives, part by part. Each part first does something, as the world goes on
@@ -496,6 +524,9 @@ mod tests {
         answers: RefCell<VecDeque<Answer>>,
         reads: Cell<usize>,
         drawn: Cell<usize>,
+        /// How much wider the page's texts are than drawn, and the scales they were drawn with.
+        ratio: Cell<f32>,
+        scales: RefCell<Vec<f32>>,
         left_alone: Cell<bool>,
     }
 
@@ -556,7 +587,12 @@ mod tests {
     struct Pen(Rc<World>);
 
     impl Draws for Pen {
-        fn draw(&self, run: &TextRun, _: f32) -> Result<Drawn, NotDrawn> {
+        fn width_ratio(&self, _: &TextRun) -> Option<f32> {
+            Some(self.0.ratio.get())
+        }
+
+        fn draw(&self, run: &TextRun, scale: f32) -> Result<Drawn, NotDrawn> {
+            self.0.scales.borrow_mut().push(scale);
             self.0.drawn.set(self.0.drawn.get() + 1);
             let (width, height) = (run.rect.width as usize, run.rect.height as usize);
             let ink = |i| if has_ink(i % width, i / width) { 1.0 } else { 0.0 };
@@ -588,6 +624,8 @@ mod tests {
             answers: RefCell::default(),
             reads: Cell::new(0),
             drawn: Cell::new(0),
+            ratio: Cell::new(1.0),
+            scales: RefCell::default(),
             left_alone: Cell::new(false),
         });
         world.show(frame);
@@ -796,6 +834,22 @@ mod tests {
         world.left_alone.set(false);
         go(&world, &mut worker, 60);
         assert_eq!((world.reads.get(), world.shown()), (1, Some(vec![HERE])));
+    }
+
+    #[test]
+    fn a_pages_own_zoom_is_told_from_long_texts_and_kept_for_short_ones() {
+        let (world, mut worker) = rig(picture(&[HERE]));
+        world.ratio.set(1.49);
+        world.answer(vec![text_at(HERE, "short")]);
+        go(&world, &mut worker, 240);
+        world.answer(vec![run_at(HERE), text_at(THERE, "short")]);
+        world.show(picture(&[HERE, THERE]));
+        go(&world, &mut worker, 600);
+        world.view(|v| v.view.left += 80);
+        world.answer(vec![text_at(THERE, "other")]);
+        go(&world, &mut worker, 600);
+        // Too short to tell; the page's; kept.
+        assert_eq!(*world.scales.borrow(), [1.0, 1.5, 1.5, 1.5]);
     }
 
     #[test]

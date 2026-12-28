@@ -151,6 +151,14 @@ impl TextDrawer {
         Ok(Drawn { coverage: coverage.map_err(|_| NotDrawn::Failed)?, baseline, size_px, spread })
     }
 
+    /// How much wider the run's rectangle is than the run drawn at its reported size; `None` when its
+    /// font is not installed. For [`page_scale`](cv_core::screen_text::page_scale).
+    pub fn width_ratio(&self, run: &TextRun) -> Option<f32> {
+        self.font(&run.font, DWRITE_FONT_WEIGHT(run.weight.into()), run.italic)?;
+        let width = self.layout(run, run.size_px).ok()?.widths[0];
+        (width > 0.0).then(|| run.rect.width as f32 / width)
+    }
+
     /// The font's ascent and descent for a size of 1; `None` when it is not installed.
     fn font(&self, family: &str, weight: DWRITE_FONT_WEIGHT, italic: bool) -> Option<(f32, f32)> {
         let (mut index, mut exists) = (0, BOOL(0));

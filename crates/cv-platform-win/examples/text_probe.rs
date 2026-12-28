@@ -48,6 +48,10 @@ fn main() {}
 #[path = "common/text_worth.rs"]
 mod text_worth;
 
+#[cfg(windows)]
+#[path = "common/window_picture.rs"]
+mod window_picture;
+
 /// Calls with their failures sorted, and cached properties, as in the hover thread's read.rs.
 #[cfg(windows)]
 mod uia {
@@ -124,7 +128,6 @@ mod uia {
 mod probe {
     use std::{
         collections::BTreeMap,
-        ffi::c_void,
         sync::atomic::Ordering::Relaxed,
         time::{Duration, Instant},
     };
@@ -142,13 +145,8 @@ mod probe {
     use cv_platform_win::text::{NotDrawn, TextDrawer};
     use windows::{
         Win32::{
-            Foundation::{HWND, LPARAM, POINT, RECT},
-            Graphics::Gdi::{
-                BITMAPINFO, BITMAPINFOHEADER, CreateCompatibleDC, CreateDIBSection, DIB_RGB_COLORS, DeleteDC,
-                DeleteObject, GdiFlush, GetMonitorInfoW, HBITMAP, HDC, MONITOR_DEFAULTTONEAREST, MONITORINFO,
-                MonitorFromWindow, SelectObject,
-            },
-            Storage::Xps::{PRINT_WINDOW_FLAGS, PrintWindow},
+            Foundation::{HWND, POINT},
+            Graphics::Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow},
             System::{
                 Com::{CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, SAFEARRAY},
                 Ole::{SafeArrayDestroy, SafeArrayGetElement, SafeArrayGetLBound, SafeArrayGetUBound},
@@ -166,18 +164,18 @@ mod probe {
                     UIA_PROPERTY_ID, UIA_RuntimeIdPropertyId, UIA_ScrollPatternId, UIA_ScrollPatternNoScroll, UIA_StrikethroughStyleAttributeId, UIA_TEXTATTRIBUTE_ID, UIA_TextControlTypeId, UIA_TextPatternId, UIA_UnderlineStyleAttributeId,
                 },
                 WindowsAndMessaging::{
-                    EnumWindows, GA_ROOT, GetAncestor, GetClassNameW, GetWindowRect, GetWindowTextW,
-                    GetWindowThreadProcessId, HWND_NOTOPMOST, HWND_TOPMOST, IsHungAppWindow, IsWindowVisible, SWP_NOACTIVATE, SWP_NOMOVE,
-                    SWP_NOSIZE, SetWindowPos, WindowFromPhysicalPoint,
+                    GA_ROOT, GetAncestor, GetClassNameW, HWND_NOTOPMOST, HWND_TOPMOST, IsHungAppWindow,
+                    WindowFromPhysicalPoint,
                 },
             },
         },
-        core::{BOOL, IUnknown, Interface, Result},
+        core::{IUnknown, Interface, Result},
     };
 
     use crate::{
         text_worth::{ALIKE_MAX, alike, leaks, median},
         uia::{Failed, UIA_TIMEOUT_MS, cached_password, runtime_id, timed, timed_opt},
+        window_picture::{picture_of, pid_of, place, rect_of, whole, window_of, windows},
     };
 
     /// ADR 0064: a 10x view that takes longer than this stops the phase.
@@ -189,8 +187,6 @@ mod probe {
     const NOTHING_NEW_MAX: usize = 10;
     /// The longest text asked for.
     const TEXT_MAX: i32 = 2000;
-    /// Draws DirectComposition content too. Not in Microsoft's page for `PrintWindow`.
-    const PW_RENDERFULLCONTENT: PRINT_WINDOW_FLAGS = PRINT_WINDOW_FLAGS(2);
     /// How long a window may take to have a text element.
     const READY_MAX: Duration = Duration::from_secs(10);
     /// Where the views' middles are, in parts of the window.
@@ -268,10 +264,7 @@ mod probe {
             eprintln!("[probe] --title <part of the window's title> or --pid is needed, or --list");
             return;
         }
-        let wanted = |w: &HWND| title_of(*w).contains(title) && options.pid.is_none_or(|pid| pid_of(*w) == pid);
-        // The largest: a program may have small helper windows too.
-        let area = |w: &HWND| rect_of(*w).map_or(0, |r| u64::from(r.width) * u64::from(r.height));
-        let Some(window) = windows().into_iter().filter(wanted).max_by_key(area) else {
+        let Some(window) = window_of(title, options.pid) else {
             println!("no such window on this desktop");
             return;
         };
@@ -298,51 +291,12 @@ mod probe {
         }
     }
 
-    fn place(window: HWND, after: HWND) {
-        let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE;
-        if let Err(e) = unsafe { SetWindowPos(window, Some(after), 0, 0, 0, 0, flags) } {
-            eprintln!("[probe] could not bring the window to the front: {e}");
-        }
-    }
-
     // ── Windows ──────────────────────────────────────────────────────────────────
-
-    /// The visible top-level windows of this thread's desktop, front to back.
-    fn windows() -> Vec<HWND> {
-        unsafe extern "system" fn add(window: HWND, list: LPARAM) -> BOOL {
-            if unsafe { IsWindowVisible(window) }.as_bool() {
-                // SAFETY: `list` is the vector below, which outlives the enumeration.
-                unsafe { &mut *(list.0 as *mut Vec<HWND>) }.push(window);
-            }
-            true.into()
-        }
-        let mut found: Vec<HWND> = Vec::new();
-        let _ = unsafe { EnumWindows(Some(add), LPARAM(&raw mut found as isize)) };
-        found
-    }
-
-    fn title_of(window: HWND) -> String {
-        let mut buffer = [0u16; 512];
-        let length = unsafe { GetWindowTextW(window, &mut buffer) };
-        String::from_utf16_lossy(&buffer[..length.max(0) as usize])
-    }
 
     fn class_of(window: HWND) -> String {
         let mut buffer = [0u16; 128];
         let length = unsafe { GetClassNameW(window, &mut buffer) };
         String::from_utf16_lossy(&buffer[..length.max(0) as usize])
-    }
-
-    fn pid_of(window: HWND) -> u32 {
-        let mut pid = 0;
-        unsafe { GetWindowThreadProcessId(window, Some(&mut pid)) };
-        pid
-    }
-
-    fn rect_of(window: HWND) -> Option<ScreenRect> {
-        let mut r = RECT::default();
-        unsafe { GetWindowRect(window, &mut r) }.ok()?;
-        whole(&r)
     }
 
     fn list() {
@@ -930,15 +884,6 @@ mod probe {
         whole(&unsafe { element.CachedBoundingRectangle() }.ok()?)
     }
 
-    fn whole(r: &RECT) -> Option<ScreenRect> {
-        (r.right > r.left && r.bottom > r.top).then(|| ScreenRect {
-            left: r.left,
-            top: r.top,
-            width: (r.right - r.left) as u32,
-            height: (r.bottom - r.top) as u32,
-        })
-    }
-
     /// The next `unit` after `at`, not past `within`'s end. Its start is `at`'s end, so nothing
     /// between two units is lost; `None` at the end.
     fn next(
@@ -1087,61 +1032,6 @@ mod probe {
 
     // ── Pictures ─────────────────────────────────────────────────────────────────
 
-    /// A picture in memory, 32 bits a pixel, that GDI can draw into.
-    struct Dib {
-        dc: HDC,
-        bitmap: HBITMAP,
-        bits: *mut u8,
-        width: usize,
-        height: usize,
-    }
-
-    impl Dib {
-        fn new(width: usize, height: usize) -> Result<Self> {
-            let info = BITMAPINFO {
-                bmiHeader: BITMAPINFOHEADER {
-                    biSize: size_of::<BITMAPINFOHEADER>() as u32,
-                    biWidth: width as i32,
-                    // Negative: the top row first.
-                    biHeight: -(height as i32),
-                    biPlanes: 1,
-                    biBitCount: 32,
-                    ..Default::default()
-                },
-                ..Default::default()
-            };
-            let mut bits: *mut c_void = std::ptr::null_mut();
-            unsafe {
-                let dc = CreateCompatibleDC(None);
-                let bitmap = match CreateDIBSection(Some(dc), &info, DIB_RGB_COLORS, &mut bits, None, 0) {
-                    Ok(bitmap) => bitmap,
-                    Err(e) => {
-                        let _ = DeleteDC(dc);
-                        return Err(e);
-                    }
-                };
-                SelectObject(dc, bitmap.into());
-                Ok(Self { dc, bitmap, bits: bits.cast(), width, height })
-            }
-        }
-
-        /// Blue, green, red and one unused byte for each pixel.
-        fn pixels(&self) -> &[[u8; 4]] {
-            let _ = unsafe { GdiFlush() };
-            // SAFETY: the section is `width * height` pixels of 4 bytes and lives as long as `self`.
-            unsafe { std::slice::from_raw_parts(self.bits.cast(), self.width * self.height) }
-        }
-    }
-
-    impl Drop for Dib {
-        fn drop(&mut self) {
-            unsafe {
-                let _ = DeleteDC(self.dc);
-                let _ = DeleteObject(self.bitmap.into());
-            }
-        }
-    }
-
     /// The window's picture, as if it were a monitor's.
     struct Picture {
         frame: Frame,
@@ -1151,17 +1041,9 @@ mod probe {
     impl Picture {
         /// `None` when it can't be made, or comes back in one colour.
         fn of(window: HWND) -> Option<Self> {
-            let rect = rect_of(window)?;
-            let dib = Dib::new(rect.width as usize, rect.height as usize).ok()?;
-            if !unsafe { PrintWindow(window, dib.dc, PW_RENDERFULLCONTENT) }.as_bool() {
-                return None;
-            }
-            let pixels = dib.pixels();
-            let first = pixels[pixels.len() / 2];
-            let blank = pixels.iter().filter(|p| **p != first).count() < pixels.len() / 1000;
-            let ScreenRect { left, top, width, height } = rect;
-            (!blank).then(|| Self {
-                frame: Frame { width, height, data: pixels.as_flattened().to_vec(), output: 0 },
+            let (ScreenRect { left, top, width, height }, data) = picture_of(window)?;
+            Some(Self {
+                frame: Frame { width, height, data, output: 0 },
                 place: OutputInfo { idx: 0, left, top, width, height },
             })
         }
