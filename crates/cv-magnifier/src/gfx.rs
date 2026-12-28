@@ -755,7 +755,15 @@ mod tests {
         assert_eq!(value, cv_core::POINTER_OUTLINE_MAX);
     }
 
-    /// GPU cost of each interpolation mode at 3840x2160 (roadmap 1.9). Needs a GPU, so it is
+    /// The size the two mode benches draw at: 3840x2160, or `CV_BENCH_SIZE`, such as `2560x1440`
+    /// (ADR 0069 judges redrawn text at the monitor's own size).
+    fn bench_size() -> (u32, u32) {
+        let Ok(size) = std::env::var("CV_BENCH_SIZE") else { return (3840, 2160) };
+        let sides = size.split_once('x').and_then(|(w, h)| Some((w.parse().ok()?, h.parse().ok()?)));
+        sides.unwrap_or_else(|| panic!("CV_BENCH_SIZE is not like 2560x1440: {size}"))
+    }
+
+    /// GPU cost of each interpolation mode at 3840x2160, or at `CV_BENCH_SIZE` (roadmap 1.9). Needs a GPU, so it is
     /// ignored by `cargo test`. Run with
     /// `cargo test --release -p cv-magnifier bench_modes_4k -- --ignored --nocapture`.
     ///
@@ -765,19 +773,18 @@ mod tests {
     #[test]
     #[ignore]
     fn bench_modes_4k() {
-        const W: u32 = 3840;
-        const H: u32 = 2160;
+        let (w, h) = bench_size();
         const FRAMES: u32 = 300;
 
         let Some((device, queue, adapter_name)) = pollster::block_on(headless_device()) else {
             println!("no DX12 adapter; skipped");
             return;
         };
-        println!("adapter: {adapter_name}");
+        println!("adapter: {adapter_name}, {w}x{h}");
 
         let format = wgpu::TextureFormat::Bgra8Unorm;
         let (pipeline, bgl) = WgpuState::make_pipeline(&device, SHADER, format);
-        let (frame_tex, frame_view) = WgpuState::make_frame_texture(&device, W, H);
+        let (frame_tex, frame_view) = WgpuState::make_frame_texture(&device, w, h);
         let sampler = WgpuState::make_sampler(&device);
         let uniform_buf = WgpuState::make_uniform_buf(&device);
         let (_mask_tex, mask_view) = WgpuState::make_mask_texture(&device, 1, 1);
@@ -788,7 +795,7 @@ mod tests {
 
         let target = device.create_texture(&wgpu::TextureDescriptor {
             label:           Some("bench-target"),
-            size:            wgpu::Extent3d { width: W, height: H, depth_or_array_layers: 1 },
+            size:            wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
             mip_level_count: 1,
             sample_count:    1,
             dimension:       wgpu::TextureDimension::D2,
@@ -811,7 +818,7 @@ mod tests {
         let edge_threshold = cv_core::AppState::default().edge_threshold;
 
         println!("{:<8} {:>5} {:>20} {:>10}", "frame", "zoom", "mode", "ms/frame");
-        for (frame_name, pixels) in bench_frames(W, H) {
+        for (frame_name, pixels) in bench_frames(w, h) {
             queue.write_texture(
                 wgpu::TexelCopyTextureInfo {
                     texture:   &frame_tex,
@@ -820,8 +827,8 @@ mod tests {
                     aspect:    wgpu::TextureAspect::All,
                 },
                 &pixels,
-                wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(W * 4), rows_per_image: None },
-                wgpu::Extent3d { width: W, height: H, depth_or_array_layers: 1 },
+                wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(w * 4), rows_per_image: None },
+                wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
             );
             for zoom in [10.0f32, 20.0] {
                 let side = 1.0 / zoom;
@@ -1624,11 +1631,11 @@ mod tests {
         assert_eq!(Offscreen::rgb(&out, 25, 18), [15, 15, 255], "the background, inverted");
     }
 
-    /// A page of text in a view of 3840x2160 at `zoom`: 100 runs side by side in rows 20 pixels high,
+    /// A page of text in a view of a monitor of `w` by `h` at `zoom`: 100 runs side by side in rows 20 pixels high,
     /// a glyph 11 pixels high every 8 pixels, 60 different ones. They cover most of the view, or, when
     /// `sparse`, are 40 pixels wide each and spread over it.
-    fn bench_scene(zoom: u32, sparse: bool) -> (TextScene, [f32; 4]) {
-        let (width, height) = (3840 / zoom, 2160 / zoom);
+    fn bench_scene((w, h): (u32, u32), zoom: u32, sparse: bool) -> (TextScene, [f32; 4]) {
+        let (width, height) = (w / zoom, h / zoom);
         let rows = height / 20;
         let (across, pitch) = if sparse { (10, height / 10) } else { (100_u32.div_ceil(rows), 20) };
         let run_width = if sparse { 40 } else { width / across };
@@ -1656,7 +1663,7 @@ mod tests {
                 .collect(),
             underline: None,
         });
-        let frame = Arc::new(Frame { width: 3840, height: 2160, data: vec![255; 3840 * 2160 * 4], output: 0 });
+        let frame = Arc::new(Frame { width: w, height: h, data: vec![255; (w * h * 4) as usize], output: 0 });
         let scene = TextScene {
             id: 1,
             epoch: 1,
@@ -1669,7 +1676,8 @@ mod tests {
         (scene, [0.0, 0.0, width as f32, height as f32])
     }
 
-    /// What 100 runs cost at 3840x2160 (ADR 0062: over 3 ms in all is too much). Needs a GPU, so it is
+    /// What 100 runs cost at 3840x2160, or at `CV_BENCH_SIZE` (over 3 ms in all at 2560x1440 is too
+    /// much, ADR 0062 and 0069). Needs a GPU, so it is
     /// ignored by `cargo test`. Run with
     /// `cargo test --release -p cv-magnifier bench_text_4k -- --ignored --nocapture`, with the GPU idle.
     ///
@@ -1679,26 +1687,25 @@ mod tests {
     #[test]
     #[ignore]
     fn bench_text_4k() {
-        const W: u32 = 3840;
-        const H: u32 = 2160;
+        let (w, h) = bench_size();
         const FRAMES: u32 = 300;
 
         let Some((device, queue, adapter_name)) = pollster::block_on(headless_device()) else {
             println!("no DX12 adapter; skipped");
             return;
         };
-        println!("adapter: {adapter_name}");
+        println!("adapter: {adapter_name}, {w}x{h}");
         let wait = || device.poll(wgpu::PollType::wait_indefinitely()).expect("poll");
 
         let format = wgpu::TextureFormat::Bgra8Unorm;
         let (pipeline, bgl) = WgpuState::make_pipeline(&device, SHADER, format);
-        let (frame_tex, frame_view) = WgpuState::make_frame_texture(&device, W, H);
+        let (frame_tex, frame_view) = WgpuState::make_frame_texture(&device, w, h);
         // Diagonal stripes, the slowest picture of `bench_modes_4k`.
-        let (_, stripes) = bench_frames(W, H).remove(1);
+        let (_, stripes) = bench_frames(w, h).remove(1);
         queue.write_texture(
             frame_tex.as_image_copy(),
             &stripes,
-            wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(W * 4), rows_per_image: None },
+            wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(w * 4), rows_per_image: None },
             frame_tex.size(),
         );
         let sampler = WgpuState::make_sampler(&device);
@@ -1707,13 +1714,13 @@ mod tests {
         let start = Instant::now();
         let mut text = TextLayer::new(&device);
         println!("text layer pipeline: {:.1} ms", start.elapsed().as_secs_f64() * 1000.0);
-        let layer_view = text.resize(&device, (W, H)).expect("a new layer");
+        let layer_view = text.resize(&device, (w, h)).expect("a new layer");
         let bind_group = WgpuState::make_bind_group(
             &device, &bgl, &frame_view, &sampler, &uniform_buf, &mask_view, &layer_view,
         );
         let target = device.create_texture(&wgpu::TextureDescriptor {
             label:           Some("bench-target"),
-            size:            wgpu::Extent3d { width: W, height: H, depth_or_array_layers: 1 },
+            size:            wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
             mip_level_count: 1,
             sample_count:    1,
             dimension:       wgpu::TextureDimension::D2,
@@ -1724,7 +1731,7 @@ mod tests {
         let target_view = target.create_view(&Default::default());
 
         for (zoom, sparse) in [(10, false), (2, false), (2, true)] {
-            let (scene, view) = bench_scene(zoom, sparse);
+            let (scene, view) = bench_scene((w, h), zoom, sparse);
             let glyphs: usize = scene.runs.iter().map(|r| r.glyphs.len()).sum();
             let covered: u32 = scene.runs.iter().map(|r| r.rect.width * r.rect.height).sum();
             println!(
@@ -1743,7 +1750,7 @@ mod tests {
                 call.as_secs_f64() * 1000.0,
                 start.elapsed().as_secs_f64() * 1000.0
             );
-            let output = OutputInfo { idx: 0, left: 0, top: 0, width: W, height: H };
+            let output = OutputInfo { idx: 0, left: 0, top: 0, width: w, height: h };
             let again = Frame { data: scene.frame.data.clone(), ..*scene.frame };
             let start = Instant::now();
             for _ in 0..20 {
@@ -1751,13 +1758,21 @@ mod tests {
             }
             println!("  comparing the runs with a new frame: {:.2} ms", start.elapsed().as_secs_f64() * 1000.0 / 20.0);
 
-            let layer = LayerView { window: (W, H), view, shown: vec![true; scene.runs.len()] };
+            let layer = LayerView { window: (w, h), view, shown: vec![true; scene.runs.len()] };
             let edge_threshold = cv_core::AppState::default().edge_threshold;
-            let modes =
-                [("Bilinear", 0, 0.0, 0), ("Bicubic", 1, 0.0, 0), ("Bicubic both", 1, 1.0, 1), ("CleanEdge no fringes", 3, 0.0, 1)];
+            let modes = [
+                ("Bilinear", 0, 0.0, 0),
+                ("Bicubic", 1, 0.0, 0),
+                ("Sharp", 2, 0.0, 0),
+                ("CleanEdge", 3, 0.0, 0),
+                ("Bicubic sharpened", 1, 1.0, 0),
+                ("Bicubic no fringes", 1, 0.0, 1),
+                ("Bicubic both", 1, 1.0, 1),
+                ("CleanEdge no fringes", 3, 0.0, 1),
+            ];
             for (name, interp_mode, sharpen, defringe) in modes {
                 let ms = [(0, false), (1, false), (1, true)].map(|(text_layer, moving)| {
-                    let crop = [0.0, 0.0, view[2] / W as f32, view[3] / H as f32];
+                    let crop = [0.0, 0.0, view[2] / w as f32, view[3] / h as f32];
                     let uniforms = Uniforms { crop, interp_mode, sharpen, defringe, edge_threshold, text_layer, ..plain() };
                     queue.write_buffer(&uniform_buf, 0, &uniform_bytes(&uniforms));
                     let frame = || {
