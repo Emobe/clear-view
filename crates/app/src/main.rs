@@ -173,6 +173,8 @@ fn main() -> eframe::Result {
         outputs,
         desired_output.clone(),
         events.subscribe(),
+        // What it shares with the text thread (ADR 0067), which is roadmap 14.4: no text is redrawn yet.
+        Arc::default(),
     )));
 
     let mut caret = CaretGuard(Some(platform::spawn_caret_source(events.clone())));
