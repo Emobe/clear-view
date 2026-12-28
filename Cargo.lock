@@ -435,6 +435,7 @@ dependencies = [
  "cv-magnifier",
  "raw-window-handle",
  "windows",
+ "windows-core",
 ]
 
 [[package]]

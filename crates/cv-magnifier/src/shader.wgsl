@@ -1,8 +1,8 @@
-// Uniforms — 144 bytes (crop 16 bytes + color_mode 4 bytes + interp_mode 4 bytes + cursor 8 bytes
+// Uniforms — 160 bytes (crop 16 bytes + color_mode 4 bytes + interp_mode 4 bytes + cursor 8 bytes
 // + edge_threshold 4 bytes + pointer_kind 4 bytes + mask size 8 bytes + hotspot 8 bytes
 // + size 4 bytes + outline 4 bytes + fill colour 16 bytes + outline colour 16 bytes
 // + mark rect 16 bytes + mark colour 16 bytes + mark style 4 bytes + mark thickness 4 bytes
-// + sharpen 4 bytes + defringe 4 bytes).
+// + sharpen 4 bytes + defringe 4 bytes + text_layer 4 bytes + 12 bytes unused).
 // color_mode:     0=None, 1=Inverted, 2=Greyscale, 3=GreyscaleInverted
 // interp_mode:    0=Bilinear, 1=Bicubic (Catmull-Rom), 2=Sharp bilinear, 3=cleanEdge
 // cursor_x/y:     pointer position in output window pixels; 0xFFFFFFFF on both when the pointer
@@ -23,6 +23,7 @@
 // sharpen:        how much text edges are sharpened (ADR 0058), 0–1; 0 leaves the picture alone.
 //                 The magnifier sends more than 0 for interp_mode 0 and 1 only
 // defringe:       1=take the coloured edges of ClearType text out of every texel read (ADR 0059)
+// text_layer:     1=lay the redrawn text in layer_tex over the picture (ADR 0062)
 //
 // gfx.rs appends clean_edge.wgsl to this file before compiling, which defines sample_clean_edge.
 struct Uniforms {
@@ -50,12 +51,15 @@ struct Uniforms {
     mark_thickness: f32,
     sharpen:        f32,
     defringe:       u32,
+    text_layer:     u32,
 }
 
 @group(0) @binding(0) var<uniform> u:          Uniforms;
 @group(0) @binding(1) var          frame_tex:  texture_2d<f32>;
 @group(0) @binding(2) var          frame_samp: sampler;
 @group(0) @binding(3) var          mask_tex:   texture_2d<f32>;
+// As big as the window, premultiplied; a single pixel while `text_layer` is 0.
+@group(0) @binding(4) var          layer_tex:  texture_2d<f32>;
 
 const CURSOR_NONE:    u32 = 0xFFFFFFFFu;
 const POINTER_CIRCLE: u32 = 1u;
@@ -329,22 +333,31 @@ fn fs(in: VOut) -> @location(0) vec4<f32> {
     let texel = uv * dims;
     let scale = max(1.0 / max(fwidth(texel), vec2(1e-6)), vec2(1.0));
 
-    var col: vec4<f32>;
-    if u.interp_mode == 1u {
-        col = sample_bicubic(uv);
-    } else if u.interp_mode == 2u {
-        col = sample_sharp(texel, dims, scale);
-    } else if u.interp_mode == 3u {
-        col = sample_clean_edge(texel, dims);
-    } else if u.defringe != 0u {
-        col = sample_bilinear(texel);
-    } else {
-        col = textureSample(frame_tex, frame_samp, uv);
+    // Redrawn text covers the picture, and the colour filter works on both. Where it covers it
+    // altogether, the filter's work would be thrown away, so it is left out there.
+    var text = vec4(0.0);
+    if u.text_layer != 0u {
+        text = textureLoad(layer_tex, vec2<i32>(in.pos.xy), 0);
     }
-
-    if u.sharpen > 0.0 {
-        col = sharpen_edges(col, texel, min(scale.x, scale.y));
+    var col = vec4(0.0, 0.0, 0.0, 1.0);
+    if text.a < 1.0 {
+        if u.interp_mode == 1u {
+            col = sample_bicubic(uv);
+        } else if u.interp_mode == 2u {
+            col = sample_sharp(texel, dims, scale);
+        } else if u.interp_mode == 3u {
+            col = sample_clean_edge(texel, dims);
+        } else if u.defringe != 0u {
+            col = sample_bilinear(texel);
+        } else {
+            // Not textureSample, which needs uniform control flow. The frame has one mip level.
+            col = textureSampleLevel(frame_tex, frame_samp, uv, 0.0);
+        }
+        if u.sharpen > 0.0 {
+            col = sharpen_edges(col, texel, min(scale.x, scale.y));
+        }
     }
+    col = vec4(text.rgb + col.rgb * (1.0 - text.a), col.a);
 
     // Apply colour filter.
     var out_col: vec4<f32>;
