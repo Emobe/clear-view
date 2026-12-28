@@ -258,29 +258,52 @@ Not tried: Chrome, Edge, zoom under 10x, a film in the view.
 
 ## The text layer (14.3, 2026-12-28, ADR 0062, 0067)
 
-**Over the limit in one case:** Smooth edges with fringe removal at 2x takes 3.10 ms with moving text; ADR 0062 says to stop over 3 ms in all.
+**The limit is not safely met.** ADR 0062 says to stop over 3 ms in all, the filter included. Smooth edges with fringe removal at 2x, the view moving:
 
-RTX 3070, release build, offscreen, 3840x2160. ms per frame, CPU and GPU together, 300 frames each, the median of three runs. The picture is the diagonal stripes of `bench_modes_4k`, its slowest. The scene is made up: 100 runs over the whole view, 60 masks, 400 glyphs at 10x and 12000 at 2x. `cargo test --release -p cv-magnifier bench_text_4k -- --ignored --nocapture`.
+| Shader | 100 runs over 92.6% of the view | 100 runs over 3.9% of the view |
+|---|---|---|
+| First version | **3.10 to 3.15** (3 runs), then 3.07 to 3.62 (7 runs, 7 over 3) | 2.94 to 3.48 (7 runs, 3 over 3) |
+| Filter left out where text covers the picture | 0.58 to 0.68 (12 runs) | 2.91 to **3.45** (12 runs, 4 over 3; median 2.93) |
 
-| Mode | Zoom | No text | Text, view still | Text, view moving |
-|---|---|---|---|---|
-| Bilinear | 10x | 0.31 | 0.36 | 0.45 |
-| Bicubic | 10x | 0.41 | 0.46 | 0.56 |
-| Bicubic, sharpened, no fringes | 10x | 1.91 | 1.92 | 2.03 |
-| Smooth edges, no fringes | 10x | 2.70 | 2.71 | 2.84 |
-| Bilinear | 2x | 0.34 | 0.41 | 0.54 |
-| Bicubic | 2x | 0.45 | 0.50 | 0.63 |
-| Bicubic, sharpened, no fringes | 2x | 1.95 | 1.96 | 2.10 |
-| Smooth edges, no fringes | 2x | 2.92 | 2.99 | **3.10** |
+- The shader now reads the layer first and leaves the filter out for the pixels that text covers altogether. That helps by as much as text covers, so little text costs what no text costs: 2.89 to 3.42 ms in the same 12 runs, median 2.92, 3 over 3. What is left is the filter.
+- The 12 runs are two series. In the first (7 runs, in turn with the first version) the sparse scene gave 3.37, 2.93, 3.12, 3.45, 3.19, 2.98 and 2.93 ms, median 3.12. In the second (5 runs, the graphics card's clock logged, about 1900 MHz and hardly ever held back) 2.91 to 2.94 ms. The first series had slow stretches, about 15% slower, in both shaders, with and without text. Why was not found; the clock was not logged then.
 
-- The three runs of the last row gave 3.10, 3.10 and 3.15 ms. Without text it took 2.92, 2.92 and 3.06 ms, so nearly all of it is the filter; the text is about 0.2 ms at 2x and 0.15 ms at 10x. On a flat picture the same row was 2.66 ms (one run).
-- Once for a new scene, on the render thread: 0.4 ms at 10x, 0.6 ms at 2x. The first scene also compiles the layer's pipeline, 5 to 6 ms. Comparing 100 runs with a new frame: 0.02 ms at 10x, 0.5 ms at 2x, where they cover the whole monitor. These are not in the table.
+RTX 3070, release build, offscreen, 3840x2160. ms per frame, CPU and GPU together, 300 frames each. The picture is the diagonal stripes of `bench_modes_4k`, its slowest. The scenes are made up, 60 masks each: 400 glyphs at 10x, 12000 at 2x, 500 in the sparse one. `cargo test --release -p cv-magnifier bench_text_4k -- --ignored --nocapture`. The table is the shader as it is now, medians of the 12 runs:
 
-Switched off, against the build before it (`bench_modes_4k`, builds run in turn, three times):
+| Mode | Zoom | Covered | No text | Text, view still | Text, view moving |
+|---|---|---|---|---|---|
+| Bilinear | 10x | 91.6% | 0.29 | 0.23 | 0.33 |
+| Bicubic | 10x | 91.6% | 0.41 | 0.23 | 0.33 |
+| Bicubic, sharpened, no fringes | 10x | 91.6% | 1.86 | 0.39 | 0.49 |
+| Smooth edges, no fringes | 10x | 91.6% | 2.66 | 0.51 | 0.62 |
+| Bilinear | 2x | 92.6% | 0.31 | 0.24 | 0.37 |
+| Bicubic | 2x | 92.6% | 0.45 | 0.25 | 0.38 |
+| Bicubic, sharpened, no fringes | 2x | 92.6% | 1.92 | 0.36 | 0.49 |
+| Smooth edges, no fringes | 2x | 92.6% | 2.91 | 0.45 | 0.58 |
+| Bilinear | 2x | 3.9% | 0.31 | 0.34 | 0.36 |
+| Bicubic | 2x | 3.9% | 0.44 | 0.45 | 0.47 |
+| Bicubic, sharpened, no fringes | 2x | 3.9% | 1.92 | 1.89 | 1.92 |
+| Smooth edges, no fringes | 2x | 3.9% | 2.92 | 2.90 | 2.93 |
 
-- The same pixels: 576 renders, 3 pictures, 3 crops, every mode, filter, sharpening and fringe setting.
-- 0.02 to 0.04 ms more per frame in every mode (Bilinear 0.25 to 0.28, Bicubic 0.37 to 0.41). It is the `if` around the layer in the shader: without those lines the time is within 0.02 ms of the old one. The first row of a run (Bilinear, flat, 10x) is left out of this: it jumps between 0.27 and 1.0 ms in both builds. A loop, a `switch` or a sampled read in its place was no clear gain.
-- Creating the magnify pipeline, first time in a process: 2.24 s before, 2.35 to 2.39 s after in one series of three each, so 0.1 s more; in a second one of two each 2.16 and 2.44 s before, 2.30 and 2.41 s after, which shows no difference.
+- Once for a new scene, on the render thread: 0.5 ms at 10x, 0.8 ms at 2x. The first scene also compiles the layer's pipeline, 5 to 18 ms. Comparing 100 runs with a new frame: 0.03 ms at 10x, 0.4 ms at 2x, where they cover most of the monitor. These are not in the table.
+- With text the pixels are those of the first version: 768 renders, 3 pictures, 4 crops, every mode, filter, sharpening and fringe setting.
+
+Switched off, against the build before it (`bench_modes_4k`, builds run in turn, three times; the best of three for each row, averaged over its 3 pictures and 2 zooms):
+
+| Mode | Before | First version | Now |
+|---|---|---|---|
+| Bilinear | 0.257 | 0.285 | 0.266 |
+| Bicubic | 0.370 | 0.412 | 0.410 |
+| Sharp | 0.250 | 0.292 | 0.271 |
+| Smooth edges | 1.740 | 1.772 | 1.752 |
+| Bicubic, sharpened | 1.031 | 1.058 | 1.043 |
+| Bicubic, no fringes | 0.808 | 0.835 | 0.849 |
+| Bicubic, sharpened, no fringes | 1.902 | 1.916 | 1.896 |
+| Smooth edges, no fringes | 2.235 | 2.261 | 2.252 |
+
+- The same pixels as before it: 576 renders, 3 pictures, 3 crops, every mode, filter, sharpening and fringe setting.
+- Up to 0.04 ms more per frame. Less than the first version in every row but Bicubic without fringes, which is 0.01 ms slower.
+- Creating the magnify pipeline, first time in a process, five each in turn: 1.81 to 2.63 s before (median 2.19), 1.87 to 2.34 s with the first version (2.10), 1.88 to 2.47 s now (2.09). No difference shows.
 
 Looked at, at 10x: Segoe UI, underlined Arial, and bold light on dark with a Chinese letter, drawn from the font over a picture DirectWrite made at 1x. Stems are even and in one solid colour, the letters lie where the enlarged ones do, and Inverted inverts them. Right outside a run's rectangle a faint trace of the enlarged letters can show, up to about one screen pixel wide, where a letter reaches the rectangle's edge: the filter mixes neighbouring pixels there.
 
