@@ -263,6 +263,7 @@ enum Value {
 
 /// The look that [`ATTRIBUTES`]' `values` say, in their order; `None` when one of them is mixed. A
 /// value that is missing counts as not said.
+#[allow(non_upper_case_globals)] // The `windows` crate's names, as patterns.
 fn look_of(values: &[VARIANT], mixed: &IUnknown) -> Option<Look> {
     let mut look = Look::default();
     for (id, value) in ATTRIBUTES.iter().zip(values) {

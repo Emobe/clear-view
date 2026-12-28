@@ -425,3 +425,401 @@ fn line(why: Why, report: &Report, counts: &Counts, shown: usize) -> String {
     }
     line
 }
+
+#[cfg(test)]
+mod tests {
+    use std::{
+        cell::{Cell, RefCell},
+        collections::VecDeque,
+        rc::Rc,
+        sync::Mutex,
+    };
+
+    use cv_core::{
+        ScreenPoint,
+        screen_text::{GlyphMask, Look, NoRun},
+        text_check::Coverage,
+    };
+
+    use super::{
+        super::rows::{Left, Piece},
+        *,
+    };
+
+    const OUTPUT: OutputInfo = OutputInfo { idx: 0, left: 0, top: 0, width: 400, height: 200 };
+    const VIEW: ScreenRect = ScreenRect { left: 100, top: 50, width: 100, height: 50 };
+    /// Two places in the view.
+    const HERE: ScreenRect = ScreenRect { left: 110, top: 55, width: 40, height: 16 };
+    const THERE: ScreenRect = ScreenRect { left: 110, top: 75, width: 40, height: 16 };
+    const INK: [u8; 3] = [0; 3];
+
+    /// The letters of every made-up run: bars that leave most of the ground empty.
+    fn has_ink(x: usize, y: usize) -> bool {
+        x % 5 == 2 && (3..13).contains(&y)
+    }
+
+    fn paint(frame: &mut Frame, rect: &ScreenRect, colour: impl Fn(usize, usize) -> Option<[u8; 3]>) {
+        for y in 0..rect.height as usize {
+            for x in 0..rect.width as usize {
+                if let Some([r, g, b]) = colour(x, y) {
+                    let at = ((rect.top as usize + y) * frame.width as usize + rect.left as usize + x) * 4;
+                    frame.data[at..at + 4].copy_from_slice(&[b, g, r, 255]);
+                }
+            }
+        }
+    }
+
+    /// A white picture with the letters of a run at each of `texts`.
+    fn picture(texts: &[ScreenRect]) -> Frame {
+        let (width, height) = (OUTPUT.width, OUTPUT.height);
+        let mut frame = Frame { width, height, data: vec![255; (width * height * 4) as usize], output: OUTPUT.idx };
+        for rect in texts {
+            paint(&mut frame, rect, |x, y| has_ink(x, y).then_some(INK));
+        }
+        frame
+    }
+
+    fn run_at(rect: ScreenRect) -> Piece {
+        let look = Look { font: Some("Made".into()), points: Some(9.0), colour: Some(INK), ..Look::default() };
+        Piece { rect, run: TextRun::new("made up", rect, &look).map_err(Left::No) }
+    }
+
+    /// What one read gives, part by part. Each part first does something, as the world goes on
+    /// while a program is asked.
+    type Answer = Vec<(Box<dyn Fn(&World)>, Vec<Piece>)>;
+
+    /// What the thread sees of the rest: the slots, the clock and the program.
+    struct World {
+        share: Arc<TextShare>,
+        frames: FrameState,
+        now: Cell<Instant>,
+        answers: RefCell<VecDeque<Answer>>,
+        reads: Cell<usize>,
+        drawn: Cell<usize>,
+        left_alone: Cell<bool>,
+    }
+
+    impl World {
+        fn show(&self, frame: Frame) {
+            *self.frames.lock().unwrap() = Some(Arc::new(frame));
+        }
+
+        fn view(&self, change: impl FnOnce(&mut TextView)) {
+            let mut view = self.share.view().unwrap_or(TextView {
+                epoch: 1,
+                output: OUTPUT,
+                view: VIEW,
+                scale: 10.0,
+                target: ScreenPoint { x: 150, y: 75 },
+                caret: None,
+            });
+            change(&mut view);
+            self.share.set_view(Some(view));
+        }
+
+        /// The next read gives `pieces` in one part.
+        fn answer(&self, pieces: Vec<Piece>) {
+            self.answer_after(|_| {}, pieces);
+        }
+
+        fn answer_after(&self, first: impl Fn(&World) + 'static, pieces: Vec<Piece>) {
+            self.answers.borrow_mut().push_back(vec![(Box::new(first), pieces)]);
+        }
+
+        /// The places of the runs in the scene, `None` without a scene.
+        fn shown(&self) -> Option<Vec<ScreenRect>> {
+            self.share.scene().map(|s| s.runs.iter().map(|r| r.rect).collect())
+        }
+    }
+
+    struct Program(Rc<World>);
+
+    impl Reads for Program {
+        fn is_left_alone(&mut self, _: &TextView, _: Instant) -> bool {
+            self.0.left_alone.get()
+        }
+
+        fn read(&mut self, _: &TextView, go_on: &dyn Fn() -> bool, part: &mut dyn FnMut(Part)) -> Report {
+            self.0.reads.set(self.0.reads.get() + 1);
+            let answer = self.0.answers.borrow_mut().pop_front().unwrap_or_default();
+            for (first, pieces) in answer {
+                first(&self.0);
+                part(Part { pieces, scale: 1.0 });
+                if !go_on() {
+                    return Report { cut: true, ..Report::default() };
+                }
+            }
+            Report::default()
+        }
+    }
+
+    struct Pen(Rc<World>);
+
+    impl Draws for Pen {
+        fn draw(&self, run: &TextRun, _: f32) -> Result<Drawn, NotDrawn> {
+            self.0.drawn.set(self.0.drawn.get() + 1);
+            let (width, height) = (run.rect.width as usize, run.rect.height as usize);
+            let ink = |i| if has_ink(i % width, i / width) { 1.0 } else { 0.0 };
+            let coverage = Coverage { width, height, values: (0..width * height).map(ink).collect() };
+            Ok(Drawn { coverage, baseline: 13, size_px: run.size_px, spread: 0.0 })
+        }
+
+        fn place(&mut self, runs: &[CheckedRun], scale: f32) -> Placed {
+            let place = |c: &CheckedRun| cv_core::screen_text::PlacedRun {
+                rect: c.run.rect,
+                background: c.background,
+                colour: c.run.colour,
+                glyphs: Vec::new(),
+                underline: None,
+            };
+            let side = scale as u32;
+            let mask = GlyphMask { width: side, height: side, data: vec![255; (side * side) as usize] };
+            Placed { runs: runs.iter().map(place).collect(), masks: vec![Arc::new(mask)] }
+        }
+    }
+
+    type Made = Worker<Program, Pen, Box<dyn Fn() -> Instant>>;
+
+    fn rig(frame: Frame) -> (Rc<World>, Made) {
+        let world = Rc::new(World {
+            share: Arc::default(),
+            frames: Arc::new(Mutex::new(None)),
+            now: Cell::new(Instant::now()),
+            answers: RefCell::default(),
+            reads: Cell::new(0),
+            drawn: Cell::new(0),
+            left_alone: Cell::new(false),
+        });
+        world.show(frame);
+        world.view(|_| {});
+        let shared = Shared { share: world.share.clone(), frames: world.frames.clone(), stop: Arc::default() };
+        let clock = world.clone();
+        let clock: Box<dyn Fn() -> Instant> = Box::new(move || clock.now.get());
+        let worker = Worker::new(Program(world.clone()), Pen(world.clone()), clock, shared, false);
+        (world, worker)
+    }
+
+    /// Looks every 30 ms for `ms`.
+    fn go(world: &World, worker: &mut Made, ms: u64) {
+        let end = world.now.get() + Duration::from_millis(ms);
+        while world.now.get() < end {
+            worker.tick();
+            world.now.set(world.now.get() + POLL);
+        }
+    }
+
+    /// A rig whose first read has shown the text at `HERE`.
+    fn showing() -> (Rc<World>, Made) {
+        let (world, mut worker) = rig(picture(&[HERE]));
+        world.answer(vec![run_at(HERE)]);
+        go(&world, &mut worker, 240);
+        assert_eq!((world.shown(), world.reads.get()), (Some(vec![HERE]), 1));
+        (world, worker)
+    }
+
+    #[test]
+    fn it_reads_once_the_picture_is_still_and_shows_what_matches() {
+        let (world, mut worker) = rig(picture(&[HERE]));
+        world.answer(vec![run_at(HERE), run_at(THERE)]);
+        go(&world, &mut worker, 150);
+        assert_eq!((world.reads.get(), world.shown()), (0, None));
+        go(&world, &mut worker, 60);
+        // Nothing is drawn at the second place, so that text is not shown.
+        assert_eq!((world.reads.get(), world.shown()), (1, Some(vec![HERE])));
+        let scene = world.share.scene().unwrap();
+        assert_eq!((scene.epoch, scene.output, scene.scale), (1, 0, 10.0));
+        assert!(Arc::ptr_eq(&scene.frame, world.frames.lock().unwrap().as_ref().unwrap()));
+    }
+
+    #[test]
+    fn a_still_picture_is_read_once_and_one_with_a_misfit_once_more() {
+        let (world, mut worker) = showing();
+        go(&world, &mut worker, 5000);
+        assert_eq!(world.reads.get(), 1);
+        let (world, mut worker) = rig(picture(&[]));
+        for _ in 0..5 {
+            world.answer(vec![run_at(HERE)]);
+        }
+        go(&world, &mut worker, 5000);
+        assert_eq!((world.reads.get(), world.shown()), (2, None));
+    }
+
+    #[test]
+    fn a_change_is_read_and_what_was_checked_before_is_not_drawn_again() {
+        let (world, mut worker) = showing();
+        world.show(picture(&[HERE, THERE]));
+        world.answer(vec![run_at(HERE), run_at(THERE)]);
+        go(&world, &mut worker, 600);
+        assert_eq!((world.reads.get(), world.shown()), (2, Some(vec![HERE, THERE])));
+        assert_eq!(world.drawn.get(), 2);
+    }
+
+    #[test]
+    fn a_new_frame_with_the_same_picture_and_a_blinking_caret_are_no_change() {
+        let (world, mut worker) = showing();
+        let caret = ScreenRect { left: 170, top: 55, width: 2, height: 16 };
+        world.view(|v| v.caret = Some(caret));
+        world.show(picture(&[HERE]));
+        go(&world, &mut worker, 90);
+        for i in 0..10 {
+            let mut frame = picture(&[HERE]);
+            if i % 2 == 0 {
+                paint(&mut frame, &caret, |_, _| Some(INK));
+            }
+            world.show(frame);
+            go(&world, &mut worker, 300);
+        }
+        assert_eq!(world.reads.get(), 1);
+    }
+
+    #[test]
+    fn text_that_changed_while_it_was_read_is_left_out_and_read_again() {
+        let (world, mut worker) = rig(picture(&[HERE]));
+        world.answer_after(|w| w.show(picture(&[HERE, THERE])), vec![run_at(HERE), run_at(THERE)]);
+        world.answer(vec![run_at(HERE), run_at(THERE)]);
+        go(&world, &mut worker, 240);
+        assert_eq!(world.shown(), Some(vec![HERE]));
+        go(&world, &mut worker, 600);
+        assert_eq!((world.reads.get(), world.shown()), (2, Some(vec![HERE, THERE])));
+    }
+
+    #[test]
+    fn a_read_in_two_parts_drops_what_changed_between_them() {
+        let (world, mut worker) = rig(picture(&[HERE, THERE]));
+        let first: Box<dyn Fn(&World)> = Box::new(|_| {});
+        let second: Box<dyn Fn(&World)> = Box::new(|w| w.show(picture(&[THERE])));
+        world.answers.borrow_mut().push_back(vec![(first, vec![run_at(HERE)]), (second, vec![run_at(THERE)])]);
+        go(&world, &mut worker, 180);
+        assert_eq!(world.shown(), Some(vec![THERE]));
+    }
+
+    #[test]
+    fn earlier_text_stays_when_a_read_gives_other_text_only() {
+        let (world, mut worker) = showing();
+        world.show(picture(&[HERE, THERE]));
+        world.answer(vec![run_at(THERE)]);
+        go(&world, &mut worker, 600);
+        assert_eq!(world.shown(), Some(vec![HERE, THERE]));
+        // The read found something else at its place, which is not drawn.
+        let mut frame = picture(&[HERE, THERE]);
+        paint(&mut frame, &ScreenRect { left: 190, top: 90, width: 5, height: 5 }, |_, _| Some(INK));
+        world.show(frame);
+        world.answer(vec![Piece { rect: HERE, run: Err(Left::No(NoRun::Icon)) }]);
+        go(&world, &mut worker, 600);
+        assert_eq!((world.reads.get(), world.shown()), (3, Some(vec![THERE])));
+    }
+
+    #[test]
+    fn text_a_page_holds_twice_at_one_place_is_shown_once() {
+        let (world, mut worker) = rig(picture(&[HERE]));
+        world.answer(vec![run_at(HERE), run_at(HERE)]);
+        go(&world, &mut worker, 240);
+        assert_eq!(world.shown(), Some(vec![HERE]));
+    }
+
+    #[test]
+    fn another_zoom_gets_new_masks_without_a_read_once_it_stands_still() {
+        let (world, mut worker) = showing();
+        for scale in [11.0, 12.0, 13.0] {
+            world.view(|v| v.scale = scale);
+            go(&world, &mut worker, 90);
+            assert_eq!(world.share.scene().unwrap().scale, 10.0);
+        }
+        go(&world, &mut worker, 120);
+        let scene = world.share.scene().unwrap();
+        assert_eq!((scene.scale, scene.runs.len(), world.reads.get()), (13.0, 1, 1));
+    }
+
+    #[test]
+    fn it_reads_again_when_the_view_leaves_the_area_and_not_inside_it() {
+        let (world, mut worker) = showing();
+        world.view(|v| v.view.left += 40);
+        go(&world, &mut worker, 1000);
+        assert_eq!(world.reads.get(), 1);
+        world.view(|v| v.view.left += 40);
+        go(&world, &mut worker, 90);
+        assert_eq!(world.reads.get(), 2);
+    }
+
+    #[test]
+    fn without_a_view_it_lets_go_of_everything_and_sleeps() {
+        let (world, mut worker) = showing();
+        world.share.set_view(None);
+        assert_eq!((worker.tick(), world.shown()), (None, None));
+        assert!(worker.since.is_none());
+        // The view comes back: it reads afresh.
+        world.view(|v| v.epoch = 2);
+        world.answer(vec![run_at(HERE)]);
+        go(&world, &mut worker, 240);
+        assert_eq!((world.reads.get(), world.share.scene().unwrap().epoch), (2, 2));
+    }
+
+    #[test]
+    fn a_read_that_ends_after_the_view_went_shows_nothing() {
+        let (world, mut worker) = rig(picture(&[HERE]));
+        world.answer_after(|w| w.share.set_view(None), vec![run_at(HERE)]);
+        go(&world, &mut worker, 240);
+        assert_eq!((world.reads.get(), world.shown()), (1, None));
+        // It went and came back while the program was asked: the answer is for the old view.
+        let (world, mut worker) = rig(picture(&[HERE]));
+        let away_and_back = |w: &World| {
+            w.share.set_view(None);
+            w.view(|v| v.epoch = 2);
+        };
+        world.answer_after(away_and_back, vec![run_at(HERE)]);
+        go(&world, &mut worker, 240);
+        assert_eq!(world.shown(), None);
+    }
+
+    #[test]
+    fn another_monitor_takes_the_text_away_until_it_is_captured() {
+        let (world, mut worker) = showing();
+        let other = OutputInfo { idx: 1, left: 400, ..OUTPUT };
+        world.view(|v| (v.output, v.view.left, v.target.x) = (other, 500, 550));
+        go(&world, &mut worker, 600);
+        // The newest frame still shows the first one.
+        assert_eq!((world.reads.get(), world.shown()), (1, None));
+        world.show(Frame { output: 1, ..picture(&[HERE]) });
+        let there = ScreenRect { left: 400 + HERE.left, ..HERE };
+        world.answer(vec![run_at(there)]);
+        go(&world, &mut worker, 240);
+        assert_eq!((world.shown(), world.share.scene().unwrap().output), (Some(vec![there]), 1));
+    }
+
+    #[test]
+    fn a_window_that_is_left_alone_is_read_later() {
+        let (world, mut worker) = rig(picture(&[HERE]));
+        world.left_alone.set(true);
+        world.answer(vec![run_at(HERE)]);
+        go(&world, &mut worker, 5000);
+        assert_eq!(world.reads.get(), 0);
+        world.left_alone.set(false);
+        go(&world, &mut worker, 60);
+        assert_eq!((world.reads.get(), world.shown()), (1, Some(vec![HERE])));
+    }
+
+    #[test]
+    fn beside_a_film_it_reads_less_and_less_often() {
+        let (world, mut worker) = rig(picture(&[HERE]));
+        let film = ScreenRect { left: 160, top: 55, width: 30, height: 30 };
+        for i in 0..600u32 {
+            world.answers.borrow_mut().clear();
+            world.answer(vec![run_at(HERE)]);
+            let mut frame = picture(&[HERE]);
+            paint(&mut frame, &film, |x, _| Some([(i as usize * 7 + x) as u8; 3]));
+            world.show(frame);
+            go(&world, &mut worker, 30);
+        }
+        // 18 seconds: at about 1.0, 1.5, 2.5, 4.5, 8.5, 12.5 and 16.5.
+        assert_eq!((world.reads.get(), world.shown()), (7, Some(vec![HERE])));
+    }
+
+    #[test]
+    fn the_log_line_says_what_was_read_and_no_text() {
+        let counts = Counts { texts: 3, passed: 2, failed: 1, ..Counts::default() };
+        let report = Report { cut: true, nothing: Some("no window"), ..Report::default() };
+        let line = line(Why::View, &report, &counts, 2);
+        assert!(line.starts_with("[text] read (new place): 0 ms"), "{line}");
+        assert!(line.contains("3 texts: 2 match, 1 don't") && line.ends_with("2 shown, CUT, nothing read: no window"), "{line}");
+    }
+}

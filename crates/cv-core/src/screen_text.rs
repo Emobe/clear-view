@@ -15,10 +15,7 @@ use std::{
 
 use parking_lot::Mutex;
 
-use crate::{
-    CaretSource, Frame, OutputInfo, ScreenPoint, ScreenRect,
-    text_check::Fit,
-};
+use crate::{CaretSource, Frame, OutputInfo, ScreenPoint, ScreenRect, text_check::Fit};
 
 /// The zoom from which text is redrawn (ADR 0061).
 pub const REDRAW_ZOOM_MIN: f32 = 2.0;
