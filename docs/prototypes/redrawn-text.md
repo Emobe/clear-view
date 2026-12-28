@@ -340,6 +340,6 @@ Not tried: another graphics card, text read from a real window, any of this in t
 | Bicubic, sharpened, no fringes | 2x | 8.7% | 0.86 (0.87) | 0.83 (0.83) | 0.85 (0.86) |
 | Smooth edges, no fringes | 2x | 8.7% | 1.31 (1.31) | 1.30 (1.30) | 1.33 (1.34) |
 
-- The first row of each run (Bilinear, 10x, no text) is high because the graphics card is still waking up.
+- The first row of each run (Bilinear, 10x, no text) is high, probably because the graphics card is still waking up (not checked).
 - A new scene: 0.4 to 0.6 ms for the render thread. Comparing 100 runs with a new frame: up to 0.25 ms.
 - **Switched off**, five runs in turn with the build before 14.3, medians, averaged over 3 pictures and 2 zooms: Smooth edges 0.796 before and 0.803 now, with fringes removed 1.008 and 1.021, Bicubic with fringes removed 0.369 and 0.385 (the largest difference), Sharp 0.121 and 0.130, Bicubic sharpened 0.470 and 0.477, with both 0.856 and 0.856. Plain Bilinear and Bicubic jumped by more than the difference between the builds.
