@@ -1453,10 +1453,11 @@ mod tests {
     #[test]
     #[ignore]
     fn text_layer_zero_changes_no_pixel() {
-        let from = SHADER.find("    // Redrawn text covers the picture").expect("the text layer's lines");
-        let to = from + SHADER[from..].find("\n    }\n").expect("their end") + "\n    }\n".len();
-        let before = format!("{}{}", &SHADER[..from], &SHADER[to..]);
-        assert!(!before.contains("textureLoad(layer_tex") && !before.contains("u.text_layer"));
+        // The shader that never reads the layer.
+        let read = "        text = textureLoad(layer_tex, vec2<i32>(in.pos.xy), 0);\n";
+        assert_eq!(SHADER.matches(read).count(), 1);
+        let before = SHADER.replace(read, "");
+        assert!(!before.contains("textureLoad(layer_tex"));
 
         let (_, noise) = bench_frames(8, 8).remove(2);
         let frame: Vec<[u8; 3]> = noise.chunks(4).map(|p| [p[2], p[1], p[0]]).collect();
@@ -1497,6 +1498,48 @@ mod tests {
                             before.render(&uniforms) == now.render(&uniforms),
                             "crop {crop:?} mode {interp_mode} filter {color_mode} sharpen {sharpen} defringe {defringe}"
                         );
+                        renders += 1;
+                    }
+                }
+            }
+        }
+        println!("{renders} renders the same");
+    }
+
+    /// Leaving the filter out where text covers the picture changes no pixel: with a scene, every mode,
+    /// colour filter, sharpening and fringe setting gives what the same shader gives when it filters
+    /// every pixel. Ignored and run as `text_layer_zero_changes_no_pixel`.
+    #[test]
+    #[ignore]
+    fn text_layer_skipping_the_filter_changes_no_pixel() {
+        assert_eq!(SHADER.matches("text.a < 1.0").count(), 1);
+        let whole = SHADER.replace("text.a < 1.0", "true");
+
+        let (_, noise) = bench_frames(8, 8).remove(2);
+        let frame: Vec<[u8; 3]> = noise.chunks(4).map(|p| [p[2], p[1], p[0]]).collect();
+        let target = |source| Offscreen::with_shader(source, 8, 8, &frame);
+        let (Some(mut whole), Some(mut now)) = (target(&whole), target(SHADER)) else {
+            println!("no DX12 adapter; skipped");
+            return;
+        };
+        let mut renders = 0;
+        for left in [1.0, 1.37] {
+            let crop = [left / 8.0, 1.0 / 8.0, 3.2 / 8.0, 3.2 / 8.0];
+            for target in [&mut whole, &mut now] {
+                target.draw_text(&small_scene(), [left, 1.0, 3.2, 3.2]);
+            }
+            for interp_mode in 0..4 {
+                for color_mode in 0..4 {
+                    for (sharpen, defringe) in [(0.0, 0), (1.0, 0), (0.0, 1), (0.6, 1)] {
+                        let uniforms =
+                            Uniforms { crop, interp_mode, color_mode, sharpen, defringe, text_layer: 1, ..plain() };
+                        let out = now.render(&uniforms);
+                        assert!(
+                            whole.render(&uniforms) == out,
+                            "left {left} mode {interp_mode} filter {color_mode} sharpen {sharpen} defringe {defringe}"
+                        );
+                        // Text is there, and so is the picture.
+                        assert!(out != now.render(&Uniforms { text_layer: 0, ..uniforms }));
                         renders += 1;
                     }
                 }
@@ -1582,12 +1625,13 @@ mod tests {
     }
 
     /// A page of text in a view of 3840x2160 at `zoom`: 100 runs side by side in rows 20 pixels high,
-    /// a glyph 11 pixels high every 8 pixels, 60 different ones.
-    fn bench_scene(zoom: u32) -> (TextScene, [f32; 4]) {
+    /// a glyph 11 pixels high every 8 pixels, 60 different ones. They cover most of the view, or, when
+    /// `sparse`, are 40 pixels wide each and spread over it.
+    fn bench_scene(zoom: u32, sparse: bool) -> (TextScene, [f32; 4]) {
         let (width, height) = (3840 / zoom, 2160 / zoom);
         let rows = height / 20;
-        let across = 100_u32.div_ceil(rows);
-        let run_width = width / across;
+        let (across, pitch) = if sparse { (10, height / 10) } else { (100_u32.div_ceil(rows), 20) };
+        let run_width = if sparse { 40 } else { width / across };
         let (mask_width, mask_height) = (7 * zoom, 11 * zoom);
         let masks = (0..60u32).map(|n| {
             // Two stems and a bar, somewhere else in each.
@@ -1600,8 +1644,8 @@ mod tests {
         });
         let runs = (0..100u32).map(|i| PlacedRun {
             rect: ScreenRect {
-                left: (i % across * run_width) as i32,
-                top: (i / across * 20) as i32,
+                left: (i % across * (width / across)) as i32,
+                top: (i / across * pitch) as i32,
                 width: run_width,
                 height: 20,
             },
@@ -1679,10 +1723,16 @@ mod tests {
         });
         let target_view = target.create_view(&Default::default());
 
-        for zoom in [10, 2] {
-            let (scene, view) = bench_scene(zoom);
+        for (zoom, sparse) in [(10, false), (2, false), (2, true)] {
+            let (scene, view) = bench_scene(zoom, sparse);
             let glyphs: usize = scene.runs.iter().map(|r| r.glyphs.len()).sum();
-            println!("{zoom}x: {} runs, {glyphs} glyphs, {} masks", scene.runs.len(), scene.masks.len());
+            let covered: u32 = scene.runs.iter().map(|r| r.rect.width * r.rect.height).sum();
+            println!(
+                "{zoom}x: {} runs over {:.1}% of the view, {glyphs} glyphs, {} masks",
+                scene.runs.len(),
+                100.0 * covered as f32 / (view[2] * view[3]),
+                scene.masks.len()
+            );
             let start = Instant::now();
             text.upload(&device, &queue, &sampler, &scene);
             let call = start.elapsed();

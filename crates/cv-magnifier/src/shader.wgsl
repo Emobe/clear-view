@@ -333,28 +333,31 @@ fn fs(in: VOut) -> @location(0) vec4<f32> {
     let texel = uv * dims;
     let scale = max(1.0 / max(fwidth(texel), vec2(1e-6)), vec2(1.0));
 
-    var col: vec4<f32>;
-    if u.interp_mode == 1u {
-        col = sample_bicubic(uv);
-    } else if u.interp_mode == 2u {
-        col = sample_sharp(texel, dims, scale);
-    } else if u.interp_mode == 3u {
-        col = sample_clean_edge(texel, dims);
-    } else if u.defringe != 0u {
-        col = sample_bilinear(texel);
-    } else {
-        col = textureSample(frame_tex, frame_samp, uv);
-    }
-
-    if u.sharpen > 0.0 {
-        col = sharpen_edges(col, texel, min(scale.x, scale.y));
-    }
-
-    // Redrawn text covers the picture, and the colour filter works on both.
+    // Redrawn text covers the picture, and the colour filter works on both. Where it covers it
+    // altogether, the filter's work would be thrown away, so it is left out there.
+    var text = vec4(0.0);
     if u.text_layer != 0u {
-        let text = textureLoad(layer_tex, vec2<i32>(in.pos.xy), 0);
-        col = vec4(text.rgb + col.rgb * (1.0 - text.a), col.a);
+        text = textureLoad(layer_tex, vec2<i32>(in.pos.xy), 0);
     }
+    var col = vec4(0.0, 0.0, 0.0, 1.0);
+    if text.a < 1.0 {
+        if u.interp_mode == 1u {
+            col = sample_bicubic(uv);
+        } else if u.interp_mode == 2u {
+            col = sample_sharp(texel, dims, scale);
+        } else if u.interp_mode == 3u {
+            col = sample_clean_edge(texel, dims);
+        } else if u.defringe != 0u {
+            col = sample_bilinear(texel);
+        } else {
+            // Not textureSample, which needs uniform control flow. The frame has one mip level.
+            col = textureSampleLevel(frame_tex, frame_samp, uv, 0.0);
+        }
+        if u.sharpen > 0.0 {
+            col = sharpen_edges(col, texel, min(scale.x, scale.y));
+        }
+    }
+    col = vec4(text.rgb + col.rgb * (1.0 - text.a), col.a);
 
     // Apply colour filter.
     var out_col: vec4<f32>;
