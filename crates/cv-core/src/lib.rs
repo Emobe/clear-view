@@ -2,8 +2,12 @@ pub mod events;
 pub mod focus;
 pub mod geometry;
 pub mod hotkeys;
+pub mod read_again;
 pub mod reading;
+pub mod screen_text;
 pub mod speech;
+pub mod text_check;
+pub mod text_walk;
 pub mod tracking;
 pub mod typing;
 pub mod voice;
@@ -321,6 +325,12 @@ impl AppState {
     /// `sharpen_text` is on and the interpolation is one the filter works on, else 0.
     pub fn sharpening(&self) -> f32 {
         if self.sharpen_text && self.interpolation.can_sharpen() { self.sharpen_strength } else { 0.0 }
+    }
+
+    /// Whether text is read and redrawn from its font (ADR 0061): the magnifier and `redraw_text`
+    /// on, and at least `screen_text::REDRAW_ZOOM_MIN`.
+    pub fn redraw_wanted(&self) -> bool {
+        self.enabled && self.redraw_text && self.zoom >= screen_text::REDRAW_ZOOM_MIN
     }
 
     /// Whether keystrokes are translated and run through the typing gate (ADR 0020): speech on and
@@ -672,6 +682,17 @@ mod tests {
         assert!(!s.redraw_text);
         let s: AppState = serde_json::from_str(r#"{"redraw_text": true}"#).unwrap();
         assert!(s.redraw_text);
+    }
+
+    /// ADR 0061: the magnifier on, the setting on, and at least 2x.
+    #[test]
+    fn redrawn_text_is_wanted_only_when_magnified() {
+        let on = AppState { enabled: true, redraw_text: true, zoom: 2.0, ..AppState::default() };
+        assert!(on.redraw_wanted());
+        assert!(!AppState { enabled: false, ..on.clone() }.redraw_wanted());
+        assert!(!AppState { redraw_text: false, ..on.clone() }.redraw_wanted());
+        assert!(!AppState { zoom: 1.9, ..on }.redraw_wanted());
+        assert!(!AppState { enabled: true, ..AppState::default() }.redraw_wanted());
     }
 
     #[test]
