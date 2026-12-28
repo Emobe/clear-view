@@ -25,7 +25,7 @@ B-019 was built on 2026-12-25 from ADR 0048 and approved the same day (docs/BUGS
 
 Nothing here is recorded as done: only your /flow:approve does that.
 
-- 14.2b: pending
+- 14.2b: built, step/14.2b-text-core, not tested by you
 - 14.3: pending
 - 14.4: pending
 - 14.5: dropped (your decision, 2026-12-28)
