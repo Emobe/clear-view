@@ -255,3 +255,33 @@ Not tried: Chrome, Edge, frames from another site, a film in the view, any of th
 - An underline is taken only when the picture goes better with the line than without any. Without that rule, a run that is said to be underlined but shows no line could pass with a thin line at the feet of its letters.
 
 Not tried: Chrome, Edge, zoom under 10x, a film in the view.
+
+## The text layer (14.3, 2026-12-28, ADR 0062, 0067)
+
+**Over the limit in one case:** Smooth edges with fringe removal at 2x takes 3.10 ms with moving text; ADR 0062 says to stop over 3 ms in all.
+
+RTX 3070, release build, offscreen, 3840x2160. ms per frame, CPU and GPU together, 300 frames each, the median of three runs. The picture is the diagonal stripes of `bench_modes_4k`, its slowest. The scene is made up: 100 runs over the whole view, 60 masks, 400 glyphs at 10x and 12000 at 2x. `cargo test --release -p cv-magnifier bench_text_4k -- --ignored --nocapture`.
+
+| Mode | Zoom | No text | Text, view still | Text, view moving |
+|---|---|---|---|---|
+| Bilinear | 10x | 0.31 | 0.36 | 0.45 |
+| Bicubic | 10x | 0.41 | 0.46 | 0.56 |
+| Bicubic, sharpened, no fringes | 10x | 1.91 | 1.92 | 2.03 |
+| Smooth edges, no fringes | 10x | 2.70 | 2.71 | 2.84 |
+| Bilinear | 2x | 0.34 | 0.41 | 0.54 |
+| Bicubic | 2x | 0.45 | 0.50 | 0.63 |
+| Bicubic, sharpened, no fringes | 2x | 1.95 | 1.96 | 2.10 |
+| Smooth edges, no fringes | 2x | 2.92 | 2.99 | **3.10** |
+
+- The three runs of the last row gave 3.10, 3.10 and 3.15 ms. Without text it took 2.92, 2.92 and 3.06 ms, so nearly all of it is the filter; the text is about 0.2 ms at 2x and 0.15 ms at 10x. On a flat picture the same row was 2.66 ms (one run).
+- Once for a new scene, on the render thread: 0.4 ms at 10x, 0.6 ms at 2x. The first scene also compiles the layer's pipeline, 5 to 6 ms. Comparing 100 runs with a new frame: 0.02 ms at 10x, 0.5 ms at 2x, where they cover the whole monitor. These are not in the table.
+
+Switched off, against the build before it (`bench_modes_4k`, builds run in turn, three times):
+
+- The same pixels: 576 renders, 3 pictures, 3 crops, every mode, filter, sharpening and fringe setting.
+- 0.02 to 0.04 ms more per frame in every mode (Bilinear 0.25 to 0.28, Bicubic 0.37 to 0.41). It is the `if` around the layer in the shader: without those lines the time is within 0.02 ms of the old one. The first row of a run (Bilinear, flat, 10x) is left out of this: it jumps between 0.27 and 1.0 ms in both builds. A loop, a `switch` or a sampled read in its place was no clear gain.
+- Creating the magnify pipeline, first time in a process: 2.24 s before, 2.35 to 2.39 s after in one series of three each, so 0.1 s more; in a second one of two each 2.16 and 2.44 s before, 2.30 and 2.41 s after, which shows no difference.
+
+Looked at, at 10x: Segoe UI, underlined Arial, and bold light on dark with a Chinese letter, drawn from the font over a picture DirectWrite made at 1x. Stems are even and in one solid colour, the letters lie where the enlarged ones do, and Inverted inverts them. Right outside a run's rectangle a faint trace of the enlarged letters can show, up to about one screen pixel wide, where a letter reaches the rectangle's edge: the filter mixes neighbouring pixels there.
+
+Not tried: another graphics card, text read from a real window, any of this in the running app.
