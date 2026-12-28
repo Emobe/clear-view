@@ -2,17 +2,19 @@
 
 Written 2026-12-28, from the maker's own pages and from Clearview's docs and code. No app was run. It is input for 16.2, where you choose want, later or no. No choice is made here.
 
+**Corrected on 2026-12-28** after a deeper search and a check of its main claims. [zoomtext-comparison.md](zoomtext-comparison.md) says what the gaps mean, what they cost and what users say. Its section 12 lists what changed here.
+
 ## Summary
 
 169 features compared.
 
 | Area | have | partly | planned | later | missing | all |
 |---|---|---|---|---|---|---|
-| Magnifier | 14 | 11 | 3 | 4 | 44 | 76 |
-| Reader | 17 | 10 | 1 | 1 | 27 | 56 |
+| Magnifier | 13 | 12 | 3 | 4 | 44 | 76 |
+| Reader | 16 | 12 | 1 | 1 | 26 | 56 |
 | Tools | 0 | 0 | 0 | 6 | 3 | 9 |
 | Program, support and licence | 3 | 4 | 1 | 0 | 20 | 28 |
-| All | 34 | 25 | 5 | 11 | 94 | 169 |
+| All | 32 | 28 | 5 | 11 | 93 | 169 |
 
 ### For 16.2
 
@@ -87,6 +89,7 @@ Each row below is partly there or missing. Write want, later or no after the col
 - M66 Bring the pointer into view (missing):
 - M67 Move the pointer to the focused control (missing):
 - M68 Hold a key to hold the pointer (missing):
+- M69 Smooth panning (partly):
 - M70 Panning choices (partly):
 - M71 Photo Tracking (missing):
 
@@ -99,13 +102,14 @@ Each row below is partly there or missing. Write want, later or no after the col
 
 **Voice**
 
+- S01 Voice on and off (partly):
 - S03 Speech rate (partly):
 - S05 Pitch (missing):
 - S07 Included premium voices (missing):
 - S08 Older SAPI 4 voices (missing):
 - S09 Pronunciation manager (missing):
 - S10 Text processing (missing):
-- S11 Hints (missing):
+- S11 Hints (partly):
 - S12 Stop Bluetooth headphones cutting off the first sounds (missing):
 
 **Echo and speaking**
@@ -187,7 +191,7 @@ Each row below is partly there or missing. Write want, later or no after the col
 
 ## How to read it
 
-ZoomText version: 2027, released 3 November 2026 (build 2027.2610.327.400, [R27]; the date is also on [P]). The fullest description is the user guide, dated May 2026 (Rev H, a 2026 version, [G]). So most rows describe the 2026 guide, plus what later posts add. "G p.69" is the guide's printed page 69.
+ZoomText version: 2027, released 3 November 2026 (build 2027.2610.327.400, [R27]; a newer build, 2027.2610.334, came on 18 November 2026, and what it changes was not found; the date is also on [P]). The fullest description is the user guide, dated May 2026 (Rev H, a 2026 version, [G]). So most rows describe the 2026 guide, plus what later posts add. "G p.69" is the guide's printed page 69.
 
 Marks:
 
@@ -235,12 +239,12 @@ Some ZoomText features are only in the Magnifier/Reader edition (all of the Read
 
 | ZoomText feature | What it does | Clearview | Mark | Source |
 |---|---|---|---|---|
-| M22 View follows the pointer and focus between monitors | The magnified view goes where the activity is. ZoomText handles two monitors | Fullscreen and docked follow across monitors (PRODUCT v1 6, 5.2, 5.3); only two-monitor cases are recorded as seen | have | [G p.83, p.104][G] |
+| M22 View follows the pointer and focus between monitors | The magnified view goes where the activity is. ZoomText's guide says two monitors; its May 2026 release notes say three | Fullscreen and docked follow across monitors (PRODUCT v1 6, 5.2, 5.3); only two-monitor cases are recorded as seen. By the code, a monitor on a second graphics card is not found, and one turned to portrait probably shows black | have | [G p.83, p.104][G] |
 | M23 Span | One large magnified view across all monitors | No | missing | [G p.83][G] |
 | M24 Clone | The same magnified view on two monitors | No | missing | [G p.84][G] |
 | M25 Zoom with 1x | Magnified on one monitor, a normal copy of the work on the other | Only that the other monitor stays unmagnified; nothing is copied or followed on it | missing | [G p.84][G] |
 | M26 MultiView | A separate magnified view on each monitor, each with its own zoom | No | missing | [G p.85][G] |
-| M27 Border help | Holds the pointer at the monitor edge, shows a marker, plays a sound | No | missing | [G p.105-107][G] |
+| M27 Border help | Holds the pointer at the monitor edge, shows a marker, plays a sound. The hold and the sounds are off by default since October 2024 | No | missing | [G p.105-107][G] |
 | M28 Adjusts when monitors change | Plug, unplug, resolution; settings remembered for each layout | Adjusts (5.4, ADR 0009, not hand-tested). One set of settings for every layout | partly | [G p.112][G] |
 | M29 Colour and pointer changes on chosen monitors | Pick which monitors get the screen enhancements | No: they apply to the magnified view, wherever it is | missing | [G p.107][G] |
 
@@ -248,13 +252,13 @@ Some ZoomText features are only in the Magnifier/Reader edition (all of the Read
 
 | ZoomText feature | What it does | Clearview | Mark | Source |
 |---|---|---|---|---|
-| M30 xFont: text redrawn from its font, in browsers | Letters are drawn anew at the zoomed size, so they stay sharp | Being built: 14.3 and 14.4, Brave, Chrome and Edge, off by default. 14.2b (the rules) is built. Nobody has approved them; on 28 December 14.3 was stopped on its speed limit | planned | [G p.286][G], [VC] |
-| M31 xFont in Windows and other programs | The same outside browsers | 14.7 (Explorer and Windows), 14.8 (Notepad, code editors), 14.9 (LibreOffice). Office and email programs have no item | planned | [G p.286][G] |
+| M30 xFont: text redrawn from its font, in browsers | **ZoomText does not do this.** Its guide of May 2026 names browsers among programs that "lack xFont smoothing" (p.134). Not tried on a screen | Being built: 14.3 and 14.4, Brave, Chrome and Edge, off by default. 14.2b and 14.3 are built on the milestone branch; 14.4 is unfinished. Nobody has approved them | planned | [G p.286][G], [VC] |
+| M31 xFont in Windows and other programs | xFont in Microsoft 365, ZoomText's own windows and some parts of Windows | 14.7 (Explorer and Windows), 14.8 (Notepad, code editors), 14.9 (LibreOffice). Office and email programs have no item | planned | [G p.286][G] |
 | M32 Bold xFont text | Makes redrawn text heavier | No | missing | [G p.288][G] |
 | M33 Turn xFont off for one program | For programs where it goes wrong | No list. The design keeps the enlarged picture where text does not match (ADR 0063) | missing | [G p.288][G] |
 | M34 Smoothing of the enlarged picture | ClearSharp or the older Legacy, or none | Bilinear, Bicubic, Sharp, Smooth edges (1.5, 1.9; Smooth edges "needs more work", Finding 14); Sharpen text edges and Remove colour fringes (6.9, 6.10, both off) | have | [G p.286][G] |
 | M35 Key to change the smoothing | Caps Lock + X | Panel only | missing | [G p.286][G] |
-| M36 "Best performance" or "Best text quality" | One switch for slow computers (new in 2027) | No single switch. Interpolation can be changed; redrawn text will be a separate setting | missing | [R27] |
+| M36 "Best performance" or "Best text quality" | One switch for slow computers (new in 2027). Best performance turns xFont and its text gathering off, after a restart | No single switch. Interpolation can be changed; redrawn text will be a separate setting | missing | [R27] |
 
 ### Colour
 
@@ -299,7 +303,7 @@ Some ZoomText features are only in the Magnifier/Reader edition (all of the Read
 | M58 Follow menus and controls with keyboard focus | | "Follow keyboard focus", off by default (9.9, approved without its Verify list being run item by item) | have | [G p.144][G] |
 | M59 Follow windows, tool tips and alerts | The view goes to a new window, a tool tip or an alert | A focused control in a new window is followed if M58 is on. Tool tips and alerts are not | partly | [G p.145][G] |
 | M60 Choose what is followed | A checkbox for each of seven kinds | Only focus has a switch. Mouse and caret are always followed | partly | [G p.144][G] |
-| M61 Limit following to one area | | No | missing | [G p.144][G] |
+| M61 Limit following to one area | Doubtful: one sentence in the guide, no such setting in its tables or pictures | No | missing | [G p.144][G] |
 | M62 Centred or edge alignment | Keep the tracked thing in the middle, or only scroll when it nears an edge | Fixed: pointer centred; caret held while inside the middle of the view, then centred (ADR 0008) | partly | [G p.146][G] |
 | M63 Set the edge margin | 0 to 50% | Fixed | missing | [G p.146-147][G] |
 | M64 Smart alignment | Shows as much of the parent menu or window as it can | No. A control too big for the view shows its start | missing | [G p.146][G] |
@@ -307,18 +311,18 @@ Some ZoomText features are only in the Magnifier/Reader edition (all of the Read
 | M66 Bring the pointer into view | Moving the mouse jumps the pointer into the view | No. The view goes to the pointer | missing | [G p.149-150][G] |
 | M67 Move the pointer to the focused control | The pointer jumps to menu items and dialog controls | No | missing | [G p.149-150][G] |
 | M68 Hold a key to hold the pointer | Shift: straight across or up and down. Ctrl: stay in the window | No | missing | [G p.150][G] |
-| M69 Smooth panning | The view glides instead of jumping | Follow speed slider | have | [G p.151][G] |
+| M69 Smooth panning | The view glides instead of jumping. On for typing and focus; for the mouse apparently only while Shift is held | One Follow speed slider for everything. A fast mouse can leave the view | partly | [G p.151][G] |
 | M70 Panning choices | How far a move may be and still glide; glide only while a key is held; on/off key | Speed only | partly | [G p.151-152][G] |
-| M71 Photo Tracking | Moves the view from object to object in a picture, offline (new in 2027) | No | missing | [R27], [VC] |
+| M71 Photo Tracking | Moves the view from object to object in a picture, offline (new in 2027). Started with Caps Lock + Ctrl + T | No | missing | [R27], [VC] |
 
 ### Reaching what the screen capture cannot
 
 | ZoomText feature | What it does | Clearview | Mark | Source |
 |---|---|---|---|---|
 | M72 Magnify programs that block screen capture | 2027: a simpler second way of magnifying, on Caps Lock + D | No. Such content shows black or not at all (not tested) | missing | [R27], [VC] |
-| M73 Magnify the sign-in screen and secure prompts | Zoom, invert and voice there | No (ADR 0055: never the secure desktop or sign-in screen) | missing | [G p.28][G] |
+| M73 Magnify the sign-in screen and secure prompts | Zoom, invert and voice there | No. ADR 0055 says UIAccess does not reach them; registering with Windows as an assistive program is a separate route that no ADR has decided | missing | [G p.28][G] |
 | M74 Work in programs run as administrator | The guide says installing needs administrator rights; it does not name this case | UIAccess build (6.4) is built; signing and installer (6.5 to 6.7) on hold; speech there is 13.2. Keys typed there are not seen today (Finding 41) | planned | [G p.13][G] |
-| M75 Screen sharing shows the magnified view | A display setting lets others in a meeting see your magnification | No: others see the normal screen | missing | [G p.334][G] |
+| M75 Screen sharing shows the magnified view | A display setting lets others in a meeting see your magnification. By default they see the normal screen, since December 2025 | No: others see the normal screen, as by default in ZoomText | missing | [G p.334][G] |
 | M76 Choose the graphics adapter or capture method | For black screens and slow systems | No | missing | [G p.332][G], [R2605], [W11] |
 
 ## Reader
@@ -327,7 +331,7 @@ Some ZoomText features are only in the Magnifier/Reader edition (all of the Read
 
 | ZoomText feature | What it does | Clearview | Mark | Source |
 |---|---|---|---|---|
-| S01 Voice on and off | A key and a button; AppReader still speaks when the voice is off | Ctrl+Alt+Shift+S and the panel (8.6b, 8.7d). Off also ends reading | have | [G p.157][G] |
+| S01 Voice on and off | A key and a button; AppReader still speaks when the voice is off | Ctrl+Alt+Shift+S and the panel (8.6b, 8.7d). Off also ends reading, and the read keys then do nothing | partly | [G p.157][G] |
 | S02 Ctrl stops the speech | | A lone Ctrl (8.6b, ADR 0014) | have | [G p.157][G] |
 | S03 Speech rate | Spin box, and Caps Lock + Alt + Up and Down | Panel slider. No keys (ADR 0014 keeps Ctrl+Alt+Shift+PageUp and PageDown for them, unbound) | partly | [G p.158][G] |
 | S04 Volume | | Panel slider (8.7d) | have | [G p.159][G] |
@@ -337,7 +341,7 @@ Some ZoomText features are only in the Magnifier/Reader edition (all of the Read
 | S08 Older SAPI 4 voices | | No | missing | [G p.160][G] |
 | S09 Pronunciation manager | Teach it how to say a word | No | missing | [G p.161][G] |
 | S10 Text processing | Splits MixedCase words, limits repeated characters, ways to say numbers and punctuation | No: the voice decides. Typed and caret characters are named | missing | [G p.163][G] |
-| S11 Hints | "Cap", "Link" or a pitch change for capitals and links | No. A capital is spoken as the letter alone | missing | [G p.167][G] |
+| S11 Hints | "Cap", "Link" or a pitch change for capitals and links | Links are named when focused or pointed at. A capital is spoken as the letter alone | partly | [G p.167][G] |
 | S12 Stop Bluetooth headphones cutting off the first sounds | Plays silence all the time | No | missing | [G p.170][G] |
 
 ### Typing, mouse and program echo
@@ -474,8 +478,7 @@ The guide and posts describe these for Fusion (ZoomText with JAWS) only: Screen 
 ## Not found, or not checked
 
 - The release notes page, the download page, the hotkey guide page, the maker's blog and freedomscientific.com refused automated reading (403). They were not read, so there may be changes between May and November 2026, and in 2027, that are not listed here. Release facts come from the posts on training.vispero.com and vispero.com instead.
-- The full list of what is new in 2027: not found beyond the three items in [R27] and Caps Lock + D in [VC].
-- How Photo Tracking is started: not found.
+- The full list of what is new in 2027: not found on the maker's pages beyond the three items in [R27] and Caps Lock + D in [VC]. Its German distributor repeats the full release notes; see zoomtext-comparison.md.
 - What "reading guides" and "smart focus tools" on [P] are: not found.
 - Whether ZoomText works over windows run as administrator: not found in the guide.
 - The 2023 to 2025 releases were not gone through; a 2026 or 2027 product is what is compared.
