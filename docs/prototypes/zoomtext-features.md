@@ -2,7 +2,188 @@
 
 Written 2026-12-28, from the maker's own pages and from Clearview's docs and code. No app was run. It is input for 16.2, where you choose want, later or no. No choice is made here.
 
-SUMMARY
+## Summary
+
+169 features compared.
+
+| Area | have | partly | planned | later | missing | all |
+|---|---|---|---|---|---|---|
+| Magnifier | 14 | 11 | 3 | 4 | 44 | 76 |
+| Reader | 17 | 10 | 1 | 1 | 27 | 56 |
+| Tools | 0 | 0 | 0 | 6 | 3 | 9 |
+| Program, support and licence | 3 | 4 | 1 | 0 | 20 | 28 |
+| All | 34 | 25 | 5 | 11 | 94 | 169 |
+
+### For 16.2
+
+Each row below is partly there or missing. Write want, later or no after the colon. The detail is in the tables, under the same number. The later and planned rows already have a place and are not listed here.
+
+**Zoom and views**
+
+- M01 Zoom range (partly):
+- M04 Choice of zoom levels (missing):
+- M05 Mouse wheel zoom (missing):
+- M06 Zoom to 1x and back (partly):
+- M07 One key to switch the whole program off and on (partly):
+- M13 Adjust tool (partly):
+- M14 Lens that fits the focused control ("dynamic lens") (missing):
+- M15 Tethered view (missing):
+- M17 Overview mode (missing):
+- M18 View locator options (missing):
+- M19 Scroll commands (missing):
+- M20 Jump commands (missing):
+- M21 Save and restore a view (missing):
+
+**Monitors**
+
+- M23 Span (missing):
+- M24 Clone (missing):
+- M25 Zoom with 1x (missing):
+- M26 MultiView (missing):
+- M27 Border help (missing):
+- M28 Adjusts when monitors change (partly):
+- M29 Colour and pointer changes on chosen monitors (missing):
+
+**Text and picture quality**
+
+- M32 Bold xFont text (missing):
+- M33 Turn xFont off for one program (missing):
+- M35 Key to change the smoothing (missing):
+- M36 "Best performance" or "Best text quality" (missing):
+
+**Colour**
+
+- M38 Invert brightness only (missing):
+- M39 Preset colour schemes (partly):
+- M40 Brightness and contrast (missing):
+- M41 Dye (missing):
+- M42 Two colours (missing):
+- M43 Replace one colour (missing):
+- M44 Key to switch colours on and off (missing):
+- M45 Smart Invert (missing):
+- M46 Smooth change between colour schemes (missing):
+
+**Pointer, caret and focus marks**
+
+- M50 Ready-made pointer schemes and an on/off key (partly):
+- M51 Pointer locator (missing):
+- M52 Text cursor locator (missing):
+- M53 Focus locator (missing):
+
+**Live Text View**
+
+- M54 Live Text View (missing):
+- M55 Hold a key to scroll a long line in it (missing):
+
+**Following and moving**
+
+- M59 Follow windows, tool tips and alerts (partly):
+- M60 Choose what is followed (partly):
+- M61 Limit following to one area (missing):
+- M62 Centred or edge alignment (partly):
+- M63 Set the edge margin (missing):
+- M64 Smart alignment (missing):
+- M65 True centre tracking (missing):
+- M66 Bring the pointer into view (missing):
+- M67 Move the pointer to the focused control (missing):
+- M68 Hold a key to hold the pointer (missing):
+- M70 Panning choices (partly):
+- M71 Photo Tracking (missing):
+
+**Screens Clearview cannot reach**
+
+- M72 Magnify programs that block screen capture (missing):
+- M73 Magnify the sign-in screen and secure prompts (missing):
+- M75 Screen sharing shows the magnified view (missing):
+- M76 Choose the graphics adapter or capture method (missing):
+
+**Voice**
+
+- S03 Speech rate (partly):
+- S05 Pitch (missing):
+- S07 Included premium voices (missing):
+- S08 Older SAPI 4 voices (missing):
+- S09 Pronunciation manager (missing):
+- S10 Text processing (missing):
+- S11 Hints (missing):
+- S12 Stop Bluetooth headphones cutting off the first sounds (missing):
+
+**Echo and speaking**
+
+- S15 Choose which key groups are spoken (partly):
+- S16 Announce Caps Lock and other lock states (missing):
+- S18 Instant mouse echo (partly):
+- S19 Hold Shift to swap word and line (missing):
+- S22 Text the caret moves over (partly):
+- S23 New line: speak the word or the whole line (partly):
+- S24 Speak what you select (missing):
+- S26 Tool tips (missing):
+- S27 Alerts and pop-ups (partly):
+- S29 Set what each level says (missing):
+- S30 Key that cycles the detail level (missing):
+- S31 ZoomText speaks its own window (missing):
+
+**Reading**
+
+- S34 Read from the word under the pointer (partly):
+- S36 Other reading moves (missing):
+- S37 Links while reading (missing):
+- S38 Say, spell and spell phonetically (missing):
+- S39 Say the current character, word, line, sentence or paragraph without moving (missing):
+- S40 Move the text cursor by sentence and speak it (missing):
+- S41 Caret left at the last word read (missing):
+- S42 Highlight shape and colour (partly):
+- S43 How the view follows the highlight (partly):
+- S44 A separate reading speed (missing):
+- S46 Highlight without speech (missing):
+- S48 SpeakIt (missing):
+
+**Zones and say commands**
+
+- S49 Reading zones (missing):
+- S53 Say default button, group, tab, status bar (partly):
+- S54 Say date and time (missing):
+- S55 Say clipboard and selected text (missing):
+- S56 Say spreadsheet cell titles, formula, comment (missing):
+
+**Tools**
+
+- T01 Finder (missing):
+- T06 Voice Assistant (missing):
+- T07 Vispero Companion (missing):
+
+**Keys and controls**
+
+- P02 Caps Lock (or Scroll Lock or Insert) as the program's key (missing):
+- P03 Change, turn off or import hotkeys (missing):
+- P04 Layered keys (missing):
+- P05 Pass the next key to the program (missing):
+- P06 Quick Access Bar (missing):
+- P07 Start from a hotkey (missing):
+- P08 Touch screen (missing):
+- P09 The maker's large-print keyboard (missing):
+
+**Settings and starting**
+
+- P11 Several saved configurations, with keys (missing):
+- P12 Settings per program (missing):
+- P13 Start with Windows (missing):
+- P14 Start minimised, or start unmagnified (partly):
+- P15 Welcome window and startup wizard (partly):
+- P16 Ask before quitting (missing):
+- P17 Choose taskbar button, tray icon or both (missing):
+- P18 Interface language (missing):
+- P19 Built-in help (partly):
+- P21 Automatic updates (missing):
+- P22 Windows 11, Windows 10, Server, and ARM (partly):
+- P23 Remote desktop, Citrix, VMware and published programs (missing):
+
+**Support and licence**
+
+- P24 Activation, dongle, network licence, account (missing):
+- P25 Support reports and system information (missing):
+- P26 Fix-It commands, legacy reading per program, early adopter features (missing):
+- P27 Message centre and training centre (missing):
 
 ## How to read it
 
@@ -59,7 +240,7 @@ Some ZoomText features are only in the Magnifier/Reader edition (all of the Read
 | M24 Clone | The same magnified view on two monitors | No | missing | [G p.84][G] |
 | M25 Zoom with 1x | Magnified on one monitor, a normal copy of the work on the other | Only that the other monitor stays unmagnified; nothing is copied or followed on it | missing | [G p.84][G] |
 | M26 MultiView | A separate magnified view on each monitor, each with its own zoom | No | missing | [G p.85][G] |
-| M27 Border help | Holds the pointer at the monitor edge, shows a marker, plays a sound | No | missing | [G p.105][G] |
+| M27 Border help | Holds the pointer at the monitor edge, shows a marker, plays a sound | No | missing | [G p.105-107][G] |
 | M28 Adjusts when monitors change | Plug, unplug, resolution; settings remembered for each layout | Adjusts (5.4, ADR 0009, not hand-tested). One set of settings for every layout | partly | [G p.112][G] |
 | M29 Colour and pointer changes on chosen monitors | Pick which monitors get the screen enhancements | No: they apply to the magnified view, wherever it is | missing | [G p.107][G] |
 
@@ -72,7 +253,7 @@ Some ZoomText features are only in the Magnifier/Reader edition (all of the Read
 | M32 Bold xFont text | Makes redrawn text heavier | No | missing | [G p.288][G] |
 | M33 Turn xFont off for one program | For programs where it goes wrong | No list. Clearview shows the enlarged picture where text does not match (ADR 0063) | missing | [G p.288][G] |
 | M34 Smoothing of the enlarged picture | ClearSharp or the older Legacy, or none | Bilinear, Bicubic, Sharp, Smooth edges (1.5, 1.9; Smooth edges "needs more work", Finding 14); Sharpen text edges and Remove colour fringes (6.9, 6.10, both off) | have | [G p.286][G] |
-| M35 Key to change the smoothing | Caps Lock + X | Panel only | missing | [G p.287][G] |
+| M35 Key to change the smoothing | Caps Lock + X | Panel only | missing | [G p.286][G] |
 | M36 "Best performance" or "Best text quality" | One switch for slow computers (new in 2027) | No single switch. Interpolation can be changed; redrawn text will be a separate setting | missing | [R27] |
 
 ### Colour
@@ -98,9 +279,9 @@ Some ZoomText features are only in the Magnifier/Reader edition (all of the Read
 | M48 Pointer colour | Colour of the pointer | Fill colour, outline colour and width (6.2c) | have | [G p.122][G] |
 | M49 Keep pointer size the same at every zoom | A "lock" setting | Always so: the size does not change with zoom (ADR 0010) | have | [G p.122][G] |
 | M50 Ready-made pointer schemes and an on/off key | Caps Lock + P | A checkbox chooses shape or circle; no schemes, no key | partly | [G p.121][G] |
-| M51 Pointer locator | A circle, moving rings or crosshairs round the pointer; colour, thickness; always, when still, when moving or while a key is held | No. The circle only replaces the pointer shape | missing | [G p.122][G] |
-| M52 Text cursor locator | Wedges, circle or frame round the caret, with the same choices | No | missing | [G p.125][G] |
-| M53 Focus locator | A block, line or frame on the control that has focus; margin; shown always, briefly or on a key | No. The view can follow focus but draws nothing | missing | [G p.129][G] |
+| M51 Pointer locator | A circle, moving rings or crosshairs round the pointer; colour, thickness; always, when still, when moving or while a key is held | No. The circle only replaces the pointer shape | missing | [G p.123][G] |
+| M52 Text cursor locator | Wedges, circle or frame round the caret, with the same choices | No | missing | [G p.125-127][G] |
+| M53 Focus locator | A block, line or frame on the control that has focus; margin; shown always, briefly or on a key | No. The view can follow focus but draws nothing | missing | [G p.129-131][G] |
 
 ### Live Text View
 
@@ -120,14 +301,14 @@ Some ZoomText features are only in the Magnifier/Reader edition (all of the Read
 | M60 Choose what is followed | A checkbox for each of seven kinds | Only focus has a switch. Mouse and caret are always followed | partly | [G p.144][G] |
 | M61 Limit following to one area | | No | missing | [G p.144][G] |
 | M62 Centred or edge alignment | Keep the tracked thing in the middle, or only scroll when it nears an edge | Fixed: pointer centred; caret held while inside the middle of the view, then centred (ADR 0008) | partly | [G p.146][G] |
-| M63 Set the edge margin | 0 to 50% | Fixed | missing | [G p.146][G] |
+| M63 Set the edge margin | 0 to 50% | Fixed | missing | [G p.146-147][G] |
 | M64 Smart alignment | Shows as much of the parent menu or window as it can | No. A control too big for the view shows its start | missing | [G p.146][G] |
-| M65 True centre tracking | The tracked thing stays in the centre of the monitor even at the screen's edge, also at 1x | No: the view stops at the screen edge | missing | [G p.147][G], [VC] |
-| M66 Bring the pointer into view | Moving the mouse jumps the pointer into the view | No. The view goes to the pointer | missing | [G p.149][G] |
-| M67 Move the pointer to the focused control | The pointer jumps to menu items and dialog controls | No | missing | [G p.149][G] |
+| M65 True centre tracking | The tracked thing stays in the centre of the monitor even at the screen's edge, also at 1x | No: the view stops at the screen edge | missing | [G p.147-148][G], [VC] |
+| M66 Bring the pointer into view | Moving the mouse jumps the pointer into the view | No. The view goes to the pointer | missing | [G p.149-150][G] |
+| M67 Move the pointer to the focused control | The pointer jumps to menu items and dialog controls | No | missing | [G p.149-150][G] |
 | M68 Hold a key to hold the pointer | Shift: straight across or up and down. Ctrl: stay in the window | No | missing | [G p.150][G] |
 | M69 Smooth panning | The view glides instead of jumping | Follow speed slider | have | [G p.151][G] |
-| M70 Panning choices | How far a move may be and still glide; glide only while a key is held; on/off key | Speed only | partly | [G p.151][G] |
+| M70 Panning choices | How far a move may be and still glide; glide only while a key is held; on/off key | Speed only | partly | [G p.151-152][G] |
 | M71 Photo Tracking | Moves the view from object to object in a picture, offline (new in 2027) | No | missing | [R27], [VC] |
 
 ### Reaching what the screen capture cannot
@@ -136,7 +317,7 @@ Some ZoomText features are only in the Magnifier/Reader edition (all of the Read
 |---|---|---|---|---|
 | M72 Magnify programs that block screen capture | 2027: a simpler second way of magnifying, on Caps Lock + D | No. Such content shows black or not at all (not tested) | missing | [R27], [VC] |
 | M73 Magnify the sign-in screen and secure prompts | Zoom, invert and voice there | No (ADR 0055: never the secure desktop or sign-in screen) | missing | [G p.28][G] |
-| M74 Work in programs run as administrator | ZoomText installs system parts with administrator rights; the guide does not name this case | UIAccess build (6.4) is built; signing and installer (6.5 to 6.7) on hold; speech there is 13.2. Keys typed there are not seen today (Finding 41) | planned | [G p.11][G] |
+| M74 Work in programs run as administrator | The guide says installing needs administrator rights; it does not name this case | UIAccess build (6.4) is built; signing and installer (6.5 to 6.7) on hold; speech there is 13.2. Keys typed there are not seen today (Finding 41) | planned | [G p.13][G] |
 | M75 Screen sharing shows the magnified view | A display setting lets others in a meeting see your magnification | No: others see the normal screen | missing | [G p.334][G] |
 | M76 Choose the graphics adapter or capture method | For black screens and slow systems | No | missing | [G p.332][G], [R2605], [W11] |
 
@@ -196,8 +377,8 @@ Some ZoomText features are only in the Magnifier/Reader edition (all of the Read
 | S38 Say, spell and spell phonetically | Press the key again to spell the word, then "Alpha, Bravo" | No | missing | [G p.193, p.216][G] |
 | S39 Say the current character, word, line, sentence or paragraph without moving | Keys that work while editing | No | missing | [G p.215][G] |
 | S40 Move the text cursor by sentence and speak it | Caps Lock + Alt + Left and Right | No: Clearview never moves a program's caret | missing | [G p.215][G] |
-| S41 Caret left at the last word read | When reading ends | No (as S40) | missing | [G p.192][G] |
-| S42 Highlight shape and colour | Block, underline, frame or wedge; thickness; see-through | Frame, underline, block or off; colour and thickness (12.5) | partly | [G p.195][G] |
+| S41 Caret left at the last word read | When reading ends | No (as S40) | missing | [G p.191][G] |
+| S42 Highlight shape and colour | Block, underline, frame or wedge; thickness; see-through | Frame, underline, block or off; colour and thickness (12.5) | partly | [G p.195-196][G] |
 | S43 How the view follows the highlight | Edge, centre or jump ahead | Follow on or off, one way (12.4b) | partly | [G p.196][G] |
 | S44 A separate reading speed | | No: one rate | missing | [G p.202][G] |
 | S45 "Beginning of document" and "end of document" | | "Top of text" and "End of text" (ADR 0029) | have | [G p.203][G] |
@@ -211,9 +392,9 @@ Some ZoomText features are only in the Magnifier/Reader edition (all of the Read
 |---|---|---|---|---|
 | S49 Reading zones | Up to 10 saved places per program, shown and or spoken on a key | No | missing | [G p.204][G] |
 | S50 Say window title | On a key | Ctrl+Alt+Shift+T (9.8a, not hand-tested) | have | [G p.218][G] |
-| S51 Say focus | | Ctrl+Alt+Shift+F (9.8a, not hand-tested) | have | [G p.218][G] |
+| S51 Say focus | | Ctrl+Alt+Shift+F (9.8a, not hand-tested) | have | [G p.219][G] |
 | S52 Say dialog message | | Ctrl+Alt+Shift+W reads the window or dialog (9.8b, not hand-tested) | have | [G p.218][G] |
-| S53 Say default button, group, tab, status bar | Each on its own key | Only as part of W (S52) | partly | [G p.218][G] |
+| S53 Say default button, group, tab, status bar | Each on its own key | Only as part of W (S52) | partly | [G p.218-219][G] |
 | S54 Say date and time | | No | missing | [G p.218][G] |
 | S55 Say clipboard and selected text | | No | missing | [G p.218][G] |
 | S56 Say spreadsheet cell titles, formula, comment | Excel | No | missing | [G p.218][G] |
@@ -260,11 +441,11 @@ Some ZoomText features are only in the Magnifier/Reader edition (all of the Read
 | P15 Welcome window and startup wizard | Steps through zoom, colour and speech on first run | A spoken line at first start (13.1a); no wizard | partly | [G p.19, p.280][G], [R2505] |
 | P16 Ask before quitting | | No | missing | [G p.281][G] |
 | P17 Choose taskbar button, tray icon or both | | Taskbar only, plus a console window | missing | [G p.284][G] |
-| P18 Interface language | | English only | missing | [G p.283][G] |
+| P18 Interface language | | English only | missing | [G p.283-284][G] |
 | P19 Built-in help | Help inside the program, tooltips, F1 | Hover text on some controls and TESTER.md | partly | [G p.26][G] |
 | P20 Installer | | 6.6 (ADR 0057), on hold | planned | [G p.11][G] |
 | P21 Automatic updates | | No (ADR 0057) | missing | [G p.17, p.281][G] |
-| P22 Windows 11, Windows 10, Server, and ARM | 64-bit | Windows 11 is what is tested; the installer design leaves ARM out; Windows 10 and Server not tried | partly | [G p.10][G] |
+| P22 Windows 11, Windows 10, Server, and ARM | 64-bit | Windows 11 is what is tested; the installer design leaves ARM out; Windows 10 and Server not tried | partly | [G p.12][G] |
 | P23 Remote desktop, Citrix, VMware and published programs | Speech and magnification through a remote session (some need a subscription) | No support built; typing echo is off in remote desktop windows | missing | [G p.323][G], [R2609], [P] |
 
 ### Support and licence
