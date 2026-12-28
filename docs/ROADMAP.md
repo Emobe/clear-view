@@ -1,6 +1,6 @@
 # ROADMAP
 
-Windows v1 only. Read docs/PRODUCT.md first: it says what v1 is and what it isn't, and it wins if this file disagrees with it. Speech (v1.1) is planned in "Speech track (v1.1)" below, and redrawn text (M7) in Phase 14. Other work after v1 is listed under "Later" in PRODUCT.md and is not planned here.
+Windows v1 only. Read docs/PRODUCT.md first: it says what v1 is and what it isn't, and it wins if this file disagrees with it. Speech (v1.1) is planned in "Speech track (v1.1)" below, and redrawn text (M7) in Phase 14. Phase 15 (UI remake) is named but not planned yet, and Phase 16 compares Clearview with ZoomText. Other work after v1 is listed under "Later" in PRODUCT.md and is not planned here.
 
 Numbered items. Commands take the number: `/flow:step 1.3`, `/flow:adr 2.1`. Status lives in docs/STATUS.md, decisions in docs/adr/. Each phase ends in a state that builds, runs and does not regress the one before. Items marked (ADR first) need an Accepted ADR before any code. Items marked (you) are done by you, not the agent: `/flow:next` tells you what to do, and you run `/flow:approve` with that number once it's done.
 
@@ -275,16 +275,29 @@ Text drawn again from its own font at the zoomed size, like ZoomText's xFont (PR
 Acceptance: at 10x in Brave, ordinary text on a still page has even stems in one solid colour; no wrong, doubled or covered text ever shows; with the setting off the output and the speed are as before.
 
 14.1 Measure: a dev-only `text_probe` example, run by Claude on a hidden desktop: reading speed with batched calls and the range guard, at 100% and 150%, in Brave, Notepad and File Explorer, and what the picture check gives. Results in docs/prototypes/redrawn-text.md. Stops the phase if a 10x view takes over 300 ms in Brave (pending ADR 0061, 0063).
-14.2 Core: `TextRun`, `TextScene`, sizes and fitting, `text_check`, when to read again; unit tests, nothing visible (pending ADR 0061, 0062, 0063).
+14.2 Split by ADR 0064 into 14.2a and 14.2b, because 14.1 met the stop rule:
+14.2a Measure again: `text_probe` finds the text by walking the element tree, with the stricter check, on still and scrolled pages and on a local page with password fields; run by Claude on a hidden desktop. Results in docs/prototypes/redrawn-text.md. Stops the phase if a 10x view takes over 300 ms on Wikipedia, GitHub or BBC News, if password text is read, or if the check lets too much wrong text through (pending ADR 0064, 0065).
+14.2b (ADR first: ADR 0064 must also read links and not miss whole views; no similar font) Core: `TextRun`, `TextScene`, sizes and fitting, `text_check`, the walk's rules, when to read again; unit tests, nothing visible (ADR 0061 to 0065).
 14.3 Text layer: DirectWrite glyph masks, the atlas, the layer and the shader, with a fixed test scene; bench row (pending ADR 0062).
-14.4 The text thread and the setting `redraw_text`, off by default, for Brave, Chrome and Edge, in fullscreen and docked. The first build you can use (pending ADR 0061, 0063).
-14.5 A similar font where the page's font is unknown, such as BBC News (pending ADR 0063).
+14.4 The text thread and the setting `redraw_text`, off by default, for Brave, Chrome and Edge, in fullscreen and docked. The first build you can use (ADR 0061, 0063, pending ADR 0064, 0065).
+14.5 Dropped (your decision, 2026-12-28, after 14.2a): a similar font where the page's font is unknown, such as BBC News. It let wrong text through and kept only 28% of that page at 100% and 11% at 150%. Such pages stay as they are today. The number is not reused.
 14.6 (you) Use it in the browser for a few days: what looks wrong, whether the change after scrolling bothers you, and whether the next steps are worth it.
 14.7 File Explorer and Windows: file names, menus, Settings and dialogs. Measured first; may need sub-items.
 14.8 Notepad and code editors. The line you type on is looked at again here.
 14.9 (ADR first) LibreOffice, if it works: it gives no text through UI Automation (ADR 0025), so through IAccessible2. A probe first.
 14.10 (ADR first) Keep text sharp while scrolling, by moving it with the picture.
 14.11 (you) One week of normal use with it on. Decide the default. M7 is done when this passes.
+
+## Phase 15: UI remake
+
+Added 2026-12-27 at your request, to be planned later: it has no steps, order or ADR yet. A remake of Clearview's own UI, the settings panel. Before any code, decide with you what is wrong with the panel today and what the new one must do, then write the steps here.
+
+## Phase 16: What ZoomText has that Clearview doesn't
+
+Added 2026-12-27 at your request. Docs only, no code. Best done before Phase 15 is planned, because the new panel has to hold whatever comes out of it.
+
+16.1 Compare: every feature of the current ZoomText, magnifier and speech, from its own user guide and release notes with links, next to what Clearview has. Each is marked have, partly, planned (with the item), on the later list, or missing. Results in docs/prototypes/zoomtext-features.md. Include what the tester uses (8.3) if it is known by then.
+16.2 (you) Go through what is partly there or missing: want, later or no. What you want becomes steps here or in Phase 15, "later" goes in PRODUCT.md "Later", and "no" is recorded with the reason.
 
 ## Speech track: later, not planned here
 

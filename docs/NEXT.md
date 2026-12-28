@@ -1,12 +1,14 @@
 # Next
 
 State: ready
-Item: 6.8 (you) One week of normal use by the tester instead of ZoomText, with the plain tester build (`cargo build --release`). Phase 14 (M7) is stopped by ADR 0061 after 14.1 and waits for your decision: end it, or go on with a new way to find the lines, which starts with `/flow:adr 14.2` (a new ADR in place of ADR 0061's reading by `GetVisibleRanges`, and a change to ADR 0063 for similar fonts). Do not start 14.2 before that. The defaults for sharpening (6.9) and fringe removal (6.10) are not picked yet; both are off.
+Item: 14.2b Core (M7), ADR first: run `/flow:adr 14.2b`. Your decisions in chat on 2026-12-28, after 14.2a met ADR 0065's stop rule: drop the similar font (14.5), and go on with the page's own font. The ADR has to change ADR 0064 so that links are read and a view is not missed when the nine points fall beside the text, and take the similar font out of ADR 0063 and 0065. Numbers for both: docs/prototypes/redrawn-text.md "Third run". Do not start `/flow:step 14.2b` before it is Accepted. Also open and not waiting for this: 6.8 (you), one week of normal use by the tester with the plain tester build (`cargo build --release`), and 16.1 (docs only). The defaults for sharpening (6.9) and fringe removal (6.10) are not picked yet; both are off.
 Branch: none
-ADR: none for 6.8
-Last approved: 14.1, step/14.1-text-probe (PR #186), 2026-12-27, by your /flow:approve with no notes. Before it: 6.10, step/6.10-remove-fringes (PR #183), 2026-12-27, by your /flow:approve with no notes. Before it: 6.9, step/6.9-sharpen-text (PR #182), 2026-12-27, by your /flow:approve with no notes. Before it: 6.4, step/6.4-uiaccess-build (PR #180), 2026-12-27, by your /flow:approve with no notes. The signed exe has not been run: docs/STATUS.md "Needs your run", commands in PR #180. Before it: B-012, fix/B-012-dotnet-text-box-timeout (PR #178, merged), 2026-12-27, by your /flow:approve B-012 with no notes; ADR 0054 was accepted with its plan. Still yours: the Status lines of 0008 ("partly superseded by 0052") and of 0028 and 0035 ("partly superseded by 0049").
+ADR: none yet for the change; 0061 to 0065 are Accepted
+Last approved: 14.2a, step/14.2a-find-lines (PR #187), 2026-12-28, by your /flow:approve with no notes. Before it: 14.1, step/14.1-text-probe (PR #186), 2026-12-27, by your /flow:approve with no notes. Before it: 6.10, step/6.10-remove-fringes (PR #183), 2026-12-27, by your /flow:approve with no notes. Before it: 6.9, step/6.9-sharpen-text (PR #182), 2026-12-27, by your /flow:approve with no notes. Before it: 6.4, step/6.4-uiaccess-build (PR #180), 2026-12-27, by your /flow:approve with no notes. The signed exe has not been run: docs/STATUS.md "Needs your run", commands in PR #180. Before it: B-012, fix/B-012-dotnet-text-box-timeout (PR #178, merged), 2026-12-27, by your /flow:approve B-012 with no notes; ADR 0054 was accepted with its plan. Still yours: the Status lines of 0008 ("partly superseded by 0052") and of 0028 and 0035 ("partly superseded by 0049").
 Stacking: off (your decision, 2026-12-25). It was on from 2026-12-24 on integration/13-speech.
 Integration branch: none
+
+Way back into Phase 14 (2026-12-27, your /flow:adr 14.2): 14.1 stopped the phase because `GetVisibleRanges` answers for the whole page. A second trial, throwaway code on a hidden desktop, found the text of a view in 54 to 312 ms by walking the element tree (ADR 0064), against 1.1 to 2.5 s on BBC News and GitHub. The check of 0063 was found to let 94% of made-up wrong text through with the similar font, so ADR 0065 makes it stricter; about half of BBC News then turns sharp. No product code was written and the trial is deleted. Both were accepted by your /flow:approve on 2026-12-27 with no notes. The Status lines of 0061 ("partly superseded by 0064") and 0063 ("partly superseded by 0065") are yours to change or ask for.
 
 Text smoothing (2026-12-27, /flow:adr with free text, Finding 14): ADR 0058 and 0059 (adr/text-smoothing, PR #181, docs only) were accepted by your /flow:approve with no notes. The numbers in them come from a throwaway CPU trial on GDI+ text; no shader code was written, no GPU was used and no browser text was tried. After them, the item is again: 6.8 (you) One week of normal use by the tester instead of ZoomText, with the plain tester build (`cargo build --release`), which needs no certificate. On hold until much later (your decision, 2026-12-27): signing (6.5a), and with it 6.5b, 6.6, 6.7 and 13.2, because an unsigned UIAccess exe does not start. Do not offer them as next. 13.3 (you) and 13.4 (you) are also open. 6.3 is decided by ADR 0055, 0056 and 0057 and has no code of its own; it is not in the Done list yet.
 
@@ -21,6 +23,15 @@ B-019 was built on 2026-12-25 from ADR 0048 and approved the same day (docs/BUGS
 ## Verify
 
 Nothing waits for a test.
+
+## How 14.2a got here
+
+- Result (docs/prototypes/redrawn-text.md "Third run"): speed, passwords and the page's own font are inside the limits. The similar font is not: 2 of 3497 wrong texts passed on BBC News at 100%, where ADR 0065 allows none, and it keeps only 28% of that page at 100% and 11% at 150%.
+- BBC News was run again on 2026-12-28 with links read: the four runs marked as covered that passed are the cookie banner's own words, so the banner is no reason against reading links.
+- Plan approved in chat on 2026-12-27, with these readings: the 300 ms is judged for each page, scale and scroll place, with finding the text element counted; two texts are alike by the share of characters both have in order; the 1% is judged over all pages, once for each scale.
+- Built: `text_probe` walks the element tree (`examples/common/text_walk.rs`), the limits of ADR 0065 in `text_check.rs`, `--scroll`, `--secret`, `--around` and `--accept-parent`. It no longer uses the app's range guard, so range_guard.rs lost the `#[path]` that was there for it. No change to what the app does.
+- `--accept-parent` is not in ADR 0064. It measures what reading links would cost and is off unless asked for.
+- Phase 15 (UI remake) and Phase 16 (compare with ZoomText) were added to the roadmap on the same branch, at your request.
 
 ## How 14.1 got here
 

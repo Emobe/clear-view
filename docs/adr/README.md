@@ -94,3 +94,5 @@ What gets easier, what gets harder, what to revisit and when.
 - 0061 Redraw text from its font, read through UI Automation (Accepted; supersedes in part 0006: text re-rendering is not an option)
 - 0062 Draw the text with DirectWrite into a layer under the pointer (Accepted; extends 0002, needs 0061, supersedes nothing)
 - 0063 Show redrawn text only where it matches the picture (Accepted; needs 0061 and 0062, supersedes nothing)
+- 0064 Find the text in the view by walking the element tree (Accepted; supersedes in part 0061: reading by `GetVisibleRanges`, the rest of the window, the range guard for each line)
+- 0065 A stricter check against the picture, and a second read after scrolling (Accepted; supersedes in part 0063: the limits, the blur, and when text is read again)
