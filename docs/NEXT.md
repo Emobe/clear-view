@@ -1,10 +1,10 @@
 # Next
 
-State: awaiting-approval
-Item: 14.2a Measure again: `text_probe` finds the text by walking the element tree, with the stricter check (first part of 14.2, split by ADR 0064). Then 14.2b Core. Also open and not waiting for this: 6.8 (you), one week of normal use by the tester with the plain tester build (`cargo build --release`). The defaults for sharpening (6.9) and fringe removal (6.10) are not picked yet; both are off.
-Branch: step/14.2a-find-lines
-ADR: 0064 and 0065 (Accepted 2026-12-27). Plan approved in chat on 2026-12-27.
-Last approved: 14.1, step/14.1-text-probe (PR #186), 2026-12-27, by your /flow:approve with no notes. Before it: 6.10, step/6.10-remove-fringes (PR #183), 2026-12-27, by your /flow:approve with no notes. Before it: 6.9, step/6.9-sharpen-text (PR #182), 2026-12-27, by your /flow:approve with no notes. Before it: 6.4, step/6.4-uiaccess-build (PR #180), 2026-12-27, by your /flow:approve with no notes. The signed exe has not been run: docs/STATUS.md "Needs your run", commands in PR #180. Before it: B-012, fix/B-012-dotnet-text-box-timeout (PR #178, merged), 2026-12-27, by your /flow:approve B-012 with no notes; ADR 0054 was accepted with its plan. Still yours: the Status lines of 0008 ("partly superseded by 0052") and of 0028 and 0035 ("partly superseded by 0049").
+State: ready
+Item: 6.8 (you) One week of normal use by the tester instead of ZoomText, with the plain tester build (`cargo build --release`). Phase 14 (M7) is stopped by ADR 0065 after 14.2a and waits for two decisions of yours: drop the similar font (14.5) or keep it with a stricter rule, and whether to go on with the page's own font. Going on starts with `/flow:adr 14.2b`: ADR 0064 needs a change first, because links are dropped and the nine points can miss a whole view. Do not start 14.2b before that. Claude's suggestion: drop 14.5 and go on. Not waiting for any of this: 16.1 (docs only). The defaults for sharpening (6.9) and fringe removal (6.10) are not picked yet; both are off.
+Branch: none
+ADR: none for 6.8
+Last approved: 14.2a, step/14.2a-find-lines (PR #187), 2026-12-28, by your /flow:approve with no notes. Before it: 14.1, step/14.1-text-probe (PR #186), 2026-12-27, by your /flow:approve with no notes. Before it: 6.10, step/6.10-remove-fringes (PR #183), 2026-12-27, by your /flow:approve with no notes. Before it: 6.9, step/6.9-sharpen-text (PR #182), 2026-12-27, by your /flow:approve with no notes. Before it: 6.4, step/6.4-uiaccess-build (PR #180), 2026-12-27, by your /flow:approve with no notes. The signed exe has not been run: docs/STATUS.md "Needs your run", commands in PR #180. Before it: B-012, fix/B-012-dotnet-text-box-timeout (PR #178, merged), 2026-12-27, by your /flow:approve B-012 with no notes; ADR 0054 was accepted with its plan. Still yours: the Status lines of 0008 ("partly superseded by 0052") and of 0028 and 0035 ("partly superseded by 0049").
 Stacking: off (your decision, 2026-12-25). It was on from 2026-12-24 on integration/13-speech.
 Integration branch: none
 
@@ -22,14 +22,12 @@ B-019 was built on 2026-12-25 from ADR 0048 and approved the same day (docs/BUGS
 
 ## Verify
 
-Nothing to try in the app: it did not change.
-
-1. Read docs/prototypes/redrawn-text.md "Third run", its "Result" first. Speed, passwords and the page's own font pass. The similar font meets ADR 0065's stop rule: 2 of 3497 wrong texts passed on BBC News, and it allows none.
-2. Decide on the similar font (14.5): drop it, or keep it with a stricter rule. It keeps 28% of BBC News at 100% and 11% at 150%.
-3. Decide whether Phase 14 goes on with the page's own font. If so, ADR 0064 needs a change before 14.2b, by `/flow:adr`: links are dropped, and the nine points can miss a whole view.
+Nothing waits for a test.
 
 ## How 14.2a got here
 
+- Result (docs/prototypes/redrawn-text.md "Third run"): speed, passwords and the page's own font are inside the limits. The similar font is not: 2 of 3497 wrong texts passed on BBC News at 100%, where ADR 0065 allows none, and it keeps only 28% of that page at 100% and 11% at 150%.
+- BBC News was run again on 2026-12-28 with links read: the four runs marked as covered that passed are the cookie banner's own words, so the banner is no reason against reading links.
 - Plan approved in chat on 2026-12-27, with these readings: the 300 ms is judged for each page, scale and scroll place, with finding the text element counted; two texts are alike by the share of characters both have in order; the 1% is judged over all pages, once for each scale.
 - Built: `text_probe` walks the element tree (`examples/common/text_walk.rs`), the limits of ADR 0065 in `text_check.rs`, `--scroll`, `--secret`, `--around` and `--accept-parent`. It no longer uses the app's range guard, so range_guard.rs lost the `#[path]` that was there for it. No change to what the app does.
 - `--accept-parent` is not in ADR 0064. It measures what reading links would cost and is off unless asked for.
