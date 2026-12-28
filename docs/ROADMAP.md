@@ -270,16 +270,16 @@ The 9.6c1 run fired the first stop condition (STATUS Findings 35 to 38), so ADR 
 
 ## Phase 14: Redrawn text (M7)
 
-Text drawn again from its own font at the zoomed size, like ZoomText's xFont (PRODUCT.md "Redrawn text (M7)"). Built while the release steps of Phase 6 are on hold; v1 does not wait for it. ADR 0061, 0062 and 0063.
+Text drawn again from its own font at the zoomed size, like ZoomText's xFont (PRODUCT.md "Redrawn text (M7)"). Built while the release steps of Phase 6 are on hold; v1 does not wait for it. ADR 0061 to 0068.
 
 Acceptance: at 10x in Brave, ordinary text on a still page has even stems in one solid colour; no wrong, doubled or covered text ever shows; with the setting off the output and the speed are as before.
 
 14.1 Measure: a dev-only `text_probe` example, run by Claude on a hidden desktop: reading speed with batched calls and the range guard, at 100% and 150%, in Brave, Notepad and File Explorer, and what the picture check gives. Results in docs/prototypes/redrawn-text.md. Stops the phase if a 10x view takes over 300 ms in Brave (pending ADR 0061, 0063).
 14.2 Split by ADR 0064 into 14.2a and 14.2b, because 14.1 met the stop rule:
 14.2a Measure again: `text_probe` finds the text by walking the element tree, with the stricter check, on still and scrolled pages and on a local page with password fields; run by Claude on a hidden desktop. Results in docs/prototypes/redrawn-text.md. Stops the phase if a 10x view takes over 300 ms on Wikipedia, GitHub or BBC News, if password text is read, or if the check lets too much wrong text through (pending ADR 0064, 0065).
-14.2b (ADR first: ADR 0064 must also read links and not miss whole views; no similar font) Core: `TextRun`, `TextScene`, sizes and fitting, `text_check`, the walk's rules, when to read again; unit tests, nothing visible (ADR 0061 to 0065).
-14.3 Text layer: DirectWrite glyph masks, the atlas, the layer and the shader, with a fixed test scene; bench row (pending ADR 0062).
-14.4 The text thread and the setting `redraw_text`, off by default, for Brave, Chrome and Edge, in fullscreen and docked. The first build you can use (ADR 0061, 0063, pending ADR 0064, 0065).
+14.2b Core: `TextRun`, `TextScene`, sizes and fitting, `text_check`, the walk's rules, when to read again; unit tests, nothing visible (ADR 0061 to 0068). Links are read and whole views are not missed; no similar font.
+14.3 Text layer: DirectWrite glyph masks, the atlas, the layer and the shader, with a fixed test scene; bench row (ADR 0062, 0067, 0068).
+14.4 The text thread and the setting `redraw_text`, off by default, for Brave, Chrome and Edge, in fullscreen and docked. The first build you can use (ADR 0061, 0063 to 0068).
 14.5 Dropped (your decision, 2026-12-28, after 14.2a): a similar font where the page's font is unknown, such as BBC News. It let wrong text through and kept only 28% of that page at 100% and 11% at 150%. Such pages stay as they are today. The number is not reused.
 14.6 (you) Use it in the browser for a few days: what looks wrong, whether the change after scrolling bothers you, and whether the next steps are worth it.
 14.7 File Explorer and Windows: file names, menus, Settings and dialogs. Measured first; may need sub-items.

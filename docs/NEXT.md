@@ -1,9 +1,10 @@
 # Next
 
-State: ready
-Item: 14.2b Core (M7), ADR first: run `/flow:adr 14.2b`. Your decisions in chat on 2026-12-28, after 14.2a met ADR 0065's stop rule: drop the similar font (14.5), and go on with the page's own font. The ADR has to change ADR 0064 so that links are read and a view is not missed when the nine points fall beside the text, and take the similar font out of ADR 0063 and 0065. Numbers for both: docs/prototypes/redrawn-text.md "Third run". Do not start `/flow:step 14.2b` before it is Accepted. Also open and not waiting for this: 6.8 (you), one week of normal use by the tester with the plain tester build (`cargo build --release`), and 16.1 (docs only). The defaults for sharpening (6.9) and fringe removal (6.10) are not picked yet; both are off.
-Branch: none
-ADR: none yet for the change; 0061 to 0065 are Accepted
+State: in-progress
+Item: Milestone 14, Redrawn text (Phase 14, M7): 14.2b, 14.3 and 14.4. It stops before 14.6 (you). Also open and not waiting for this: 6.8 (you), one week of normal use by the tester with the plain tester build (`cargo build --release`). The defaults for sharpening (6.9) and fringe removal (6.10) are not picked yet; both are off.
+Branch: milestone/14-redrawn-text
+Yolo run: 14, 16
+ADR: 0061 to 0065 (Accepted), 0066 to 0068 (auto-accepted by your /flow:yolo on 2026-12-28, branch adr/14-redrawn-text-reading)
 Last approved: 14.2a, step/14.2a-find-lines (PR #187), 2026-12-28, by your /flow:approve with no notes. Before it: 14.1, step/14.1-text-probe (PR #186), 2026-12-27, by your /flow:approve with no notes. Before it: 6.10, step/6.10-remove-fringes (PR #183), 2026-12-27, by your /flow:approve with no notes. Before it: 6.9, step/6.9-sharpen-text (PR #182), 2026-12-27, by your /flow:approve with no notes. Before it: 6.4, step/6.4-uiaccess-build (PR #180), 2026-12-27, by your /flow:approve with no notes. The signed exe has not been run: docs/STATUS.md "Needs your run", commands in PR #180. Before it: B-012, fix/B-012-dotnet-text-box-timeout (PR #178, merged), 2026-12-27, by your /flow:approve B-012 with no notes; ADR 0054 was accepted with its plan. Still yours: the Status lines of 0008 ("partly superseded by 0052") and of 0028 and 0035 ("partly superseded by 0049").
 Stacking: off (your decision, 2026-12-25). It was on from 2026-12-24 on integration/13-speech.
 Integration branch: none
@@ -19,6 +20,21 @@ Started fresh on 2026-12-25 (your decision): the unapproved work on B-019, B-018
 Probe run of 2026-12-25 (plan approved in chat; run by Claude at your request with `scripts/verify`, self-test all PASS, 0 `timed out` lines; settings.json restored with the same hash). Numbers and table in docs/prototypes/caret-sources.md "The unit at the end of a web text box". Brave and Edge alike, End and Right at the end of a text input, a textarea and `abc` before a filled or empty password field, 16 of 16 keys: `fit unit-doc 1 1 1 1  caret-doc 1 1  unit-at-doc-end 1 0`. ADR 0047 needs `unit-at-doc-end 0 0`, so the fix was not written. Notepad: `unit-doc 0 1 1 0`, `unit-at-doc-end 0 0`, "blank" as before.
 
 B-019 was built on 2026-12-25 from ADR 0048 and approved the same day (docs/BUGS.md "Fixed", docs/STATUS.md "Works"). The Status lines of 0038 ("partly superseded by 0047 and 0048") and 0047 ("superseded in part by 0048") are still yours to change or ask for.
+
+## Milestone
+
+Nothing here is recorded as done: only your /flow:approve does that.
+
+- 14.2b: pending
+- 14.3: pending
+- 14.4: pending
+- 14.5: dropped (your decision, 2026-12-28)
+- 14.6 (you): yours, after the milestone's test
+- 14.7: blocked (waiting for 14.6, which decides whether the next steps are worth it)
+- 14.8: blocked (waiting for 14.6)
+- 14.9: blocked (waiting for 14.6; its ADR is not written)
+- 14.10: blocked (waiting for 14.6; its ADR is not written)
+- 14.11 (you): yours
 
 ## Verify
 
