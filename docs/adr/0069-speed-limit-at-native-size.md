@@ -1,6 +1,6 @@
 # 0069: Judge the text layer's speed at the monitor's own size
 
-Status: Proposed
+Status: Accepted (auto: /flow:yolo, 2026-12-28)
 Date: 2026-12-28
 Item: 14.3 (Phase 14, M7)
 Supersedes: in part 0062 (the size at which "over 3 ms in all, stop and report" is judged). Everything else in 0062 stays, also the 3 ms.
