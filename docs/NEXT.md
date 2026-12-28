@@ -26,8 +26,8 @@ B-019 was built on 2026-12-25 from ADR 0048 and approved the same day (docs/BUGS
 Nothing here is recorded as done: only your /flow:approve does that.
 
 - 14.2b: built, step/14.2b-text-core, not tested by you
-- 14.3: in progress (built on step/14.3-text-layer)
-- 14.4: pending (needs 14.3)
+- 14.3: built, step/14.3-text-layer, not tested by you
+- 14.4: in progress
 - 14.5: dropped (your decision, 2026-12-28)
 - 14.6 (you): yours, after the milestone's test
 - 14.7: blocked (waiting for 14.6, which decides whether the next steps are worth it)
