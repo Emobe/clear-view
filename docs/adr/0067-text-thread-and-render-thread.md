@@ -1,6 +1,6 @@
 # 0067: How the text thread and the render thread work together
 
-Status: Proposed
+Status: Accepted (auto: /flow:yolo, 2026-12-28)
 Date: 2026-12-28
 Item: 14.2b, 14.3 and 14.4 (Phase 14, M7)
 Supersedes: in part 0063 ("Reading again", and which pixels the render thread keeps); in part 0065 ("Reading again"; its counts of further reads stay and are repeated here); in part 0061 ("a root marked hung after a timeout"; 0064's rule stands). Extends 0062.

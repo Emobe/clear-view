@@ -1,6 +1,6 @@
 # 0068: Check every part of a run, and put underlines where the page has them
 
-Status: Proposed
+Status: Accepted (auto: /flow:yolo, 2026-12-28)
 Date: 2026-12-28
 Item: 14.2b, 14.3 and 14.4 (Phase 14, M7)
 Supersedes: in part 0063 and 0065 ("The check": the tests below are added, none is taken away); in part 0061 (the list of attributes, and what `underline` means); in part 0062 (where the underline is drawn and what else the check hands on)

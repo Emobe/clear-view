@@ -1,6 +1,6 @@
 # 0066: Read links, find whole views by the page's boxes, no similar font
 
-Status: Proposed
+Status: Accepted (auto: /flow:yolo, 2026-12-28)
 Date: 2026-12-28
 Item: 14.2b and 14.4 (Phase 14, M7)
 Supersedes: in part 0064 (the holder in step 1, the nine points first in step 2, which boxes outside are walked in step 3, the order of step 4, "a leaf whose range has another enclosing element is dropped"); in part 0063 ("Similar font (14.5)") and 0065 (its similar font limits, their blur, and "Before 14.5"); in part 0061 (the nearest Document or Edit as the holder). The limits, the password rule and all else stay.
