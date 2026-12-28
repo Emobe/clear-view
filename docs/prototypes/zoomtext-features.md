@@ -251,7 +251,7 @@ Some ZoomText features are only in the Magnifier/Reader edition (all of the Read
 | M30 xFont: text redrawn from its font, in browsers | Letters are drawn anew at the zoomed size, so they stay sharp | Being built: 14.3 and 14.4, Brave, Chrome and Edge, off by default. 14.2b (the rules) is built. Nobody has approved them; on 28 December 14.3 was stopped on its speed limit | planned | [G p.286][G], [VC] |
 | M31 xFont in Windows and other programs | The same outside browsers | 14.7 (Explorer and Windows), 14.8 (Notepad, code editors), 14.9 (LibreOffice). Office and email programs have no item | planned | [G p.286][G] |
 | M32 Bold xFont text | Makes redrawn text heavier | No | missing | [G p.288][G] |
-| M33 Turn xFont off for one program | For programs where it goes wrong | No list. Clearview shows the enlarged picture where text does not match (ADR 0063) | missing | [G p.288][G] |
+| M33 Turn xFont off for one program | For programs where it goes wrong | No list. The design keeps the enlarged picture where text does not match (ADR 0063) | missing | [G p.288][G] |
 | M34 Smoothing of the enlarged picture | ClearSharp or the older Legacy, or none | Bilinear, Bicubic, Sharp, Smooth edges (1.5, 1.9; Smooth edges "needs more work", Finding 14); Sharpen text edges and Remove colour fringes (6.9, 6.10, both off) | have | [G p.286][G] |
 | M35 Key to change the smoothing | Caps Lock + X | Panel only | missing | [G p.286][G] |
 | M36 "Best performance" or "Best text quality" | One switch for slow computers (new in 2027) | No single switch. Interpolation can be changed; redrawn text will be a separate setting | missing | [R27] |
