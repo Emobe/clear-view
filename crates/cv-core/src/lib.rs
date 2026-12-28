@@ -40,6 +40,8 @@ pub struct Frame {
     pub height: u32,
     /// Raw BGRA8 pixel data, row-major, top-down.
     pub data: Vec<u8>,
+    /// The monitor it shows: the captured output's `OutputInfo::idx` (ADR 0067).
+    pub output: u32,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
@@ -201,6 +203,9 @@ pub struct AppState {
     /// Take the coloured edges ClearType gives text out of the magnified view (ADR 0059), in every
     /// interpolation mode. Old files load it off.
     pub remove_fringes: bool,
+    /// Draw text again from its own font instead of enlarging its pixels (ADR 0061, 0063). Nothing
+    /// uses it yet (roadmap 14.4). Old files load it off.
+    pub redraw_text: bool,
     pub display_mode: DisplayMode,
     /// Panel size as a percentage of the relevant screen dimension
     /// (`PANEL_SIZE_MIN`–`PANEL_SIZE_MAX`). Ignored in Fullscreen mode.
@@ -282,6 +287,7 @@ impl Default for AppState {
             sharpen_text: false,
             sharpen_strength: 1.0,
             remove_fringes: false,
+            redraw_text: false,
             display_mode: DisplayMode::Fullscreen,
             panel_size: 50,
             panel_follows_monitor: false,
@@ -498,6 +504,31 @@ impl ScreenRect {
             && y >= top
             && y < top + i64::from(self.height)
     }
+
+    /// Right and bottom edges, both outside.
+    fn ends(&self) -> (i64, i64) {
+        (i64::from(self.left) + i64::from(self.width), i64::from(self.top) + i64::from(self.height))
+    }
+
+    /// The part both have; `None` when that is empty, also when they only touch.
+    pub fn intersection(&self, other: &ScreenRect) -> Option<ScreenRect> {
+        let (left, top) = (self.left.max(other.left), self.top.max(other.top));
+        let ((right, bottom), (other_right, other_bottom)) = (self.ends(), other.ends());
+        let (width, height) =
+            (right.min(other_right) - i64::from(left), bottom.min(other_bottom) - i64::from(top));
+        (width > 0 && height > 0).then_some(ScreenRect { left, top, width: width as u32, height: height as u32 })
+    }
+
+    /// Whether they have a part in common.
+    pub fn intersects(&self, other: &ScreenRect) -> bool {
+        self.intersection(other).is_some()
+    }
+
+    /// Whether all of `other` lies inside.
+    pub fn contains_rect(&self, other: &ScreenRect) -> bool {
+        let ((right, bottom), (other_right, other_bottom)) = (self.ends(), other.ends());
+        self.left <= other.left && self.top <= other.top && other_right <= right && other_bottom <= bottom
+    }
 }
 
 /// For logs: `(x, y)`.
@@ -576,6 +607,7 @@ mod tests {
             sharpen_text: true,
             sharpen_strength: 0.6,
             remove_fringes: true,
+            redraw_text: true,
             display_mode: DisplayMode::Docked(Edge::Left),
             panel_size: 30,
             panel_follows_monitor: true,
@@ -630,6 +662,32 @@ mod tests {
             assert_eq!(s.sharpen_strength, 1.0);
             assert_eq!(s.sharpening(), 0.0);
         }
+    }
+
+    /// ADR 0063: off, also for a file from before the setting, and saved.
+    #[test]
+    fn redrawn_text_defaults_off_and_old_files_load_it() {
+        assert!(!AppState::default().redraw_text);
+        let s: AppState = serde_json::from_str(r#"{"sharpen_text": true}"#).unwrap();
+        assert!(!s.redraw_text);
+        let s: AppState = serde_json::from_str(r#"{"redraw_text": true}"#).unwrap();
+        assert!(s.redraw_text);
+    }
+
+    #[test]
+    fn rectangles_that_touch_have_nothing_in_common() {
+        let rect = |left, top, width, height| ScreenRect { left, top, width, height };
+        let a = rect(-50, 0, 100, 100);
+        assert_eq!(a.intersection(&rect(0, 50, 500, 500)), Some(rect(0, 50, 50, 50)));
+        for other in [rect(50, 0, 10, 10), rect(-60, 0, 10, 10), rect(0, 100, 10, 10), rect(0, -10, 10, 10), rect(0, 10, 0, 5)] {
+            assert_eq!(a.intersection(&other), None, "{other}");
+            assert!(!a.intersects(&other) && !other.intersects(&a), "{other}");
+        }
+        // Up to the edges of what a coordinate can be.
+        let all = rect(i32::MIN, i32::MIN, u32::MAX, u32::MAX);
+        assert_eq!(all.intersection(&a), Some(a));
+        assert!(all.contains_rect(&a) && a.contains_rect(&a) && !a.contains_rect(&all));
+        assert!(!a.contains_rect(&rect(-50, 0, 101, 100)) && !a.contains_rect(&rect(-51, 0, 100, 100)));
     }
 
     /// ADR 0059: off, also for a file from before the setting.

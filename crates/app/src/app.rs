@@ -526,6 +526,7 @@ fn apply_changes(live: &mut AppState, before: &AppState, after: &AppState) {
         sharpen_text,
         sharpen_strength,
         remove_fringes,
+        redraw_text,
         display_mode,
         panel_size,
         panel_follows_monitor,
@@ -720,6 +721,15 @@ mod tests {
     fn the_fringe_setting_is_copied() {
         let before = AppState::default();
         let after = AppState { remove_fringes: true, ..before.clone() };
+        let mut live = AppState { enabled: true, ..before.clone() };
+        apply_changes(&mut live, &before, &after);
+        assert_eq!(live, AppState { enabled: true, ..after });
+    }
+
+    #[test]
+    fn the_redrawn_text_setting_is_copied() {
+        let before = AppState::default();
+        let after = AppState { redraw_text: true, ..before.clone() };
         let mut live = AppState { enabled: true, ..before.clone() };
         apply_changes(&mut live, &before, &after);
         assert_eq!(live, AppState { enabled: true, ..after });
