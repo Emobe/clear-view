@@ -86,7 +86,7 @@ Text is drawn again from its own font at the zoomed size, instead of enlarging i
 - Browsers first (Brave, Chrome, Edge), then File Explorer and Windows, then Notepad and code editors, then LibreOffice if it can be made to work.
 - Where text can't be read or doesn't match the picture, the enlarged picture shows, as today. It must never show wrong text or break.
 - While a page scrolls the enlarged picture may show; text turns sharp when it stops.
-- Where a site doesn't name its font, a similar one is used.
+- Where a site doesn't name its font, such as BBC News, its text stays as it is today. A similar font was tried and dropped (your decision, 2026-12-28): it let wrong text through.
 - No code is loaded into other programs. Text that is read is never logged or saved, and password fields are not read.
 - Off by default until the tester decides. Switched off, the magnifier behaves exactly as before.
 
