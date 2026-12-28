@@ -73,7 +73,7 @@ impl Capturer {
             perf::captured(timer, image);
             duplication.ReleaseFrame()?;
 
-            Ok(Some(Frame { width: self.width, height: self.height, data }))
+            Ok(Some(Frame { width: self.width, height: self.height, data, output: self.output_idx }))
         }
     }
 

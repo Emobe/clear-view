@@ -1181,7 +1181,7 @@ mod tests {
 
         fn publish_frame(&self) -> Arc<Frame> {
             let (width, height) = self.view.renderer.frame;
-            let frame = Arc::new(Frame { width, height, data: Vec::new() });
+            let frame = Arc::new(Frame { width, height, data: Vec::new(), output: 0 });
             *self.frames.lock().unwrap() = Some(Arc::clone(&frame));
             frame
         }

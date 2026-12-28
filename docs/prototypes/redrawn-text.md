@@ -226,3 +226,32 @@ A local page with one special thing in each line, 100% and 150%. "Ink" and "grou
 - Comparing the pixels of two frames, nothing changed: 0.01 ms for 256x144, 0.02 ms for 384x216, 0.2 ms for 1280x720, 0.5 ms for 1920x1080, 2.2 ms for 3840x2160.
 
 Not tried: Chrome, Edge, frames from another site, a film in the view, any of this inside the magnifier.
+
+## Fifth run: the rules in cv-core (14.2b, 2026-12-28, ADR 0066, 0068)
+
+`text_probe` now uses cv-core's `text_walk`, `text_check` and `screen_text`, the code the app will use, without the similar font. Run once to see that nothing got worse and that the numbers of ADR 0066 and 0068 hold: Brave, hidden desktop, release build, 2560x1440, 10x view with half a view around it, six views a place, three reads each after a first one, pages of a scale open at once.
+
+"A view" is the median of the views' medians. "Missed" are runs that a read of the whole window with 81 points found in the views and the view's own read did not.
+
+| Page | Scale | Places | A view, ms | Missed | Own words kept | Wrong words let through |
+|---|---|---|---|---|---|---|
+| Wikipedia | 100% | still, 45% | 102, 124 | 4 of 186 | 199 of 206 | 7 of 1637 |
+| GitHub | 100% | still, 45% | 147, 116 | 0 of 171 | 188 of 217 | 5 of 2815 |
+| BBC News | 100% | still, still | 100, 72 | 4 of 105 | none checked | none checked |
+| United States | 100% | still, 45% | 201, 208 | 0 of 373 | 372 of 405 | 63 of 8053 |
+| Wikipedia | 150% | still, 80% | 65, 141 | 3 of 179 | 204 of 255 | 1 of 4479 |
+| GitHub | 150% | still, 80% | 109, 105 | 0 of 87 | 120 of 140 | 2 of 2340 |
+| BBC News | 150% | still, still | 91, 76 | 2 of 60 | none checked | none checked |
+| United States | 150% | still, 80% | 64, **422** | 3 of 217 | 271 of 314 | 6 of 6783 |
+
+- No view was cut by a limit or timed out. 80% of "United States" is over 300 ms again, as in 14.2a; it is reported, not a stop.
+- BBC News did not scroll this time; the page was read twice as it was. All its runs were left out, as it does not name its font.
+- Wrong words, all pages: 75 of 12505 at 100% (0.6%) and 9 of 13602 at 150% (0.1%).
+- ADR 0068's parts refused one of the clear runs that had passed the tests before: on "United States" at 80% and 150%, a place that was not in its own measurements (ground 0.53, limit 0.50).
+- All 13 clear underlined runs of GitHub passed, and all four links of the local page.
+- The local page with one special thing in each line: every selected, marked and covered line was refused, with the squares' numbers ADR 0068 gives (ink 0.26 to 0.35, or all of the ground). The text with a soft shadow was refused at 150%, as there. The three struck through or wavy underlined texts gave no run.
+- The page with password fields, 100% and 150%: no run may hold a password, in the 12 views, the two reads of the window and at every text box, and the text around the fields was read. At the middle of a password field the read stopped at once, but at 3 of the 6 at 150%, where `ElementFromPoint` gives another element, as in 14.2a (4 of 6); there too nothing of the field was read.
+- The local page with a frame: no run missed.
+- An underline is taken only when the picture goes better with the line than without any. Without that rule, a run that is said to be underlined but shows no line could pass with a thin line at the feet of its letters.
+
+Not tried: Chrome, Edge, zoom under 10x, a film in the view.

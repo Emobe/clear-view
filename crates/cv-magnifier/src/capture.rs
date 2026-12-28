@@ -266,7 +266,7 @@ mod tests {
 
     /// A frame told apart from others by its width.
     fn frame(marker: u32) -> Result<Option<Frame>, CaptureError> {
-        Ok(Some(Frame { width: marker, height: 1, data: Vec::new() }))
+        Ok(Some(Frame { width: marker, height: 1, data: Vec::new(), output: 0 }))
     }
 
     fn slot() -> FrameState {
@@ -300,7 +300,7 @@ mod tests {
     fn timeout_leaves_the_slot_alone() {
         let mut fake = Fake::new(vec![Ok(None)]);
         let s = slot();
-        *s.lock().unwrap() = Some(Arc::new(Frame { width: 7, height: 1, data: Vec::new() }));
+        *s.lock().unwrap() = Some(Arc::new(Frame { width: 7, height: 1, data: Vec::new(), output: 0 }));
         run(&mut fake, 0, &s, &AtomicU32::new(0));
         assert_eq!(slot_marker(&s), Some(7));
     }
