@@ -27,7 +27,7 @@ Nothing here is recorded as done: only your /flow:approve does that.
 
 - 14.2b: built, step/14.2b-text-core, not tested by you
 - 14.3: built, step/14.3-text-layer, not tested by you
-- 14.4: in progress
+- 14.4: stopped partway by you on 2026-12-28. What there is of the text thread is one wip commit on step/14.4-text-thread: unfinished, not built, not tested, not reviewed. Read it before going on
 - 14.5: dropped (your decision, 2026-12-28)
 - 14.6 (you): yours, after the milestone's test
 - 14.7: blocked (waiting for 14.6, which decides whether the next steps are worth it)
@@ -35,6 +35,8 @@ Nothing here is recorded as done: only your /flow:approve does that.
 - 14.9: blocked (waiting for 14.6; its ADR is not written)
 - 14.10: blocked (waiting for 14.6; its ADR is not written)
 - 14.11 (you): yours
+
+The whole yolo run was stopped by you on 2026-12-28. Nothing is pushed and there is no PR. Left for this milestone: finish 14.4, the Gate, the Verify list, the PR. Milestone 16: 16.1 is written on milestone/16-zoomtext-comparison (docs/prototypes/zoomtext-features.md), cut from this branch before 14.3 was merged into it; it has no NEXT.md entry or PR yet.
 
 ### Why it stopped, and why it goes on
 
