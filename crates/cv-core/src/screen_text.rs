@@ -463,7 +463,7 @@ mod tests {
             assert_eq!(run("a", &Look { underline, ..look() }).ok().map(|r| r.underline), expected);
         }
         // Double, dotted, wavy, and one that can't be made out.
-        for style in [2, 4, 8, 18, ODD_STYLE] {
+        for style in [3, 4, 8, 18, ODD_STYLE] {
             assert_eq!(run("a", &Look { underline: Some(style), ..look() }), Err(NoRun::Lines), "{style}");
         }
     }
