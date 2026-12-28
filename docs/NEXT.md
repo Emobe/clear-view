@@ -2,7 +2,7 @@
 
 State: awaiting-approval
 Item: Milestone 14, Redrawn text (Phase 14, M7): 14.2b, 14.3 and 14.4, all built, waiting for your test ("Verify" below). 4K is for another time by your decision in chat on 2026-12-28 (ADR 0069). Also open and not waiting for this: 6.8 (you), one week of normal use by the tester with the plain tester build (`cargo build --release`). The defaults for sharpening (6.9) and fringe removal (6.10) are not picked yet; both are off.
-Branch: milestone/14-redrawn-text
+Branch: milestone/14-redrawn-text, then milestone/16-zoomtext-comparison (this one)
 Yolo run: 14, 16
 ADR: 0061 to 0065 (Accepted), 0066 to 0070 (auto-accepted under your /flow:yolo on 2026-12-28, branch adr/14-redrawn-text-reading; 0069 and 0070 are on the milestone branch. 0070 was written after you had stopped the run and said to carry on with 14.4: read it first)
 Last approved: 14.2a, step/14.2a-find-lines (PR #187), 2026-12-28, by your /flow:approve with no notes. Before it: 14.1, step/14.1-text-probe (PR #186), 2026-12-27, by your /flow:approve with no notes. Before it: 6.10, step/6.10-remove-fringes (PR #183), 2026-12-27, by your /flow:approve with no notes. Before it: 6.9, step/6.9-sharpen-text (PR #182), 2026-12-27, by your /flow:approve with no notes. Before it: 6.4, step/6.4-uiaccess-build (PR #180), 2026-12-27, by your /flow:approve with no notes. The signed exe has not been run: docs/STATUS.md "Needs your run", commands in PR #180. Before it: B-012, fix/B-012-dotnet-text-box-timeout (PR #178, merged), 2026-12-27, by your /flow:approve B-012 with no notes; ADR 0054 was accepted with its plan. Still yours: the Status lines of 0008 ("partly superseded by 0052") and of 0028 and 0035 ("partly superseded by 0049").
@@ -20,6 +20,13 @@ Started fresh on 2026-12-25 (your decision): the unapproved work on B-019, B-018
 Probe run of 2026-12-25 (plan approved in chat; run by Claude at your request with `scripts/verify`, self-test all PASS, 0 `timed out` lines; settings.json restored with the same hash). Numbers and table in docs/prototypes/caret-sources.md "The unit at the end of a web text box". Brave and Edge alike, End and Right at the end of a text input, a textarea and `abc` before a filled or empty password field, 16 of 16 keys: `fit unit-doc 1 1 1 1  caret-doc 1 1  unit-at-doc-end 1 0`. ADR 0047 needs `unit-at-doc-end 0 0`, so the fix was not written. Notepad: `unit-doc 0 1 1 0`, `unit-at-doc-end 0 0`, "blank" as before.
 
 B-019 was built on 2026-12-25 from ADR 0048 and approved the same day (docs/BUGS.md "Fixed", docs/STATUS.md "Works"). The Status lines of 0038 ("partly superseded by 0047 and 0048") and 0047 ("superseded in part by 0048") are still yours to change or ask for.
+
+## Milestone 16 (this branch, stacked on milestone 14)
+
+- 16.1: written, not approved by you. docs/prototypes/zoomtext-features.md is the list, 169 rows; docs/prototypes/zoomtext-comparison.md says what matters, what users say and what each gap costs. Nothing was run; the sources and what could not be found are in both.
+- 16.2 (you): write want, later or no for each of the 121 rows under "For 16.2". A ZoomText user can answer the nine questions in section 11 of the comparison.
+- Read from the code and not seen happening, so not in docs/BUGS.md yet: a frozen or black picture with no message when capture fails; no recovery after a graphics driver reset; no pointer on a second graphics card's monitor; black on a portrait monitor (section 3).
+- Milestone 14 is tested and merged first.
 
 ## Milestone
 
