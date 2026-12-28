@@ -96,3 +96,6 @@ What gets easier, what gets harder, what to revisit and when.
 - 0063 Show redrawn text only where it matches the picture (Accepted; needs 0061 and 0062, supersedes nothing)
 - 0064 Find the text in the view by walking the element tree (Accepted; supersedes in part 0061: reading by `GetVisibleRanges`, the rest of the window, the range guard for each line)
 - 0065 A stricter check against the picture, and a second read after scrolling (Accepted; supersedes in part 0063: the limits, the blur, and when text is read again)
+- 0066 Read links, find whole views by the page's boxes, no similar font (Proposed; supersedes in part 0064: the holder, the nine points first, which boxes outside are walked, the order, links dropped; in part 0063 and 0065: the similar font; in part 0061: the nearest Document or Edit)
+- 0067 How the text thread and the render thread work together (Proposed; supersedes in part 0063 and 0065: when text is read again, the pixels kept; in part 0061: hung after one timeout; extends 0062)
+- 0068 Check every part of a run, and put underlines where the page has them (Proposed; supersedes in part 0063 and 0065: adds two tests to the check; in part 0061: the attributes; in part 0062: where the underline is drawn)

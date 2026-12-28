@@ -156,3 +156,73 @@ Wrong text is the words of the page's other runs, drawn in a clear run's place; 
 - `FindAll` for an element's children gave the same children as the raw view walker, for 300 elements a page.
 
 Not tried: Chrome, Edge, Notepad, File Explorer, zoom under 10x, scrolling by hand.
+
+## Fourth trial: links, whole views, and what the check misses (2026-12-28, for ADR 0066 to 0068)
+
+Throwaway changes to `text_probe`, not kept. Brave, hidden desktop, 2560x1440, six views a place with half a view around each, one read a view and way. "Missed" are the runs that a read of the whole window with 81 points found in the view and the read of the view did not.
+
+### Finding the text
+
+"Nine" is ADR 0064. "Boxes" is ADR 0066's rule with the nearest holder: also walks boxes about as big as the document and tall boxes beside the area; asks the points only if nothing was found. Still and at 15, 45 and 80%, 24 views; median ms (highest), runs missed.
+
+| Page | Scale | Nine | Boxes |
+|---|---|---|---|
+| Wikipedia | 100% | 151 (290), 9 of 457 | 122 (270), 3 |
+| GitHub | 100% | 158 (271), 0 of 264 | 127 (221), 0 |
+| BBC News | 100% | 72 (179), 60 of 190 | 74 (160), 7 |
+| United States | 100% | 219 (564), 18 of 811 | 199 (547), 0 |
+| Wikipedia | 150% | 104 (229), 2 of 291 | 81 (182), 8 |
+| GitHub | 150% | 132 (160), 0 of 171 | 103 (222), 0 |
+| BBC News | 150% | 76 (149), 6 of 104 | 71 (139), 2 |
+| United States | 150% | 167 (496), 0 of 488 | 151 (453), 9 |
+
+Lower zoom, 100%, still and at 45%, 12 views. "View only" is when the text inside the view was done, the margin not yet.
+
+| Page | Zoom | Nine | Boxes | Boxes, view only |
+|---|---|---|---|---|
+| Wikipedia | 4x | 266, 75 of 668 | 248, 6 | 178 |
+| GitHub | 4x | 272, 0 of 633 | 241, 0 | 193 |
+| BBC News | 4x | 250, 54 of 482 | 216, 21 | 149 |
+| United States | 4x | 470, 97 of 1392 | 420, 6 | 289 |
+| Wikipedia | 2x | 524, 13 of 1376 | 499, 13 | 362 |
+| GitHub | 2x | 463, 0 of 1313 | 422, 0 | 334 |
+| BBC News | 2x | 398, 103 of 977 | 376, 37 | 291 |
+| United States | 2x | 966, 1167 of 3627 | 1000, 593 | 777 |
+
+- "United States" at 2x met the 1 s limit in most views.
+- A smaller margin at 2x (256x144 px each side) took 17 to 28% less time and lost a quarter to a third of the runs, all in the margin. Not taken.
+- Other ways tried on scrolled pages at 100% (18 views; Wikipedia, GitHub, BBC News; 131 ms, 145 ms and 77 ms with the nine points): four more points around each one that hit only the page, 173 ms and 163 ms on Wikipedia and BBC News, with 3 and 4 runs missed; every box walked down to six levels, 210, 285 and 387 ms, 0, 0 and 4 missed.
+- **Links:** in every read of a whole window, on all pages, scales and places, a leaf with another enclosing element was the only child of that element, and the element was the leaf's parent. No leaf had one that was not.
+- **Frames:** on a local page with a frame in it, the nearest holder missed 7 of the 24 runs in the views, all in the one view with its middle in the frame. With the outermost Document none was missed. It cost 6 to 9 ms more (100%, still and at 45%), and gave no password text on the password page.
+
+### What the check lets through
+
+A local page with one special thing in each line, 100% and 150%. "Ink" and "ground" are ADR 0068's two numbers, the worst square of the run; its limits are 0.20 and 0.50.
+
+| Line | Score | Ink | Ground |
+|---|---|---|---|
+| Plain | 0.94, 0.99 | 0.04, 0.02 | 0, 0 |
+| One word selected | 0.81, 0.86 | 0.27, 0.28 | 1, 1 |
+| One word marked by a search, two colours | 0.90 to 0.96 | 0.27 to 0.35 | 1 |
+| Words marked in a pale colour | 0.96, 0.97 | 0.06, 0.05 | 1, 1 |
+| Right end covered | 0.87, 0.90 | 0.27, 0.29 | 0, 0 |
+| Lower part covered | 0.76, 0.81 | 0.27, 0.26 | 0, 0 |
+| First letters covered | 0.90, 0.94 | 0.28, 0.28 | 0, 0 |
+| Struck through | 0.79 to 0.85 | 0.10 to 0.14 | 0.14 to 0.23 |
+| Soft shadow | 0.92, 0.96 | 0.13, 0.11 | 0.31, 0.72 |
+| Half see-through | fails on its ink | | |
+| Slow gradient | fails on its background | | |
+
+- Right text with its own font that passed 0065's check: 974 runs at 100% (Wikipedia, GitHub, "United States", still and at 45%) and 344 at 150% (Wikipedia, GitHub, still and at 80%). Highest ink 0.15, highest ground 0.36. None is refused.
+- Wrong text that passed 0065's check: 78 pieces, 77 still pass.
+- An emoji and Chinese letters in a line passed (0.94 to 0.97): DirectWrite falls back to a font of its own, as Brave does.
+- Brave reports strikethrough as 1, a wavy underline as 8, a plain one as 1.
+- **Underlines:** as DirectWrite places them, 2 of 4 links on the local page and 1 of 14 underlined runs on GitHub passed; with the line where the picture has it, all of them, and the links scored 0.90 to 0.94.
+
+### Glyph masks and comparing frames
+
+- `CreateGlyphRunAnalysis`, natural symmetric rendering, no grid fit, grey antialiasing, then `CreateAlphaTexture` with the 1x1 type: 17 levels of grey at every size from 16 to 640 px, no failure. Microsoft's page calls that type bi-level. 41 masks took 4 to 9 ms up to 160 px, 17 ms at 320 px and 43 ms at 640 px (4.9 MB).
+- `TranslateColorGlyphRun` told an emoji from letters: `DWRITE_E_NOCOLOR` (0x8898500C) for all others.
+- Comparing the pixels of two frames, nothing changed: 0.01 ms for 256x144, 0.02 ms for 384x216, 0.2 ms for 1280x720, 0.5 ms for 1920x1080, 2.2 ms for 3840x2160.
+
+Not tried: Chrome, Edge, frames from another site, a film in the view, any of this inside the magnifier.
