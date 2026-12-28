@@ -8,7 +8,10 @@
 //!
 //! Text from other programs is never logged: `Debug` of a run prints its length only.
 
-use std::sync::Arc;
+use std::{
+    sync::Arc,
+    thread::{self, Thread},
+};
 
 use parking_lot::Mutex;
 
@@ -369,12 +372,25 @@ pub struct TextView {
 pub struct TextShare {
     view: Mutex<Option<TextView>>,
     scene: Mutex<Option<Arc<TextScene>>>,
+    /// The thread to unpark when a view comes back.
+    sleeper: Mutex<Option<Thread>>,
 }
 
 impl TextShare {
-    /// `None` while no text is to be redrawn.
+    /// `None` while no text is to be redrawn. A view after none unparks the thread that called
+    /// [`wake_me`](Self::wake_me).
     pub fn set_view(&self, view: Option<TextView>) {
-        *self.view.lock() = view;
+        let some = view.is_some();
+        let before = std::mem::replace(&mut *self.view.lock(), view);
+        if some && before.is_none() && let Some(sleeper) = &*self.sleeper.lock() {
+            sleeper.unpark();
+        }
+    }
+
+    /// Has the calling thread unparked each time a view comes back. Call it before looking at the
+    /// view: one that comes between the look and `thread::park` then ends that `park` at once.
+    pub fn wake_me(&self) {
+        *self.sleeper.lock() = Some(thread::current());
     }
 
     pub fn view(&self) -> Option<TextView> {
@@ -700,18 +716,48 @@ mod tests {
         assert!(text.contains("3 glyphs") && text.contains("2x1") && !text.contains("123"), "{text}");
     }
 
-    #[test]
-    fn each_slot_holds_the_newest() {
-        let share = TextShare::default();
-        assert!(share.view().is_none() && share.scene().is_none());
-        let view = TextView {
+    fn view() -> TextView {
+        TextView {
             epoch: 1,
             output: output(),
             view: rect(100, -50, 10, 10),
             scale: 10.0,
             target: ScreenPoint { x: 105, y: -45 },
             caret: None,
+        }
+    }
+
+    #[test]
+    fn a_view_that_comes_back_wakes_the_sleeper() {
+        let share = Arc::new(TextShare::default());
+        // With no sleeper known, a view is only kept.
+        share.set_view(Some(view()));
+        share.set_view(None);
+        let (woken, wakes) = std::sync::mpsc::channel();
+        let (ready, is_ready) = std::sync::mpsc::channel();
+        let sleeper = {
+            let share = Arc::clone(&share);
+            thread::spawn(move || {
+                share.wake_me();
+                ready.send(()).unwrap();
+                while share.view().is_none() {
+                    thread::park();
+                }
+                woken.send(()).unwrap();
+            })
         };
+        is_ready.recv().unwrap();
+        assert!(wakes.recv_timeout(std::time::Duration::from_millis(50)).is_err(), "no view, no wake");
+        share.set_view(Some(view()));
+        wakes.recv_timeout(std::time::Duration::from_secs(10)).expect("a view wakes it");
+        sleeper.join().unwrap();
+    }
+
+    #[test]
+    fn each_slot_holds_the_newest() {
+        let share = TextShare::default();
+        assert!(share.view().is_none() && share.scene().is_none());
+        let view = view();
         share.set_view(Some(view.clone()));
         assert_eq!(share.view(), Some(view));
         let new = Arc::new(scene());
