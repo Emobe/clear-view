@@ -1,6 +1,6 @@
 # 0071: Read on where a read was cut short, and undo the rounding of letter sizes
 
-Status: Proposed
+Status: Accepted
 Date: 2026-12-30
 Item: B-023 (Phase 14, M7, found in the test of 14.4)
 Supersedes: in part 0066 ("A read cut by the limit is not repeated while nothing changes"); in part 0067 (the area last read, and when a read is repeated while nothing changes); in part 0062 and 0070 (the reported size times the page's scale as the only size a run is drawn at). The limits of the check, the password rule and all else stay.

@@ -101,4 +101,4 @@ What gets easier, what gets harder, what to revisit and when.
 - 0068 Check every part of a run, and put underlines where the page has them (Accepted, auto: /flow:yolo, 2026-12-28; supersedes in part 0063 and 0065: adds two tests to the check; in part 0061: the attributes; in part 0062: where the underline is drawn)
 - 0069 Judge the text layer's speed at the monitor's own size (Accepted, auto: /flow:yolo, 2026-12-28; supersedes in part 0062: the size its 3 ms limit is judged at)
 - 0070 Tell the browser's own zoom from the width of the longer texts (Accepted, auto: /flow:yolo, 2026-12-28; supersedes in part 0061 and 0062: the display's scale as the only one)
-- 0071 Read on where a read was cut short, and undo the rounding of letter sizes (Proposed; supersedes in part 0066 and 0067: a cut read is not repeated, the area last read; in part 0062 and 0070: the reported size as the only one)
+- 0071 Read on where a read was cut short, and undo the rounding of letter sizes (Accepted; supersedes in part 0066 and 0067: a cut read is not repeated, the area last read; in part 0062 and 0070: the reported size as the only one)
