@@ -4,7 +4,13 @@ Recorded with /flow:bug, or by /flow:step when found outside the item being buil
 
 ## Open
 
-None.
+### B-023 Some paragraphs and picture captions stay pixelated after moving, with redrawn text on
+
+Found: 2026-12-28, by you, in the test of milestone 14 (14.4). Written down on 2026-12-30: until then it was only in the chat.
+Severity: normal
+Area: cv-core `read_again`, cv-platform-win `text/` (ADR 0062, 0066, 0067, 0070)
+Repro: "Redraw text from its font" on, Brave, https://en.wikipedia.org/wiki/Ice_core. Move to different parts of the page. Some sentences stay pixelated.
+Notes: Your words: "It looks good, sometimes it does not re-render a paragraph though. I was moving to different parts and it would still have some sentences pixelated." Your zoom is not known. Reproduced on 2026-12-28 with `text_events` on a hidden desktop. Two causes: a read that meets its 1 s limit counts as whole, so small moves ask for no new one (seen at 2x to 3x, not at 10x); and the browser rounds letter sizes to half a point, so picture captions fail the check at every zoom. A trial fix worked; it is not in the code. The fix waits for ADR 0071. Milestone 14 should not be approved before it.
 
 ## Closed, not reproducible
 
