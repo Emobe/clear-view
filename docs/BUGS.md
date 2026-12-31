@@ -4,14 +4,6 @@ Recorded with /flow:bug, or by /flow:step when found outside the item being buil
 
 ## Open
 
-### B-023 Some paragraphs and picture captions stay pixelated after moving, with redrawn text on
-
-Found: 2026-12-28, by you, in the test of milestone 14 (14.4). Written down on 2026-12-30: until then it was only in the chat.
-Severity: normal
-Area: cv-core `read_again`, cv-platform-win `text/` (ADR 0062, 0066, 0067, 0070)
-Repro: "Redraw text from its font" on, Brave, https://en.wikipedia.org/wiki/Ice_core. Move to different parts of the page. Some sentences stay pixelated.
-Notes: Your words: "It looks good, sometimes it does not re-render a paragraph though. I was moving to different parts and it would still have some sentences pixelated." Your zoom is not known. Reproduced on 2026-12-28 with `text_events` on a hidden desktop. Two causes: a read that meets its 1 s limit counts as whole, so small moves ask for no new one (seen at 2x to 3x, not at 10x); and the browser rounds letter sizes to half a point, so picture captions fail the check at every zoom. A trial fix worked; it is not in the code. The fix waits for ADR 0071. Milestone 14 should not be approved before it.
-
 ### B-024 The info box on Wikipedia's "United States" is never redrawn, with redrawn text on
 
 Found: 2026-12-31, by Claude, while measuring B-023. Not part of it: nothing has to move, and it was so before that fix.
@@ -53,6 +45,15 @@ Seen again (2026-12-24, with the test setup in scripts/verify on integration/rea
 Not seen in the current build (2026-12-27, master at 9f9f21c, debug build, Notepad, fullscreen 10x, speech on, simulated keys, `scripts/verify/t-b007.ps1`): 6 of 6 fresh starts, 3 with the key order the bug was seen with (Ctrl, Alt, Shift, R) and 3 with the later one (Ctrl, Shift, Alt, R). Reading began each time, no `timed out` line within 2.5 s of the read key or in the whole log, and both Right presses afterwards gave a `[focus] caret` line, 4 ms each. Notepad's File menu did not take the focus in any of them, not even with the old order, so the state of 2026-12-24 may not have come back. Why the call timed out then is still unknown. From the code: one timed-out call marks the window hung until the foreground changes (ADR 0015 "Hung windows"), which is why a click in Notepad did not bring caret speech back; that part is as the ADR says and unchanged.
 
 ## Fixed
+
+### B-023 Some paragraphs and picture captions stay pixelated after moving, with redrawn text on
+
+Found: 2026-12-28, by you, in the test of milestone 14 (14.4). Written down on 2026-12-30: until then it was only in the chat.
+Fixed: 2026-12-31, on fix/B-023-text-stays-blurry (ADR 0071, PR #190, into milestone/14-redrawn-text). Approved by your /flow:approve B-023 on 2026-12-31, with no notes.
+Severity: normal
+Area: cv-core `read_again`, cv-platform-win `text/` (ADR 0062, 0066, 0067, 0070)
+Repro: "Redraw text from its font" on, Brave, https://en.wikipedia.org/wiki/Ice_core. Move to different parts of the page. Some sentences stay pixelated.
+Notes: Your words: "It looks good, sometimes it does not re-render a paragraph though. I was moving to different parts and it would still have some sentences pixelated." Your zoom is not known. Reproduced on 2026-12-28 with `text_events` on a hidden desktop. Two causes: a read that meets its 1 s limit counts as whole, so small moves ask for no new one (seen at 2x to 3x, not at 10x); and the browser rounds letter sizes to half a point, so picture captions fail the check at every zoom. The fix follows ADR 0071. Found with it and fixed too: a read cut short between two neighbours that share a pixel took sharp text away. Left over: B-024 and B-025.
 
 ### B-012 Mouse echo times out over a text box in a .NET window
 

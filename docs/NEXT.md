@@ -1,11 +1,11 @@
 # Next
 
 State: awaiting-approval
-Item: B-023, some paragraphs and picture captions stay pixelated after moving, with redrawn text on (your report of 2026-12-28 from the test of milestone 14). ADR 0071 was accepted by your /flow:approve on 2026-12-30 with no notes: built on 2026-12-31 (plan approved in chat the same day), waiting for your test ("Verify" below). **Do not approve M14 before this is fixed and tested**; its Verify list below still stands. The fix goes into milestone/14-redrawn-text (PR #188). Before that: Milestone 14, Redrawn text (Phase 14, M7): 14.2b, 14.3 and 14.4, all built, waiting for your test ("Verify" below). 4K is for another time by your decision in chat on 2026-12-28 (ADR 0069). Also open and not waiting for this: 6.8 (you), one week of normal use by the tester with the plain tester build (`cargo build --release`). The defaults for sharpening (6.9) and fringe removal (6.10) are not picked yet; both are off.
-Branch: fix/B-023-text-stays-blurry, from milestone/14-redrawn-text
+Item: Milestone 14, Redrawn text (Phase 14, M7): 14.2b, 14.3 and 14.4, all built, waiting for your test ("Verify" below). B-023, found in its first test, is approved: merge PR #190 into milestone/14-redrawn-text first (/flow:merge 190). Two more bugs of redrawn text are open, none blocks: B-024 (normal, the info box on Wikipedia's "United States" is never redrawn), suggested before you approve milestone 14, and B-025 (minor). Their fixes start from milestone/14-redrawn-text, as this code is not on master yet. 4K is for another time by your decision in chat on 2026-12-28 (ADR 0069). Also open and not waiting for this: 6.8 (you), one week of normal use by the tester with the plain tester build (`cargo build --release`). The defaults for sharpening (6.9) and fringe removal (6.10) are not picked yet; both are off.
+Branch: milestone/14-redrawn-text
 Yolo run: 14, 16
-ADR: 0071 (Accepted, on this branch). Before it: 0061 to 0065 (Accepted), 0066 to 0070 (auto-accepted under your /flow:yolo on 2026-12-28, branch adr/14-redrawn-text-reading; 0069 and 0070 are on the milestone branch. 0070 was written after you had stopped the run and said to carry on with 14.4: read it first)
-Last approved: 14.2a, step/14.2a-find-lines (PR #187), 2026-12-28, by your /flow:approve with no notes. Before it: 14.1, step/14.1-text-probe (PR #186), 2026-12-27, by your /flow:approve with no notes. Before it: 6.10, step/6.10-remove-fringes (PR #183), 2026-12-27, by your /flow:approve with no notes. Before it: 6.9, step/6.9-sharpen-text (PR #182), 2026-12-27, by your /flow:approve with no notes. Before it: 6.4, step/6.4-uiaccess-build (PR #180), 2026-12-27, by your /flow:approve with no notes. The signed exe has not been run: docs/STATUS.md "Needs your run", commands in PR #180. Before it: B-012, fix/B-012-dotnet-text-box-timeout (PR #178, merged), 2026-12-27, by your /flow:approve B-012 with no notes; ADR 0054 was accepted with its plan. Still yours: the Status lines of 0008 ("partly superseded by 0052") and of 0028 and 0035 ("partly superseded by 0049").
+ADR: 0071 (Accepted, for B-023). Before it: 0061 to 0065 (Accepted), 0066 to 0070 (auto-accepted under your /flow:yolo on 2026-12-28, branch adr/14-redrawn-text-reading; 0069 and 0070 are on the milestone branch. 0070 was written after you had stopped the run and said to carry on with 14.4: read it first)
+Last approved: B-023, fix/B-023-text-stays-blurry (PR #190), 2026-12-31, by your /flow:approve with no notes. Before it: 14.2a, step/14.2a-find-lines (PR #187), 2026-12-28, by your /flow:approve with no notes. Before it: 14.1, step/14.1-text-probe (PR #186), 2026-12-27, by your /flow:approve with no notes. Before it: 6.10, step/6.10-remove-fringes (PR #183), 2026-12-27, by your /flow:approve with no notes. Before it: 6.9, step/6.9-sharpen-text (PR #182), 2026-12-27, by your /flow:approve with no notes. Before it: 6.4, step/6.4-uiaccess-build (PR #180), 2026-12-27, by your /flow:approve with no notes. The signed exe has not been run: docs/STATUS.md "Needs your run", commands in PR #180. Before it: B-012, fix/B-012-dotnet-text-box-timeout (PR #178, merged), 2026-12-27, by your /flow:approve B-012 with no notes; ADR 0054 was accepted with its plan. Still yours: the Status lines of 0008 ("partly superseded by 0052") and of 0028 and 0035 ("partly superseded by 0049").
 Stacking: off (your decision, 2026-12-25). It was on from 2026-12-24 on integration/13-speech.
 Integration branch: none
 
@@ -54,21 +54,7 @@ The yolo run was stopped by you on 2026-12-28 and 14.4 went on the same day by y
 
 ## Verify
 
-B-023, on fix/B-023-text-stays-blurry, `cargo run --release`, in Brave, with "Redraw text from its font" ticked.
-
-1. https://en.wikipedia.org/wiki/Ice_core at 2x to 3x: move in small steps and stop. The paragraphs turn sharp each time, usually within 2 to 3 s, at worst about 6 s.
-2. The same page at your usual zoom: the picture captions turn sharp too.
-3. Move about for a minute: no wrong or doubled words, and text that is sharp already does not blink.
-
-Known to stay pixelated, not a fail: formulas, the small "[1]" brackets, some full stops and short pieces, the numbers of the reference list and the info box of "United States" (B-024), and a few pieces of a crowded page that has just opened, until you move (B-025).
-
-After your /flow:approve B-023 the branch goes into milestone/14-redrawn-text; then test milestone 14 with the list below.
-
-What was done (2026-12-31): cv-core `read_again` (`CutShort`, `Why::Cut`, the area last read), `screen_text::rounded_sizes`, `text_check::check_run`, `keep_runs` (neighbours may share a pixel, so that a repeat takes no sharp text away); cv-platform-win `text/` (`Reads::read` takes the area, `draw_resized`); `text_probe` uses the same check. Gate passed. Measured in Brave on a hidden desktop, wrong text 0.66% and 0.83% (limit 1%): docs/prototypes/redrawn-text.md "The fix for B-023". The app itself was not run.
-
-## Verify, milestone 14
-
-On milestone/14-redrawn-text, `cargo run --release`, in Brave or Edge. After B-023.
+Milestone 14, on milestone/14-redrawn-text, `cargo run --release`, in Brave or Edge, with PR #190 merged into it.
 
 1. Tick "Redraw text from its font" and go to 10x on a Wikipedia article. A moment after you stop moving, the text turns sharp. It has the right words, in the right place, with no doubled letters.
 2. Scroll and move about. While it moves you see today's blurry text, then it turns sharp again. No old words stay behind over new ones, also when you change tab or window.
@@ -80,6 +66,10 @@ On milestone/14-redrawn-text, `cargo run --release`, in Brave or Edge. After B-0
 8. Leave it on for a while on ordinary sites. Say which sites stay blurry, and whether the change from blurry to sharp bothers you (14.6 and 14.10).
 
 If something is wrong, start it with `CV_TEXT_LOG=1` and keep the `[text]` lines. They hold no page text.
+
+## How B-023 got here
+
+What was done (2026-12-31): cv-core `read_again` (`CutShort`, `Why::Cut`, the area last read), `screen_text::rounded_sizes`, `text_check::check_run`, `keep_runs` (neighbours may share a pixel, so that a repeat takes no sharp text away); cv-platform-win `text/` (`Reads::read` takes the area, `draw_resized`); `text_probe` uses the same check. Gate passed. Measured in Brave on a hidden desktop, wrong text 0.66% and 0.83% (limit 1%): docs/prototypes/redrawn-text.md "The fix for B-023". The app itself was not run.
 
 ## How 14.2a got here
 
