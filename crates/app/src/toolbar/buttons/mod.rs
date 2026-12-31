@@ -9,10 +9,10 @@ use egui::Ui;
 
 use super::icons::Icon;
 use super::widgets::{self, Face};
-use super::{Area, Frame, Toolbar};
+use super::{Area, Frame, Toolbar, look};
 
 /// The buttons that are finished. A tab without any stays hidden (PRODUCT.md: no dead buttons).
-const BUILT: &[Button] = &[Button::Magnifier, Button::Zoom1x];
+const BUILT: &[Button] = &[Button::Magnifier, Button::Zoom1x, Button::Colour, Button::Pointer, Button::Focus];
 
 /// The control that has the focus at the start.
 pub const FIRST: Button = Button::Magnifier;
@@ -68,12 +68,14 @@ pub fn show(ui: &mut Ui, bar: &mut Toolbar, button: Button, frame: &mut Frame) {
     let face = Face {
         icon: icon(button, frame.s),
         label: button.label(),
+        shown: button.short_setting(frame.s),
         state: button.setting(frame.s),
         name: &name,
         on: button.is_on(frame.s),
     };
     let key = key(button);
     let usable = usable(button, frame.s);
+    widgets::wrap_block(ui, if button.has_settings() { widgets::SPLIT_WIDTH } else { look::BUTTON.x });
     ui.add_enabled_ui(usable, |ui| {
         if !button.has_settings() {
             if widgets::button(ui, &key, &face).clicked() {

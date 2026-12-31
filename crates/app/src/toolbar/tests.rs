@@ -1,6 +1,8 @@
 //! The toolbar run by `egui_kittest`: the real code without a window. Names, roles and states are what
 //! AccessKit hands to Windows.
 
+mod colour_pointer_focus;
+
 use cv_core::{AppState, SpeechStatus};
 use egui::accesskit::{Role, Toggled};
 use egui::{Key, Modifiers, Vec2, vec2};
@@ -119,6 +121,11 @@ fn every_control_has_a_role_and_a_name() {
             "SpinButton Zoom",
             "Button Zoom in",
             "Button Zoom 1x",
+            "Button Colour",
+            "Button Colour settings, closed",
+            "Button Pointer, real shape",
+            "Button Pointer settings, closed",
+            "Button Follow keyboard focus",
         ]
     );
 }
@@ -167,13 +174,16 @@ fn the_magnifier_button_has_the_focus_at_the_start_and_space_switches_it() {
 fn tab_goes_through_everything_and_round() {
     let mut h = rig();
     let mut seen = Vec::new();
-    for _ in 0..8 {
+    for _ in 0..13 {
         press(&mut h, Key::Tab);
         seen.push(focused(&h));
     }
     assert_eq!(
         seen,
-        ["Zoom out", "Zoom", "Zoom in", "Zoom 1x", "Menu, closed", "Magnifier", "Magnifier", "Zoom out"],
+        [
+            "Zoom out", "Zoom", "Zoom in", "Zoom 1x", "Colour", "Colour settings, closed", "Pointer, real shape",
+            "Pointer settings, closed", "Follow keyboard focus", "Menu, closed", "Magnifier", "Magnifier", "Zoom out",
+        ],
         "the tab Magnifier, then the button Magnifier"
     );
 }
@@ -381,7 +391,7 @@ mod pictures {
     }
 
     /// As tall as the window would be.
-    fn fitted(rig: Rig, open: impl FnOnce(&mut Harness<Rig>)) -> Harness<'static, Rig> {
+    pub fn fitted(rig: Rig, open: impl FnOnce(&mut Harness<Rig>)) -> Harness<'static, Rig> {
         let mut h = rig.harness();
         open(&mut h);
         h.remove_cursor();
@@ -425,7 +435,8 @@ mod pictures {
                 ui.horizontal_wrapped(|ui| {
                     for &b in Tab::Reader.buttons(true) {
                         let (icon, name) = (super::super::buttons::icon(b, &s), b.name(&s));
-                        let face = Face { icon, label: b.label(), state: b.setting(&s), name: &name, on: b.is_on(&s) };
+                        let (shown, state) = (b.short_setting(&s), b.setting(&s));
+                        let face = Face { icon, label: b.label(), shown, state, name: &name, on: b.is_on(&s) };
                         match b.has_settings() {
                             true => drop(split_button(ui, &name, &face, "", b == Button::Speech)),
                             false => drop(button(ui, &name, &face)),

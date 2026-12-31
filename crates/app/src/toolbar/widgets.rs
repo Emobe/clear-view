@@ -2,6 +2,8 @@
 //! state, split buttons, tabs, settings areas and what goes in them. Each has a name, a role and a
 //! state for screen readers. The buttons change nothing themselves: the caller acts on the `Response`.
 
+mod colour;
+
 use std::ops::RangeInclusive;
 
 use egui::{
@@ -11,6 +13,7 @@ use egui::{
 
 use super::icons::{Colours, Icon};
 use super::look::{self, ARROW_WIDTH, BUTTON, GAP, ICON, LABEL, ROUND, SPLIT_GAP, STATE, TAB};
+pub use colour::colour;
 
 /// What a big button shows and tells a screen reader.
 #[derive(Debug, Clone, PartialEq)]
@@ -18,7 +21,9 @@ pub struct Face<'a> {
     pub icon: Icon,
     /// The text on the button.
     pub label: &'a str,
-    /// The line under it: "On", "Inverted", "Docked top". Also the button's description.
+    /// The line under it: "On", "Inverted", "Docked top". Short enough for the button.
+    pub shown: &'a str,
+    /// The same in full, which is the button's description.
     pub state: &'a str,
     /// Its name for a screen reader. It holds the label.
     pub name: &'a str,
@@ -46,6 +51,15 @@ fn press(ui: &mut Ui, id: Id, size: Vec2) -> (Rect, Response) {
         r.request_focus();
     }
     (rect, r)
+}
+
+/// Goes to the next line of a wrapping row when `width` does not fit on this one. egui wraps single
+/// controls itself, but not a block of them.
+pub fn wrap_block(ui: &mut Ui, width: f32) {
+    let begun = ui.cursor().left() > ui.max_rect().left();
+    if begun && width > ui.available_size_before_wrap().x {
+        ui.end_row();
+    }
 }
 
 /// The colours of a button and of what is drawn on it.
@@ -83,7 +97,7 @@ pub fn button(ui: &mut Ui, key: &str, face: &Face) -> Response {
     let icon = Rect::from_center_size(pos2(x, rect.top() + 9.0 + ICON / 2.0), Vec2::splat(ICON));
     face.icon.paint(ui.painter(), icon, c);
     text(ui, pos2(x, rect.top() + 62.0), face.label, LABEL, c.ink);
-    text(ui, pos2(x, rect.top() + 83.0), face.state, STATE, c.ink);
+    text(ui, pos2(x, rect.top() + 83.0), face.shown, STATE, c.ink);
     r
 }
 
@@ -100,11 +114,14 @@ pub struct Split {
     pub arrow: Response,
 }
 
+/// Both halves of a split button.
+pub const SPLIT_WIDTH: f32 = BUTTON.x + SPLIT_GAP + ARROW_WIDTH;
+
 /// A big button with an arrow beside it. `open`: its settings are showing, which `arrow_name` says
 /// too, because our AccessKit reports no expanded state (ADR 0073).
 pub fn split_button(ui: &mut Ui, key: &str, face: &Face, arrow_name: &str, open: bool) -> Split {
-    // One block, so the halves wrap to the next line together.
-    let size = vec2(BUTTON.x + SPLIT_GAP + ARROW_WIDTH, BUTTON.y);
+    // One block, so the halves stay together.
+    let size = vec2(SPLIT_WIDTH, BUTTON.y);
     ui.allocate_ui_with_layout(size, egui::Layout::left_to_right(egui::Align::Min), |ui| {
         ui.spacing_mut().item_spacing.x = SPLIT_GAP;
         let main = button(ui, key, face);
@@ -215,9 +232,11 @@ pub fn focus_the_first(ctx: &egui::Context) {
     ctx.data_mut(|d| d.insert_temp(first_id(), true));
 }
 
-/// Every control of a settings area passes through here, so that the first can take the focus.
+/// Every control of a settings area passes through here, so that the first can take the focus. One
+/// that is clicked takes it too, as the big buttons do.
 pub fn first(r: Response) -> Response {
-    if r.ctx.data_mut(|d| d.remove_temp::<bool>(first_id())).is_some() {
+    let entered = r.ctx.data_mut(|d| d.remove_temp::<bool>(first_id())).is_some();
+    if entered || r.clicked() {
         r.request_focus();
     }
     r
@@ -228,23 +247,35 @@ pub fn forget_first(ctx: &egui::Context) {
     ctx.data_mut(|d| d.remove_temp::<bool>(first_id()));
 }
 
+/// Between two choices: more than between a circle and its text, so it shows which belong together.
+const CHOICE_GAP: f32 = 22.0;
+
 /// One choice out of a few, side by side: `name` in front, then a round button for each.
-// Used by the settings areas from roadmap 15.7 on.
-#[allow(dead_code)]
 pub fn choices<T: PartialEq + Copy>(ui: &mut Ui, name: &str, value: &mut T, all: &[(T, &str)]) {
     ui.horizontal_wrapped(|ui| {
         named(ui, accesskit::Role::RadioGroup, name);
         ui.label(name);
+        ui.spacing_mut().item_spacing.x = CHOICE_GAP;
         for (choice, label) in all {
             first(ui.radio_value(value, *choice, *label));
         }
     });
 }
 
+/// The most a slider's box needs, for a number with its unit.
+const NUMBER_BOX: f32 = 100.0;
+
 /// A slider with its name and a box for typing the number.
-#[allow(dead_code)]
 pub fn slider<N: emath::Numeric>(ui: &mut Ui, name: &str, value: &mut N, range: RangeInclusive<N>, step: f64, unit: &str) -> Response {
-    first(ui.add(egui::Slider::new(value, range).step_by(step).suffix(unit).text(name).update_while_editing(false)))
+    ui.scope(|ui| {
+        // In a narrow window the rail gives way, so that the name after it is not cut off.
+        let text = ui.painter().layout_no_wrap(name.into(), FontId::proportional(LABEL), Color32::WHITE).size().x;
+        let room = ui.available_width() - 2.0 * GAP - NUMBER_BOX - text;
+        let rail = &mut ui.spacing_mut().slider_width;
+        *rail = rail.min(room).max(80.0);
+        first(ui.add(egui::Slider::new(value, range).step_by(step).suffix(unit).text(name).update_while_editing(false)))
+    })
+    .inner
 }
 
 /// A box to tick.
