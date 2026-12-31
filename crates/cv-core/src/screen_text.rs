@@ -251,7 +251,9 @@ pub struct CheckedRun {
 /// Drops the earlier runs that do not go into the new scene (ADR 0067). One stays when it lies in
 /// the new area, its pixels are the same in the frame the new runs were checked against
 /// (`unchanged`), and it overlaps none of `given`: the rectangles of everything the read gave,
-/// whether it passed or not. The new runs that passed are added by the caller.
+/// whether it passed or not. Neighbours may share a pixel, as rectangles are rounded outwards: else a
+/// read that was cut short between two of them would take the other away (ADR 0071). The new runs that
+/// passed are added by the caller.
 pub fn keep_runs(
     earlier: &mut Vec<CheckedRun>,
     given: &[ScreenRect],
@@ -260,7 +262,9 @@ pub fn keep_runs(
 ) {
     earlier.retain(|kept| {
         let rect = &kept.run.rect;
-        rect.intersects(area) && !given.iter().any(|g| g.intersects(rect)) && unchanged(rect)
+        let is_edge = |o: &ScreenRect| (o.width == 1 && rect.width > 1) || (o.height == 1 && rect.height > 1);
+        let in_place = |g: &ScreenRect| g.intersection(rect).is_some_and(|o| !is_edge(&o));
+        rect.intersects(area) && !given.iter().any(in_place) && unchanged(rect)
     });
 }
 
@@ -585,6 +589,28 @@ mod tests {
         near(rounded_sizes(15.0, 1.0, [1500.0, 1500.0], 1566), &[15.66, 15.65]);
         // Nothing drawn.
         near(rounded_sizes(14.0, 1.0, [0.0, 0.0], 140), &[]);
+    }
+
+    #[test]
+    fn a_run_stays_beside_a_neighbour_that_shares_a_pixel_with_it() {
+        // B-023: a read that was cut short gave the neighbour only. Rectangles are rounded outwards.
+        let at = |rect: ScreenRect| {
+            let run = TextRun::new("word", rect, &look()).unwrap();
+            let fit = Fit { shift: (0, 0), baseline: 13, size_px: 16.0, spread: 0.0, underline: None };
+            CheckedRun { run, fit, background: [255; 3] }
+        };
+        let rect = |left, top, width, height| ScreenRect { left, top, width, height };
+        let stays = |shown, given| {
+            let mut kept = vec![at(shown)];
+            keep_runs(&mut kept, &[given], &rect(0, 0, 400, 400), |_| true);
+            !kept.is_empty()
+        };
+        let shown = rect(100, 100, 40, 17);
+        assert!(stays(shown, rect(139, 100, 30, 17)) && stays(shown, rect(61, 100, 40, 17)));
+        assert!(stays(shown, rect(100, 116, 40, 17)) && stays(shown, rect(100, 84, 40, 17)));
+        // Two pixels are more than rounding, and one is all there is of a narrow one.
+        assert!(!stays(shown, rect(138, 100, 30, 17)) && !stays(shown, rect(100, 115, 40, 17)));
+        assert!(!stays(rect(100, 100, 1, 17), rect(100, 100, 1, 17)));
     }
 
     #[test]
