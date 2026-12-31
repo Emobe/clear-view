@@ -8,6 +8,7 @@ pub mod screen_text;
 pub mod speech;
 pub mod text_check;
 pub mod text_walk;
+pub mod toolbar;
 pub mod tracking;
 pub mod typing;
 pub mod voice;
@@ -66,6 +67,16 @@ impl ColorFilter {
             Self::GreyscaleInverted => 3,
         }
     }
+
+    /// The toolbar's label.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::None              => "None",
+            Self::Inverted          => "Inverted",
+            Self::Greyscale         => "Greyscale",
+            Self::GreyscaleInverted => "Greyscale inverted",
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
@@ -110,6 +121,19 @@ pub enum DisplayMode {
     #[default]
     Fullscreen,
     Docked(Edge),
+}
+
+impl DisplayMode {
+    /// The toolbar's label.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Fullscreen           => "Full screen",
+            Self::Docked(Edge::Top)    => "Docked top",
+            Self::Docked(Edge::Bottom) => "Docked bottom",
+            Self::Docked(Edge::Left)   => "Docked left",
+            Self::Docked(Edge::Right)  => "Docked right",
+        }
+    }
 }
 
 pub const ZOOM_MIN: f32 = 1.0;
@@ -278,6 +302,20 @@ pub struct AppState {
     /// Width of the frame's or underline's line, in output pixels
     /// (`HIGHLIGHT_THICKNESS_MIN`–`HIGHLIGHT_THICKNESS_MAX`).
     pub tts_read_highlight_thickness: u32,
+    /// The edge the toolbar's Window button docks at: the last one used (roadmap 15.3). Kept right,
+    /// like the other `last_*` modes, by [`note_last_used`](Self::note_last_used), also in an old
+    /// file. Top until an edge was used.
+    pub last_edge: Edge,
+    /// The filter the Colour button switches on: the last one used, never `None`. `Inverted` until
+    /// one was used.
+    pub last_filter: ColorFilter,
+    /// The mode the Typing echo button switches on: the last one used, never `Off`.
+    pub last_typing_echo: TypingEchoMode,
+    /// The mode the Mouse echo button switches on: the last one used, never `Off`.
+    pub last_mouse_echo: MouseEchoMode,
+    /// The zoom the 1x button goes back to: the one it replaced, always above 1x. Saved because
+    /// `zoom` is: a restart at 1x would otherwise lose it. 2x until the button was used.
+    pub last_zoom: f32,
 }
 
 impl Default for AppState {
@@ -316,6 +354,11 @@ impl Default for AppState {
             tts_read_highlight: HighlightStyle::default(),
             tts_read_highlight_colour: [255, 200, 0],
             tts_read_highlight_thickness: 4,
+            last_edge: toolbar::FIRST_EDGE,
+            last_filter: toolbar::FIRST_FILTER,
+            last_typing_echo: TypingEchoMode::default(),
+            last_mouse_echo: MouseEchoMode::default(),
+            last_zoom: toolbar::FIRST_ZOOM,
         }
     }
 }
@@ -386,6 +429,7 @@ impl AppState {
             self.tts_mouse_echo_delay_ms.clamp(MOUSE_ECHO_DELAY_MIN, MOUSE_ECHO_DELAY_MAX);
         self.tts_read_highlight_thickness =
             self.tts_read_highlight_thickness.clamp(HIGHLIGHT_THICKNESS_MIN, HIGHLIGHT_THICKNESS_MAX);
+        self.note_last_used();
     }
 
     /// Moves zoom one step in (`direction` > 0) or out (< 0), clamped to the zoom range
@@ -473,6 +517,7 @@ impl AppState {
             Action::CycleMouseEcho => self.tts_mouse_echo = self.tts_mouse_echo.next(),
             Action::CycleReadUnit => self.tts_read_unit = self.tts_read_unit.next(),
         }
+        self.note_last_used();
     }
 }
 
@@ -642,6 +687,11 @@ mod tests {
             tts_read_highlight: HighlightStyle::Underline,
             tts_read_highlight_colour: [10, 20, 30],
             tts_read_highlight_thickness: 9,
+            last_edge: Edge::Left,
+            last_filter: ColorFilter::GreyscaleInverted,
+            last_typing_echo: TypingEchoMode::Both,
+            last_mouse_echo: MouseEchoMode::Line,
+            last_zoom: 6.5,
         }
     }
 
@@ -1040,8 +1090,9 @@ mod tests {
         let before = AppState::default();
         let mut s = before.clone();
         s.apply(Action::CycleTypingEcho);
-        assert_eq!(s.tts_typing_echo, TypingEchoMode::Words);
-        assert_eq!(AppState { tts_typing_echo: before.tts_typing_echo, ..s.clone() }, before);
+        // And the mode the toolbar's button goes back to (roadmap 15.3).
+        let words = TypingEchoMode::Words;
+        assert_eq!(s, AppState { tts_typing_echo: words, last_typing_echo: words, ..before.clone() });
         // Three more presses go round to where it started.
         for _ in 0..3 {
             s.apply(Action::CycleTypingEcho);
@@ -1054,8 +1105,9 @@ mod tests {
         let before = AppState::default();
         let mut s = before.clone();
         s.apply(Action::CycleMouseEcho);
-        assert_eq!(s.tts_mouse_echo, MouseEchoMode::Line);
-        assert_eq!(AppState { tts_mouse_echo: before.tts_mouse_echo, ..s.clone() }, before);
+        // And the mode the toolbar's button goes back to (roadmap 15.3).
+        let line = MouseEchoMode::Line;
+        assert_eq!(s, AppState { tts_mouse_echo: line, last_mouse_echo: line, ..before.clone() });
         s.apply(Action::CycleMouseEcho);
         assert_eq!(s.tts_mouse_echo, MouseEchoMode::Off);
         s.apply(Action::CycleMouseEcho);

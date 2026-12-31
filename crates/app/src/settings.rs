@@ -238,6 +238,8 @@ mod tests {
             panel_follows_monitor: true,
             tts_rate_neutral: 70,
             tts_volume: 30,
+            last_edge: Edge::Bottom,
+            last_filter: ColorFilter::Greyscale,
             ..AppState::default()
         };
         save_to(&dir.file(), &state).unwrap();
@@ -376,6 +378,7 @@ mod tests {
             tts_voice: Some(cv_core::VoiceId { engine: cv_core::Engine::OneCore, id: "v".into() }),
             tts_verbosity: cv_core::Verbosity::Full,
             tts_typing_echo: cv_core::TypingEchoMode::Words,
+            last_typing_echo: cv_core::TypingEchoMode::Words,
             ..AppState::default()
         };
         save_to(&dir.file(), &state).unwrap();
@@ -397,6 +400,25 @@ mod tests {
         assert_eq!(s.tts_verbosity, cv_core::Verbosity::Normal);
         assert_eq!(s.tts_typing_echo, cv_core::TypingEchoMode::Characters);
         assert_eq!(s.zoom, 3.0);
+    }
+
+    /// Roadmap 15.3: what the toolbar's buttons go back to is kept while it is switched off.
+    #[test]
+    fn the_remembered_toolbar_values_are_kept_across_a_save_and_load() {
+        let dir = TempDir::new("toolbar");
+        let state = AppState {
+            zoom: 1.0,
+            tts_typing_echo: cv_core::TypingEchoMode::Off,
+            tts_mouse_echo: cv_core::MouseEchoMode::Off,
+            last_edge: Edge::Right,
+            last_filter: ColorFilter::GreyscaleInverted,
+            last_typing_echo: cv_core::TypingEchoMode::Both,
+            last_mouse_echo: cv_core::MouseEchoMode::Line,
+            last_zoom: 9.5,
+            ..AppState::default()
+        };
+        save_to(&dir.file(), &state).unwrap();
+        assert_eq!(load_from(&dir.file()).state, state);
     }
 
     #[test]

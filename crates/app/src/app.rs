@@ -516,7 +516,8 @@ impl eframe::App for ClearViewApp {
 }
 
 /// Copies into `live` every field where `after` differs from `before`; other fields keep
-/// whatever other threads wrote since `before` was taken.
+/// whatever other threads wrote since `before` was taken. Then notes what is in use now as what the
+/// toolbar's buttons go back to, because the panel's own controls don't (roadmap 15.3).
 fn apply_changes(live: &mut AppState, before: &AppState, after: &AppState) {
     macro_rules! merge {
         ($($field:ident),+ $(,)?) => {
@@ -556,11 +557,17 @@ fn apply_changes(live: &mut AppState, before: &AppState, after: &AppState) {
         tts_read_highlight,
         tts_read_highlight_colour,
         tts_read_highlight_thickness,
+        last_edge,
+        last_filter,
+        last_typing_echo,
+        last_mouse_echo,
+        last_zoom,
     );
     // Not `Copy`, so outside the macro.
     if after.tts_voice != before.tts_voice {
         live.tts_voice = after.tts_voice.clone();
     }
+    live.note_last_used();
 }
 
 #[cfg(test)]
@@ -600,6 +607,7 @@ mod tests {
             interpolation: Interpolation::CleanEdge,
             edge_threshold: 0.4,
             tts_rate_neutral: 80,
+            last_edge: Edge::Left,
             ..before.clone()
         };
         let mut live = before.clone();
@@ -640,6 +648,7 @@ mod tests {
         let after = AppState {
             tts_mouse_echo: cv_core::MouseEchoMode::Line,
             tts_mouse_echo_delay_ms: 800,
+            last_mouse_echo: cv_core::MouseEchoMode::Line,
             ..before.clone()
         };
         let mut live = AppState { enabled: true, ..before.clone() };
@@ -765,6 +774,50 @@ mod tests {
         apply_changes(&mut live, &before, &after);
         assert_eq!(live.pointer_outline, 7.0);
         assert_eq!(live.pointer_size, 3.0);
+    }
+
+    /// Roadmap 15.3: what the panel's own controls pick is what the toolbar's buttons go back to,
+    /// also after it is switched off here.
+    #[test]
+    fn what_the_panel_picks_is_remembered() {
+        let start = AppState::default();
+        let picked = AppState {
+            display_mode: DisplayMode::Docked(Edge::Right),
+            color_filter: ColorFilter::Greyscale,
+            tts_typing_echo: cv_core::TypingEchoMode::Words,
+            tts_mouse_echo: cv_core::MouseEchoMode::Line,
+            ..start.clone()
+        };
+        let mut live = start.clone();
+        apply_changes(&mut live, &start, &picked);
+        let before = live.clone();
+        let off = AppState {
+            display_mode: DisplayMode::Fullscreen,
+            color_filter: ColorFilter::None,
+            tts_typing_echo: cv_core::TypingEchoMode::Off,
+            tts_mouse_echo: cv_core::MouseEchoMode::Off,
+            ..before.clone()
+        };
+        apply_changes(&mut live, &before, &off);
+        assert_eq!(live.color_filter, ColorFilter::None);
+        assert_eq!(live.last_edge, Edge::Right);
+        assert_eq!(live.last_filter, ColorFilter::Greyscale);
+        assert_eq!(live.last_typing_echo, cv_core::TypingEchoMode::Words);
+        assert_eq!(live.last_mouse_echo, cv_core::MouseEchoMode::Line);
+    }
+
+    /// A toolbar click on the panel's copy of the state reaches the live one whole.
+    #[test]
+    fn every_toolbar_click_is_copied() {
+        use cv_core::toolbar::Tab;
+        let before = AppState { zoom: 8.0, ..AppState::default() };
+        for button in Tab::shown(true).iter().flat_map(|t| t.buttons(true)) {
+            let mut after = before.clone();
+            button.click(&mut after);
+            let mut live = before.clone();
+            apply_changes(&mut live, &before, &after);
+            assert_eq!(live, after, "{button:?}");
+        }
     }
 
     #[test]
