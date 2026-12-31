@@ -1,6 +1,6 @@
 # ROADMAP
 
-Windows v1 only. Read docs/PRODUCT.md first: it says what v1 is and what it isn't, and it wins if this file disagrees with it. Speech (v1.1) is planned in "Speech track (v1.1)" below, and redrawn text (M7) in Phase 14. Phase 15 (UI remake) is named but not planned yet, and Phase 16 compares Clearview with ZoomText. Other work after v1 is listed under "Later" in PRODUCT.md and is not planned here.
+Windows v1 only. Read docs/PRODUCT.md first: it says what v1 is and what it isn't, and it wins if this file disagrees with it. Speech (v1.1) is planned in "Speech track (v1.1)" below, and redrawn text (M7) in Phase 14. The toolbar that replaces the settings panel is planned in Phases 15, 17 and 18 (M8 to M10), and Phase 16 compares Clearview with ZoomText. Other work after v1 is listed under "Later" in PRODUCT.md and is not planned here.
 
 Numbered items. Commands take the number: `/flow:step 1.3`, `/flow:adr 2.1`. Status lives in docs/STATUS.md, decisions in docs/adr/. Each phase ends in a state that builds, runs and does not regress the one before. Items marked (ADR first) need an Accepted ADR before any code. Items marked (you) are done by you, not the agent: `/flow:next` tells you what to do, and you run `/flow:approve` with that number once it's done.
 
@@ -128,7 +128,7 @@ The riskiest part of v1. Every app reports the caret differently, so this phase 
 6.7 (you) Test on a clean Windows 11 install, online, as administrator and as a standard user (list in ADR 0057, pending).
 6.9 Sharpen text edges: `sharpen_text` and `sharpen_strength`, the shader, the panel, a bench row. You compare it with Bicubic at 10x and 20x, still and while following, and pick the defaults. Before 6.8 (pending ADR 0058).
 6.10 Remove ClearType colour fringes: `remove_fringes`, `load_texel` in the shader, the panel, bench rows. After 6.9, before 6.8 (pending ADR 0059).
-6.8 (you) One week of normal use by the tester instead of ZoomText. v1 is done when this passes.
+6.8 (you) One week of normal use by the tester instead of ZoomText. v1 is done when this passes. It waits for the toolbar (Phases 15, 17 and 18; your decision, 2026-12-31: "Before testers").
 
 ## Phase 7: Docked pan (found 2026-10-11)
 
@@ -288,9 +288,31 @@ Acceptance: at 10x in Brave, ordinary text on a still page has even stems in one
 14.10 (ADR first) Keep text sharp while scrolling, by moving it with the picture.
 14.11 (you) One week of normal use with it on. Decide the default. M7 is done when this passes.
 
-## Phase 15: UI remake
+## Phase 15: UI remake, the toolbar and the Magnifier tab (M8)
 
-Added 2026-12-27 at your request, to be planned later: it has no steps, order or ADR yet. A remake of Clearview's own UI, the settings panel. Before any code, decide with you what is wrong with the panel today and what the new one must do, then write the steps here.
+Added 2026-12-27 at your request, planned 2026-12-31 (plan approved in chat). A toolbar laid out like ZoomText's replaces the settings panel, without copying its icons, branding or artwork (PRODUCT.md "Toolbar (M8 to M10)"). It goes on in Phases 17 and 18, because 16 was taken. It is built before the tester's week (6.8), on milestone branches.
+
+What it holds, for all three phases:
+
+- Always visible: Menu (settings, the hotkey list, Minimise, Exit), then the tabs.
+- Magnifier tab: On/Off, zoom spin box with "1x" under it, Window, Colour, Pointer, Focus.
+- Reader tab: Speech, Typing echo, Mouse echo, Caret, Reading settings.
+- A split button toggles on click and opens its settings from the arrow. Window: full and docked; edge, panel size, which monitor. Colour: none and the last filter; the four filters. Pointer: real shape and circle; size, outline, colours. Focus is a plain on/off for "Follow keyboard focus", because it has no settings.
+- Only what works is shown. No Cursor button until text cursor marks exist (row M52 in docs/prototypes/zoomtext-features.md). No Tools tab until there is a tool. No Read button: with the toolbar in front the reader answers `ReadNote::OwnWindow`.
+- Picture and text settings (interpolation, sharpening, fringes, redrawn text, follow speed) go under Menu. Nothing that works today is lost.
+
+Toolkit, proposed for ADR 0073: stay on egui 0.36 and switch on its AccessKit support. Runner-up windows-reactor 0.101 (WinUI 3 from Rust: a preview, needs the Windows App Runtime, Windows only). Slint needs a full rewrite and a licence choice. For iced 0.14 no screen reader support was found in a release. Known gap: `accesskit_windows` 0.32.0, which egui 0.36.2 uses, does not report expanded or collapsed, so the arrow's name says it ("Colour settings, open").
+
+15.1 Prototype on a throwaway branch, not merged: one split button, tabs, spin box, a settings area that opens inside the window, Esc and the return hotkey, with egui's `accesskit` feature on. Results in docs/prototypes/toolbar.md, including whether Windows always lets the hotkey bring the window to the front. Stops the phase if a split button, a tab and a spin box cannot be used in Narrator and NVDA by keyboard alone; then windows-reactor is tried. Verify (you): use it with the keyboard and Narrator, at 1x and 10x.
+15.2 (ADR first) Four ADRs from the prototype, with a picture of the layout: 0073 the toolkit; 0074 behaviour (what each click toggles, a second press of 1x going back to the last zoom, Esc order, settings opening inside the window, the return hotkey Ctrl+Alt+Shift+C, extending 0005 and 0014); 0075 look (sizes, font, high contrast colours, whether it follows Windows contrast themes, our own icons drawn in code); 0076 the view follows our own toolbar (0008 and 0015 skip our window).
+15.3 Core rules in cv-core with unit tests: what each click does, the remembered filter and docked edge (new saved fields; old files load), which buttons and tabs show. Nothing visible (pending ADR 0074). Verify (you): the old panel and saved settings work as before.
+15.4 The toolbar window: Menu, the Magnifier tab, On/Off, zoom and 1x, AccessKit on, `egui_kittest` tests of every control's name and role. The old panel's controls stay under Menu > All settings until 17.4 (pending ADR 0073 to 0075). Verify (you): zoom by typing, arrows and mouse; every old setting is still reachable.
+15.5 Esc and the return hotkey: Esc closes an open settings area first, then minimises; Ctrl+Alt+Shift+C brings the toolbar back through a call in cv-platform-win, not winit's `focus_window`, which fakes an Alt key press. TESTER.md (pending ADR 0074). Verify (you): minimise, land in the program you were in, bring it back, also while magnified.
+15.6 The view goes to the toolbar when the hotkey opens it, and follows Tab inside it. The toolbar publishes its own events; no thread queries our window (pending ADR 0076). Verify (you): at 10x, reach every button without the mouse.
+15.7 The Window split button (pending ADR 0074). Verify (you): click, arrow, all four edges; a restart keeps the edge.
+15.8 The Colour and Pointer split buttons and the Focus button (pending ADR 0074). Verify (you): each click and each setting, by mouse and by keyboard.
+15.9 Button sizes and the high contrast theme, saved (pending ADR 0075). Verify (you): read every label at 1x from your normal distance.
+15.10 (you) Use it for a few days. M8 is done when this passes.
 
 ## Phase 16: What ZoomText has that Clearview doesn't
 
@@ -298,6 +320,23 @@ Added 2026-12-27 at your request. Docs only, no code. Best done before Phase 15 
 
 16.1 Compare: every feature of the current ZoomText, magnifier and speech, from its own user guide and release notes with links, next to what Clearview has. Each is marked have, partly, planned (with the item), on the later list, or missing. Results in docs/prototypes/zoomtext-features.md. Include what the tester uses (8.3) if it is known by then.
 16.2 (you) Go through what is partly there or missing: want, later or no. What you want becomes steps here or in Phase 15, "later" goes in PRODUCT.md "Later", and "no" is recorded with the reason.
+
+## Phase 17: The Reader tab, and the old panel goes (M9)
+
+Planned 2026-12-31 with Phase 15, which comes first. These are speech steps: "Rules for speech steps" applies. They change controls, not what is spoken.
+
+17.1 The Reader tab with the Speech split button: on/off; the arrow has voice, rate, volume, detail, Test voice and Stop (pending ADR 0074). Verify (you): change voice and rate by keyboard.
+17.2 Typing echo, Mouse echo and Caret: a click switches off and back to the last mode (saved); the arrow has the modes and the hover delay (pending ADR 0074). Verify (you): each one, and that Ctrl+Alt+Shift+K and M update the buttons.
+17.3 Reading: a click switches following the word; the arrow has the step unit and the highlight (pending ADR 0074). Verify (you): read a page after changing each.
+17.4 Menu pages for picture and text and for the hotkeys (from `DEFAULT_BINDINGS`, with any that failed to register); then the old panel is deleted, and TESTER.md updated (pending ADR 0074). Verify (you): tick off every old setting against a list in the PR. M9 is done when this passes.
+
+## Phase 18: The toolbar spoken and checked (M10)
+
+Planned 2026-12-31 with Phase 15. After Phase 17.
+
+18.1 (ADR first) Clearview speaks its own toolbar: the toolbar's own focus events carry name, role and state, and no thread queries our window. ADR 0077 replaces "panel events are dropped, not spoken" in 0015. Verify (you): Tab through with speech on, then off.
+18.2 Screen reader pass: every button, tab and setting in Narrator and NVDA; names, order and states fixed. Verify (you): the checklist in the PR.
+18.3 (you) The tester's week with the toolbar, together with 6.8. M10 is done when this passes.
 
 ## Speech track: later, not planned here
 
@@ -315,3 +354,4 @@ DocReader-style reformatted reading view, Background Reader, Recorder, OCR and c
 - Speech: verbosity levels (9.5).
 - Speech: whether magnifier focus tracking joins the track (9.9).
 - Speech: what caret movement speaks (10.4).
+- Toolbar: toolkit, behaviour, look, and the view following it (15.2); speaking it (18.1).
