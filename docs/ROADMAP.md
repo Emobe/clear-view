@@ -303,7 +303,7 @@ What it holds, for all three phases:
 
 Toolkit, proposed for ADR 0073: stay on egui 0.36 and switch on its AccessKit support. Runner-up windows-reactor 0.101 (WinUI 3 from Rust: a preview, needs the Windows App Runtime, Windows only). Slint needs a full rewrite and a licence choice. For iced 0.14 no screen reader support was found in a release. Known gap: `accesskit_windows` 0.32.0, which egui 0.36.2 uses, does not report expanded or collapsed, so the arrow's name says it ("Colour settings, open").
 
-15.1 Prototype on a throwaway branch, not merged: one split button, tabs, spin box, a settings area that opens inside the window, Esc and the return hotkey, with egui's `accesskit` feature on. Results in docs/prototypes/toolbar.md, including whether Windows always lets the hotkey bring the window to the front. Stops the phase if a split button, a tab and a spin box cannot be used in Narrator and NVDA by keyboard alone; then windows-reactor is tried. Verify (you): use it with the keyboard and Narrator, at 1x and 10x.
+15.1 Prototype on a throwaway branch, not merged: one split button, tabs, spin box, a settings area that opens inside the window, Esc and the return hotkey, with egui's `accesskit` feature on. Results in docs/prototypes/toolbar.md, including whether Windows always lets the hotkey bring the window to the front. Checks that every control can be used by keyboard and that Windows sees its name, role and state (UI Automation). A screen reader problem does not stop the phase (your decision, 2026-12-31): it is written down and fixed in 18.2. Verify (you): use it with the keyboard, at 1x and 10x.
 15.2 (ADR first) Four ADRs from the prototype, with a picture of the layout: 0073 the toolkit; 0074 behaviour (what each click toggles, a second press of 1x going back to the last zoom, Esc order, settings opening inside the window, the return hotkey Ctrl+Alt+Shift+C, extending 0005 and 0014); 0075 look (sizes, font, high contrast colours, whether it follows Windows contrast themes, our own icons drawn in code); 0076 the view follows our own toolbar (0008 and 0015 skip our window).
 15.3 Core rules in cv-core with unit tests: what each click does, the remembered filter and docked edge (new saved fields; old files load), which buttons and tabs show. Nothing visible (pending ADR 0074). Verify (you): the old panel and saved settings work as before.
 15.4 The toolbar window: Menu, the Magnifier tab, On/Off, zoom and 1x, AccessKit on, `egui_kittest` tests of every control's name and role. The old panel's controls stay under Menu > All settings until 17.4 (pending ADR 0073 to 0075). Verify (you): zoom by typing, arrows and mouse; every old setting is still reachable.
@@ -323,7 +323,7 @@ Added 2026-12-27 at your request. Docs only, no code. Best done before Phase 15 
 
 ## Phase 17: The Reader tab, and the old panel goes (M9)
 
-Planned 2026-12-31 with Phase 15, which comes first. These are speech steps: "Rules for speech steps" applies. They change controls, not what is spoken.
+Planned 2026-12-31 with Phase 15, which comes first; it does not wait for 15.10. These are speech steps: "Rules for speech steps" applies. They change controls, not what is spoken.
 
 17.1 The Reader tab with the Speech split button: on/off; the arrow has voice, rate, volume, detail, Test voice and Stop (pending ADR 0074). Verify (you): change voice and rate by keyboard.
 17.2 Typing echo, Mouse echo and Caret: a click switches off and back to the last mode (saved); the arrow has the modes and the hover delay (pending ADR 0074). Verify (you): each one, and that Ctrl+Alt+Shift+K and M update the buttons.
@@ -335,7 +335,7 @@ Planned 2026-12-31 with Phase 15, which comes first. These are speech steps: "Ru
 Planned 2026-12-31 with Phase 15. After Phase 17.
 
 18.1 (ADR first) Clearview speaks its own toolbar: the toolbar's own focus events carry name, role and state, and no thread queries our window. ADR 0077 replaces "panel events are dropped, not spoken" in 0015. Verify (you): Tab through with speech on, then off.
-18.2 Screen reader pass: every button, tab and setting in Narrator and NVDA; names, order and states fixed. Verify (you): the checklist in the PR.
+18.2 Screen reader pass: every button, tab and setting in one screen reader, Narrator; names, order and states fixed. NVDA is nice to have and holds nothing up (your decision, 2026-12-31). Verify (you): the checklist in the PR.
 18.3 (you) The tester's week with the toolbar, together with 6.8. M10 is done when this passes.
 
 ## Speech track: later, not planned here
