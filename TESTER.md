@@ -20,6 +20,7 @@ Hold **Ctrl + Alt + Shift** and press:
 | **Z** | Magnifier on / off |
 | **Up arrow** | Zoom in |
 | **Down arrow** | Zoom out |
+| **C** | Bring the settings window back to the front, also when it is minimised |
 
 Zoom goes from 1x to 20x. Below 4x each press changes it by 0.5, from 4x up by 1.
 

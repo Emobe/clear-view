@@ -13,6 +13,10 @@ use crate::platform::TOGGLE_LABEL;
 /// shows (the hotkey thread flips `enabled`) call `request_repaint()` on it afterwards.
 pub type RepaintSlot = Arc<OnceLock<egui::Context>>;
 
+/// The panel's window, for the return hotkey (ADR 0074). `None` until the window exists, and again
+/// once eframe has ended.
+pub type PanelSlot = Arc<Mutex<Option<crate::platform::PanelWindow>>>;
+
 /// One line per binding that failed to register, for the settings panel. Filled once at startup
 /// by the hotkey thread; never saved.
 pub type HotkeyFailures = Arc<Mutex<Vec<String>>>;
@@ -89,12 +93,14 @@ impl ClearViewApp {
         cc: &eframe::CreationContext<'_>,
         state: SharedState,
         repaint: RepaintSlot,
+        panel: &PanelSlot,
         hotkey_failures: HotkeyFailures,
         #[cfg(feature = "tts")] parts: SpeechParts,
     ) -> Self {
         // egui only repaints on input or an explicit request, so the panel does not poll.
         // Anything that changes displayed state from another thread must wake it via `repaint`.
         let _ = repaint.set(cc.egui_ctx.clone());
+        *panel.lock().unwrap() = crate::platform::PanelWindow::of(cc);
         #[cfg(feature = "tts")]
         let SpeechParts { speech, focus, hover, reader, key_flags } = parts;
         Self {
