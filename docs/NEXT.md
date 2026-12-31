@@ -1,10 +1,10 @@
 # Next
 
 State: ready
-Item: 6.8 (you) One week of normal use by the tester instead of ZoomText, with the plain tester build (`cargo build --release`). Before it: merge milestone 14 (/flow:merge 14, PR #188), then milestone 16 (16.1, docs only, PR #189) is awaiting your approval on milestone/16-zoomtext-comparison. Also yours and open: 14.6, a few days of redrawn text in the browser, which decides whether 14.7 to 14.10 are worth it. Open bug, does not block: B-025 (minor). 4K is for another time (ADR 0069). The defaults for sharpening (6.9) and fringe removal (6.10) are not picked yet; both are off. Signing and what waits for it (6.5a, 6.5b, 6.6, 6.7, 13.2) are on hold: do not offer them as next.
+Item: 6.8 (you) One week of normal use by the tester instead of ZoomText, with the plain tester build (`cargo build --release`). Milestones 14 and 16 are approved. Also yours and open: 16.2, want, later or no for each of the 121 rows under "For 16.2" in docs/prototypes/zoomtext-features.md, best before Phase 15 is planned; and 14.6, a few days of redrawn text in the browser, which decides whether 14.7 to 14.10 are worth it. Open bug, does not block: B-025 (minor). 4K is for another time (ADR 0069). The defaults for sharpening (6.9) and fringe removal (6.10) are not picked yet; both are off. Signing and what waits for it (6.5a, 6.5b, 6.6, 6.7, 13.2) are on hold: do not offer them as next.
 Branch: none
 ADR: none needed for 6.8. Milestone 14 was built on 0061 to 0072, all Accepted (0066 to 0070 auto-accepted under your /flow:yolo on 2026-12-28)
-Last approved: milestone 14, milestone/14-redrawn-text (PR #188), 2026-12-31, by your /flow:approve with no notes. Before it: B-024, fix/B-024-info-box-never-sharp (PR #191), 2026-12-31, by your /flow:approve with no notes. Before it: B-023, fix/B-023-text-stays-blurry (PR #190), 2026-12-31, by your /flow:approve with no notes. Before it: 14.2a, step/14.2a-find-lines (PR #187), 2026-12-28, by your /flow:approve with no notes. Before it: 14.1, step/14.1-text-probe (PR #186), 2026-12-27, by your /flow:approve with no notes. Before it: 6.10, step/6.10-remove-fringes (PR #183), 2026-12-27, by your /flow:approve with no notes. Before it: 6.9, step/6.9-sharpen-text (PR #182), 2026-12-27, by your /flow:approve with no notes. Before it: 6.4, step/6.4-uiaccess-build (PR #180), 2026-12-27, by your /flow:approve with no notes. The signed exe has not been run: docs/STATUS.md "Needs your run", commands in PR #180. Before it: B-012, fix/B-012-dotnet-text-box-timeout (PR #178, merged), 2026-12-27, by your /flow:approve B-012 with no notes; ADR 0054 was accepted with its plan. Still yours: the Status lines of 0008 ("partly superseded by 0052") and of 0028 and 0035 ("partly superseded by 0049").
+Last approved: milestone 16, milestone/16-zoomtext-comparison (PR #189), 2026-12-31, by your word in chat with no notes. Before it: milestone 14, milestone/14-redrawn-text (PR #188), 2026-12-31, by your /flow:approve with no notes. Before it: B-024, fix/B-024-info-box-never-sharp (PR #191), 2026-12-31, by your /flow:approve with no notes. Before it: B-023, fix/B-023-text-stays-blurry (PR #190), 2026-12-31, by your /flow:approve with no notes. Before it: 14.2a, step/14.2a-find-lines (PR #187), 2026-12-28, by your /flow:approve with no notes. Before it: 14.1, step/14.1-text-probe (PR #186), 2026-12-27, by your /flow:approve with no notes. Before it: 6.10, step/6.10-remove-fringes (PR #183), 2026-12-27, by your /flow:approve with no notes. Before it: 6.9, step/6.9-sharpen-text (PR #182), 2026-12-27, by your /flow:approve with no notes. Before it: 6.4, step/6.4-uiaccess-build (PR #180), 2026-12-27, by your /flow:approve with no notes. The signed exe has not been run: docs/STATUS.md "Needs your run", commands in PR #180. Before it: B-012, fix/B-012-dotnet-text-box-timeout (PR #178, merged), 2026-12-27, by your /flow:approve B-012 with no notes; ADR 0054 was accepted with its plan. Still yours: the Status lines of 0008 ("partly superseded by 0052") and of 0028 and 0035 ("partly superseded by 0049").
 Stacking: off (your decision, 2026-12-25). It was on from 2026-12-24 on integration/13-speech.
 Integration branch: none
 
@@ -19,6 +19,12 @@ Started fresh on 2026-12-25 (your decision): the unapproved work on B-019, B-018
 Probe run of 2026-12-25 (plan approved in chat; run by Claude at your request with `scripts/verify`, self-test all PASS, 0 `timed out` lines; settings.json restored with the same hash). Numbers and table in docs/prototypes/caret-sources.md "The unit at the end of a web text box". Brave and Edge alike, End and Right at the end of a text input, a textarea and `abc` before a filled or empty password field, 16 of 16 keys: `fit unit-doc 1 1 1 1  caret-doc 1 1  unit-at-doc-end 1 0`. ADR 0047 needs `unit-at-doc-end 0 0`, so the fix was not written. Notepad: `unit-doc 0 1 1 0`, `unit-at-doc-end 0 0`, "blank" as before.
 
 B-019 was built on 2026-12-25 from ADR 0048 and approved the same day (docs/BUGS.md "Fixed", docs/STATUS.md "Works"). The Status lines of 0038 ("partly superseded by 0047 and 0048") and 0047 ("superseded in part by 0048") are still yours to change or ask for.
+
+## Milestone 16
+
+- 16.1: done, approved 2026-12-31. docs/prototypes/zoomtext-features.md is the list, 169 rows; docs/prototypes/zoomtext-comparison.md says what matters, what users say and what each gap costs. Nothing was run; the sources and what could not be found are in both.
+- 16.2 (you): write want, later or no for each of the 121 rows under "For 16.2". A ZoomText user can answer the nine questions in section 11 of the comparison.
+- Read from the code and not seen happening, so not in docs/BUGS.md yet: a frozen or black picture with no message when capture fails; no recovery after a graphics driver reset; no pointer on a second graphics card's monitor; black on a portrait monitor (section 3).
 
 ## Milestone
 
@@ -35,7 +41,7 @@ B-019 was built on 2026-12-25 from ADR 0048 and approved the same day (docs/BUGS
 - 14.10: blocked (waiting for 14.6; its ADR is not written)
 - 14.11 (you): yours
 
-The yolo run was stopped by you on 2026-12-28 and 14.4 went on the same day by your word in chat. Milestone 16: 16.1 is on milestone/16-zoomtext-comparison (docs/prototypes/zoomtext-comparison.md and zoomtext-features.md), stacked on this branch. 16.2 is yours: want, later or no for each row.
+The yolo run was stopped by you on 2026-12-28 and 14.4 went on the same day by your word in chat. Milestone 16 has its own section above.
 
 ### Why it stopped at 14.3, and why it went on
 
