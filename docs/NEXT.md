@@ -1,11 +1,11 @@
 # Next
 
 State: awaiting-approval
-Item: Milestone 14, Redrawn text (Phase 14, M7): 14.2b, 14.3 and 14.4, all built, waiting for your test ("Verify" below). B-023, found in its first test, is approved: merge PR #190 into milestone/14-redrawn-text first (/flow:merge 190). Two more bugs of redrawn text are open, none blocks: B-024 (normal, the info box on Wikipedia's "United States" is never redrawn), suggested before you approve milestone 14, and B-025 (minor). Their fixes start from milestone/14-redrawn-text, as this code is not on master yet. 4K is for another time by your decision in chat on 2026-12-28 (ADR 0069). Also open and not waiting for this: 6.8 (you), one week of normal use by the tester with the plain tester build (`cargo build --release`). The defaults for sharpening (6.9) and fringe removal (6.10) are not picked yet; both are off.
+Item: Milestone 14, Redrawn text (Phase 14, M7): 14.2b, 14.3 and 14.4, all built, waiting for your test ("Verify" below). B-023 and B-024, found in and after its first test, are approved: PR #190 is merged into milestone/14-redrawn-text, merge PR #191 into it first (/flow:merge 191). One more bug of redrawn text is open and does not block: B-025 (minor; a page that has just opened can stay blurry until you move, more often since B-024 at one place). Its fix starts from milestone/14-redrawn-text, as this code is not on master yet. 4K is for another time by your decision in chat on 2026-12-28 (ADR 0069). Also open and not waiting for this: 6.8 (you), one week of normal use by the tester with the plain tester build (`cargo build --release`). The defaults for sharpening (6.9) and fringe removal (6.10) are not picked yet; both are off.
 Branch: milestone/14-redrawn-text
 Yolo run: 14, 16
-ADR: 0071 (Accepted, for B-023). Before it: 0061 to 0065 (Accepted), 0066 to 0070 (auto-accepted under your /flow:yolo on 2026-12-28, branch adr/14-redrawn-text-reading; 0069 and 0070 are on the milestone branch. 0070 was written after you had stopped the run and said to carry on with 14.4: read it first)
-Last approved: B-023, fix/B-023-text-stays-blurry (PR #190), 2026-12-31, by your /flow:approve with no notes. Before it: 14.2a, step/14.2a-find-lines (PR #187), 2026-12-28, by your /flow:approve with no notes. Before it: 14.1, step/14.1-text-probe (PR #186), 2026-12-27, by your /flow:approve with no notes. Before it: 6.10, step/6.10-remove-fringes (PR #183), 2026-12-27, by your /flow:approve with no notes. Before it: 6.9, step/6.9-sharpen-text (PR #182), 2026-12-27, by your /flow:approve with no notes. Before it: 6.4, step/6.4-uiaccess-build (PR #180), 2026-12-27, by your /flow:approve with no notes. The signed exe has not been run: docs/STATUS.md "Needs your run", commands in PR #180. Before it: B-012, fix/B-012-dotnet-text-box-timeout (PR #178, merged), 2026-12-27, by your /flow:approve B-012 with no notes; ADR 0054 was accepted with its plan. Still yours: the Status lines of 0008 ("partly superseded by 0052") and of 0028 and 0035 ("partly superseded by 0049").
+ADR: 0072 (Accepted with the plan for B-024). Before it: 0071 (Accepted, for B-023), 0061 to 0065 (Accepted), 0066 to 0070 (auto-accepted under your /flow:yolo on 2026-12-28, branch adr/14-redrawn-text-reading; 0069 and 0070 are on the milestone branch. 0070 was written after you had stopped the run and said to carry on with 14.4: read it first)
+Last approved: B-024, fix/B-024-info-box-never-sharp (PR #191), 2026-12-31, by your /flow:approve with no notes. Before it: B-023, fix/B-023-text-stays-blurry (PR #190), 2026-12-31, by your /flow:approve with no notes. Before it: 14.2a, step/14.2a-find-lines (PR #187), 2026-12-28, by your /flow:approve with no notes. Before it: 14.1, step/14.1-text-probe (PR #186), 2026-12-27, by your /flow:approve with no notes. Before it: 6.10, step/6.10-remove-fringes (PR #183), 2026-12-27, by your /flow:approve with no notes. Before it: 6.9, step/6.9-sharpen-text (PR #182), 2026-12-27, by your /flow:approve with no notes. Before it: 6.4, step/6.4-uiaccess-build (PR #180), 2026-12-27, by your /flow:approve with no notes. The signed exe has not been run: docs/STATUS.md "Needs your run", commands in PR #180. Before it: B-012, fix/B-012-dotnet-text-box-timeout (PR #178, merged), 2026-12-27, by your /flow:approve B-012 with no notes; ADR 0054 was accepted with its plan. Still yours: the Status lines of 0008 ("partly superseded by 0052") and of 0028 and 0035 ("partly superseded by 0049").
 Stacking: off (your decision, 2026-12-25). It was on from 2026-12-24 on integration/13-speech.
 Integration branch: none
 
@@ -54,7 +54,7 @@ The yolo run was stopped by you on 2026-12-28 and 14.4 went on the same day by y
 
 ## Verify
 
-Milestone 14, on milestone/14-redrawn-text, `cargo run --release`, in Brave or Edge, with PR #190 merged into it.
+Milestone 14, on milestone/14-redrawn-text, `cargo run --release`, in Brave or Edge, with PR #191 merged into it.
 
 1. Tick "Redraw text from its font" and go to 10x on a Wikipedia article. A moment after you stop moving, the text turns sharp. It has the right words, in the right place, with no doubled letters.
 2. Scroll and move about. While it moves you see today's blurry text, then it turns sharp again. No old words stay behind over new ones, also when you change tab or window.
@@ -66,6 +66,10 @@ Milestone 14, on milestone/14-redrawn-text, `cargo run --release`, in Brave or E
 8. Leave it on for a while on ordinary sites. Say which sites stay blurry, and whether the change from blurry to sharp bothers you (14.6 and 14.10).
 
 If something is wrong, start it with `CV_TEXT_LOG=1` and keep the `[text]` lines. They hold no page text.
+
+## How B-024 got here
+
+What was done (2026-12-31): one new rule in cv-core `text_walk` (`is_looked_into`, ADR 0072). Gate passed: 1478 tests, 0 warnings. Measured in Brave on a hidden desktop: docs/prototypes/redrawn-text.md "The fix for B-024". The app itself was not run.
 
 ## How B-023 got here
 

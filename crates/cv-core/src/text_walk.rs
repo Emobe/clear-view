@@ -1,12 +1,14 @@
-//! How the text to redraw is found (ADR 0064, 0066): which element holds it, the walk down its
+//! How the text to redraw is found (ADR 0064, 0066, 0072): which element holds it, the walk down its
 //! element tree to the text in and around the view, which of what is found counts, and in which
 //! order it is read. Pure rules: the caller asks the program and hands in what it said.
 //!
 //! 1. [`holder`]: the outermost Document around the tracked point, or the nearest Edit when there
 //!    is none, with everything from the point up to it known not to be a password field.
 //! 2. [`find`]: from the holder down, every box that [`is_walked`], to the text elements with
-//!    nothing in them that meet the area ([`read_area`]). Only when there are none are the nine
-//!    [`points`] asked, and the walk done once more past the elements around them.
+//!    nothing in them that meet the area ([`read_area`]). A tall box above the area is no way
+//!    down, but what hangs out of it into the area is walked ([`is_looked_into`]). Only when no such
+//!    text is found are the nine [`points`] asked, and the walk done once more past the elements
+//!    around them.
 //! 3. [`in_order`]: the leaves in the view first, the nearest to the tracked point first.
 //! 4. [`accepts`]: a leaf counts only when its text is known to lie in elements the walk has
 //!    looked at. This and the password rule of 1 and 2 are what keeps password fields out.
@@ -185,6 +187,27 @@ pub fn is_walked(rect: Option<&ScreenRect>, area: &ScreenRect, holder: &ScreenRe
     r.intersects(area) || as_the_page || (r.height >= area.height && beside.intersects(area))
 }
 
+/// Whether a box that is not walked is asked for its children all the same, for those that hang out
+/// of it into the area (ADR 0072), like the box beside an article that is longer than its section:
+/// one that ends above the area and is at least half as tall. Asking the shorter ones too would
+/// take up to a second on a long page. A Text element holds no such boxes.
+pub fn is_looked_into(facts: &Facts, area: &ScreenRect) -> bool {
+    !facts.text
+        && facts.rect.is_some_and(|r| {
+            i64::from(r.top) + i64::from(r.height) <= i64::from(area.top)
+                && u64::from(r.height) * 2 >= u64::from(area.height)
+        })
+}
+
+/// One element the walk has still to ask for its children.
+struct ToAsk<N> {
+    node: N,
+    facts: Facts,
+    only_child_of: Option<ElementId>,
+    /// Only the children whose own rectangle meets the area are walked ([`is_looked_into`]).
+    looked_into: bool,
+}
+
 /// Walks down from `holder`, which the caller has checked with [`holder`]. `kept` are the elements
 /// walked into wherever they lie: those on the way from the tracked point up to the holder.
 /// `late` is asked before each element whether the read has gone on for [`READ_MAX`]. `points` gives
@@ -233,10 +256,10 @@ fn walk<N: Clone>(
         asked_points: false,
     };
     let page = holder.rect.unwrap_or(*area);
-    // Each with what it is the only child of; the holder itself is no leaf.
-    let mut stack: Vec<(N, Facts, Option<ElementId>)> =
-        vec![(root.clone(), Facts { text: false, ..holder.clone() }, None)];
-    while let Some((node, facts, only_child_of)) = stack.pop() {
+    // The holder itself is no leaf.
+    let holder = Facts { text: false, ..holder.clone() };
+    let mut stack = vec![ToAsk { node: root.clone(), facts: holder, only_child_of: None, looked_into: false }];
+    while let Some(ToAsk { node, facts, only_child_of, looked_into }) = stack.pop() {
         if late() {
             walked.cut = true;
             break;
@@ -274,10 +297,15 @@ fn walk<N: Clone>(
             walked.elements += 1;
             if facts.password != Some(false) {
                 walked.passwords += 1;
-            } else if is_walked(facts.rect.as_ref(), area, &page)
-                || facts.id.as_ref().is_some_and(|id| kept.contains(id))
-            {
-                stack.push((child, facts, alone.clone()));
+                continue;
+            }
+            if looked_into && !facts.rect.is_some_and(|r| r.intersects(area)) {
+                continue;
+            }
+            let walks = is_walked(facts.rect.as_ref(), area, &page)
+                || facts.id.as_ref().is_some_and(|id| kept.contains(id));
+            if walks || is_looked_into(&facts, area) {
+                stack.push(ToAsk { node: child, facts, only_child_of: alone.clone(), looked_into: !walks });
             }
         }
         // The first child is taken next.
@@ -378,9 +406,9 @@ mod tests {
         node(id, Some(rect(1000, top, 50, 20)), true, vec![])
     }
 
-    /// A small box.
+    /// A small box: less than half as tall as the area, so not looked into when it lies above.
     fn group(id: i32, top: i32, children: Vec<Node>) -> Node {
-        node(id, Some(rect(1000, top, 100, 50)), false, children)
+        node(id, Some(rect(1000, top, 100, 49)), false, children)
     }
 
     fn document(children: Vec<Node>) -> Node {
@@ -474,9 +502,86 @@ mod tests {
     fn a_box_that_meets_the_area_is_walked_and_one_outside_is_not() {
         // The last pixel row of the box, and one pixel further up. The text in both would meet it.
         let at = |top| document(vec![group(1, top, vec![text(2, 1010)]), text(3, 1300), text(4, 1020)]);
-        assert_eq!(go(&at(951), &[]).0, [2, 4]);
-        let (found, walked) = go(&at(950), &[]);
+        assert_eq!(go(&at(952), &[]).0, [2, 4]);
+        let (found, walked) = go(&at(951), &[]);
         assert_eq!((found, walked.elements), (vec![4], 3), "nor is anything in it asked for");
+    }
+
+    /// B-024: the box beside an article hangs out below its section, which has scrolled away above the
+    /// area, as on Wikipedia's "United States".
+    #[test]
+    fn a_box_that_hangs_out_of_one_above_the_area_is_found() {
+        let row = group(3, 1000, vec![text(4, 1000), text(5, 1020)]);
+        let info = node(2, Some(rect(1050, 200, 50, 1200)), false, vec![row, group(6, 1300, vec![text(7, 1300)])]);
+        let paragraph = node(8, Some(rect(0, 500, 1000, 300)), false, vec![text(9, 600)]);
+        let lead = node(1, Some(rect(0, 200, 1100, 600)), false, vec![info, paragraph]);
+        assert_eq!(go(&document(vec![lead, text(10, 1040)]), &[]).0, [4, 5, 10]);
+    }
+
+    #[test]
+    fn a_box_half_as_tall_as_the_area_that_ends_above_it_is_looked_into() {
+        // The area is 100 high and starts at row 1000.
+        for (top, height, looked) in [
+            (950, 50, true),
+            (951, 49, false),
+            (951, 50, false),
+            (0, 50, true),
+            (0, 1000, true),
+            (0, 1001, false),
+            (1100, 50, false),
+        ] {
+            // Beside the area's columns, so that no box here meets it.
+            let facts = |text| Facts { id: None, password: Some(false), rect: Some(rect(0, top, 30, height)), text };
+            assert_eq!(is_looked_into(&facts(false), &area()), looked, "{top} {height}");
+            assert!(!is_looked_into(&facts(true), &area()), "a Text element, {top} {height}");
+        }
+        let nowhere = Facts { id: None, password: Some(false), rect: None, text: false };
+        assert!(!is_looked_into(&nowhere, &area()));
+    }
+
+    /// A box that ends well above the area, with `children`.
+    fn above(id: i32, children: Vec<Node>) -> Node {
+        node(id, Some(rect(1000, 200, 100, 600)), false, children)
+    }
+
+    #[test]
+    fn of_a_box_looked_into_only_what_meets_the_area_is_walked() {
+        let out = |id, rect| node(id, rect, false, vec![text(20, 1020), text(21, 1020)]);
+        let root = document(vec![above(
+            1,
+            vec![
+                // Above, no rectangle, as big as the page, and beside the area: walked anywhere else.
+                out(2, Some(rect(1000, 300, 100, 100))),
+                out(3, None),
+                out(4, Some(rect(0, -1500, 2000, 1500))),
+                out(5, Some(rect(0, 900, 50, 500))),
+                group(6, 1000, vec![text(7, 1000)]),
+                text(8, 1040),
+            ],
+        )]);
+        let (found, walked) = go(&root, &[]);
+        assert_eq!((found, walked.elements), (vec![7, 8], 8), "nothing in the others is asked for");
+    }
+
+    #[test]
+    fn looking_into_a_box_keeps_the_password_rule() {
+        for password in [None, Some(true)] {
+            let mut hidden = above(1, vec![text(2, 1020)]);
+            hidden.facts.password = password;
+            let mut field = group(4, 1000, vec![text(5, 1020)]);
+            field.facts.password = password;
+            let mut leaf = text(6, 1020);
+            leaf.facts.password = password;
+            let (found, walked) = go(&document(vec![hidden, above(3, vec![field, leaf, text(7, 1040)])]), &[]);
+            assert_eq!((found, walked.passwords), (vec![7], 3), "{password:?}");
+        }
+    }
+
+    #[test]
+    fn an_only_child_of_a_box_looked_into_is_told_from_all_its_children() {
+        let one = |children| go(&document(vec![above(1, children)]), &[]).1.leaves.remove(0);
+        assert_eq!(one(vec![text(2, 1020)]).only_child_of, Some(vec![1]));
+        assert_eq!(one(vec![text(2, 1020), text(3, 300)]).only_child_of, None);
     }
 
     #[test]
@@ -508,7 +613,8 @@ mod tests {
         ] {
             let far = rect(5000, -9000, width, height);
             assert_eq!(is_walked(Some(&far), &area(), &page()), walked, "{width}x{height}");
-            let root = document(vec![node(1, Some(far), false, vec![text(2, 1020)])]);
+            // The box between has no rectangle, so looking into the far one finds nothing.
+            let root = document(vec![node(1, Some(far), false, vec![node(3, None, false, vec![text(2, 1020)])])]);
             assert_eq!(!go(&root, &[]).0.is_empty(), walked, "{width}x{height}");
         }
     }
