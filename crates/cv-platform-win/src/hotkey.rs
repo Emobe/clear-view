@@ -393,9 +393,9 @@ mod tests {
     }
 
     #[test]
-    fn the_magnifier_ids_are_unchanged() {
+    fn the_magnifier_keys_are_registered_without_speech() {
         let ids: Vec<_> = active_bindings(false).map(|(id, b)| (id, b.action)).collect();
-        assert_eq!(ids, [(1, Action::Toggle), (2, Action::ZoomIn), (3, Action::ZoomOut)]);
+        assert_eq!(ids, [(1, Action::Toggle), (2, Action::ZoomIn), (3, Action::ZoomOut), (4, Action::ShowToolbar)]);
     }
 
     #[test]

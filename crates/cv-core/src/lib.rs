@@ -409,6 +409,9 @@ pub enum Action {
     Toggle,
     ZoomIn,
     ZoomOut,
+    /// Bring the toolbar window to the front, restored if it was minimised (roadmap 15.5, ADR
+    /// 0074: Ctrl+Alt+Shift+C). Changes no `AppState` field: the caller asks the backend.
+    ShowToolbar,
     /// Stop speaking and clear the speech queue (ADR 0013). Changes no `AppState` field: the
     /// caller sends it to the speech thread. Bound to a lone Ctrl (`hotkeys::SilenceKey`, ADR
     /// 0014); nothing reads the key before roadmap 8.6b.
@@ -461,7 +464,7 @@ impl AppState {
             Action::Toggle => self.enabled = !self.enabled,
             Action::ZoomIn => self.step_zoom(1),
             Action::ZoomOut => self.step_zoom(-1),
-            Action::Silence => {}
+            Action::ShowToolbar | Action::Silence => {}
             Action::ToggleSpeech => self.tts_enabled = !self.tts_enabled,
             Action::ReadTitle
             | Action::RepeatFocus
@@ -1241,6 +1244,14 @@ mod tests {
             let json = serde_json::to_string(&unit).unwrap();
             assert_eq!(serde_json::from_str::<ReadUnit>(&json).unwrap(), unit);
         }
+    }
+
+    #[test]
+    fn show_toolbar_changes_no_state() {
+        let before = non_default();
+        let mut s = before.clone();
+        s.apply(Action::ShowToolbar);
+        assert_eq!(s, before);
     }
 
     #[test]
