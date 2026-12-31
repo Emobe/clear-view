@@ -62,7 +62,7 @@ Option 2.
 ### Keyboard
 
 - Tab and Shift+Tab go through everything in the order it is drawn; the arrow keys move too, except in a slider or the zoom box; Space and Enter press.
-- Opening settings with the keyboard puts the focus on their first control. Opening them with the mouse leaves the focus alone.
+- Opening settings with the keyboard puts the focus on their first control. A click with the mouse puts the focus on what was clicked.
 - **Esc**: first closes a list that is open, then the settings area, with the focus back on its arrow (Menu: on Menu), then minimises. One press, one step.
 - No control needs a mouse. A colour is therefore a row of named colours plus red, green and blue sliders, in place of egui's colour picker.
 
