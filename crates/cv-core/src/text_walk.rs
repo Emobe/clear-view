@@ -97,7 +97,8 @@ fn part_of(r: &ScreenRect, x: (u32, u32), y: (u32, u32)) -> ScreenPoint {
 
 // ── The area ─────────────────────────────────────────────────────────────────
 
-/// The view with half a view more on every side: what one read is for.
+/// The view with half a view more on every side: what one read is for, but for a repeat of one that
+/// was cut short (ADR 0071).
 pub fn with_margin(view: &ScreenRect) -> ScreenRect {
     ScreenRect {
         left: view.left - (view.width / 2) as i32,

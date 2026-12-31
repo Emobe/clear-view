@@ -1,4 +1,4 @@
-//! What the text thread asks UI Automation (ADR 0061, 0064, 0066, 0067), all of it on that thread: the
+//! What the text thread asks UI Automation (ADR 0061, 0064, 0066, 0067, 0071), all of it on that thread: the
 //! element that holds the text, the walk down its element tree, then each text element's place, look
 //! and words. The rules are cv-core's `text_walk`, `screen_text` and `read_again`; what one text element
 //! gives is in rows.rs, and the text itself is fetched in range.rs only.
@@ -14,11 +14,11 @@ use std::{
 
 use cv_core::{
     ScreenPoint, ScreenRect,
-    read_again::Timeouts,
+    read_again::{CutShort, Timeouts},
     screen_text::{TextView, is_asked},
     text_walk::{
         Children, ElementId, Facts, HOLDER_PARENTS_MAX, Holder, Leaf, POINT_PARENTS_MAX, READ_MAX, Step, StepKind,
-        find, holder, holder_points, in_order, points, read_area,
+        find, holder, holder_points, in_order, points,
     },
 };
 use windows::{
@@ -77,8 +77,8 @@ pub(super) struct Report {
     pub split: usize,
     pub failed: usize,
     pub asked_points: bool,
-    /// A limit ended it.
-    pub cut: bool,
+    /// Whether a limit ended it, and where.
+    pub cut: CutShort,
     pub timed_out: bool,
 }
 
@@ -88,9 +88,16 @@ pub(super) trait Reads {
     /// read that is due waits for that.
     fn is_left_alone(&mut self, view: &TextView, now: Instant) -> bool;
 
-    /// `part` gets what was found: first in the view itself, then in the margin around it. The read
-    /// ends early when `go_on` says no, which it is asked before each element.
-    fn read(&mut self, view: &TextView, go_on: &dyn Fn() -> bool, part: &mut dyn FnMut(Part)) -> Report;
+    /// Reads the text in `area`: the view with its margin, or the view alone. `part` gets what was
+    /// found: first in the view itself, then in the margin around it. The read ends early when `go_on`
+    /// says no, which it is asked before each element.
+    fn read(
+        &mut self,
+        view: &TextView,
+        area: &ScreenRect,
+        go_on: &dyn Fn() -> bool,
+        part: &mut dyn FnMut(Part),
+    ) -> Report;
 }
 
 /// A root window and its process: a handle alone may come back for another program.
@@ -334,7 +341,13 @@ impl Reads for Reader {
         self.window_at(view.target, now) == Err("left alone after timeouts")
     }
 
-    fn read(&mut self, view: &TextView, go_on: &dyn Fn() -> bool, part: &mut dyn FnMut(Part)) -> Report {
+    fn read(
+        &mut self,
+        view: &TextView,
+        area: &ScreenRect,
+        go_on: &dyn Fn() -> bool,
+        part: &mut dyn FnMut(Part),
+    ) -> Report {
         self.tools.times.set(Times::default());
         let started = Instant::now();
         // What `part` takes is not the read's: the limit is for asking the program.
@@ -347,7 +360,7 @@ impl Reads for Reader {
         times.find = started.elapsed();
         self.tools.times.set(times);
         let Some((window, page)) = page else { return self.done(read) };
-        let Some(area) = read_area(&view.view, &page.rect) else {
+        let Some(area) = area.intersection(&page.rect) else {
             read.report.nothing = Some("the text element is not in the view");
             self.timeouts.read(&window, false, Instant::now());
             return self.done(read);
@@ -373,7 +386,8 @@ impl Reads for Reader {
         report.leaves = walked.leaves.len();
         report.without_rect = walked.without_rect;
         report.asked_points = walked.asked_points;
-        report.cut = walked.cut;
+        // The walk goes down the page, not out from the view: what it did not reach may be in the view.
+        report.cut = if walked.cut { CutShort::View } else { CutShort::No };
         report.timed_out = walked.timed_out;
 
         // 0 for a window that is gone.
@@ -381,13 +395,13 @@ impl Reads for Reader {
         let scale = if dpi == 0 { 1.0 } else { dpi as f32 / 96.0 };
         let (seen, around) = in_order(walked.leaves, &view.view, view.target);
         let wanted = Wanted { area: &area, caret: view.caret, late: &late };
-        for leaves in [seen, around] {
+        for (leaves, place) in [(seen, CutShort::View), (around, CutShort::Margin)] {
             for leaf in &leaves {
                 if read.report.timed_out {
                     break;
                 }
                 if late() {
-                    read.report.cut = true;
+                    read.rows.cut = true;
                     break;
                 }
                 match self.leaf(&page, leaf, &wanted, &mut read) {
@@ -395,6 +409,9 @@ impl Reads for Reader {
                     Err(Failed { hung: true }) => read.report.timed_out = true,
                     Err(_) => read.report.failed += 1,
                 }
+            }
+            if std::mem::take(&mut read.rows.cut) {
+                read.report.cut = read.report.cut.max(place);
             }
             let pieces = std::mem::take(&mut read.rows.pieces);
             if !pieces.is_empty() {
@@ -410,8 +427,7 @@ impl Reads for Reader {
 
 impl Reader {
     fn done(&self, Reading { report, rows }: Reading) -> Report {
-        let cut = report.cut || rows.cut;
-        Report { times: self.tools.times.get(), in_lines: rows.in_lines, split: rows.split, cut, ..report }
+        Report { times: self.tools.times.get(), in_lines: rows.in_lines, split: rows.split, ..report }
     }
 }
 

@@ -1,4 +1,4 @@
-//! What the text thread does each time it wakes (ADR 0067): it looks at the view and at the newest
+//! What the text thread does each time it wakes (ADR 0067, 0071): it looks at the view and at the newest
 //! frame, decides whether a read is due (cv-core's `ReadAgain`), has the text read, checks it against
 //! the picture and hands the render thread a scene. It asks no program and draws nothing itself:
 //! [`Reads`] and [`Draws`] do, so the tests run it with made-up ones and a clock of their own.
@@ -13,12 +13,12 @@ use std::{
 
 use cv_core::{
     Frame, FrameState, OutputInfo, ScreenRect,
-    read_again::{Gave, ReadAgain, STILL, Why},
+    read_again::{CutShort, Gave, ReadAgain, STILL, Why},
     screen_text::{
         CheckedRun, PAGE_ZOOM_CHARS, PAGE_ZOOM_RUNS, TextRun, TextScene, TextShare, TextView, has_changed, keep_runs,
         page_scale, same_pixels, same_runs,
     },
-    text_check::{Cut, Drawn, check},
+    text_check::{Cut, Drawn, check_run},
     text_walk::with_margin,
 };
 
@@ -34,6 +34,7 @@ const POLL: Duration = Duration::from_millis(30);
 pub(super) trait Draws {
     fn width_ratio(&self, run: &TextRun) -> Option<f32>;
     fn draw(&self, run: &TextRun, scale: f32) -> Result<Drawn, NotDrawn>;
+    fn draw_resized(&self, run: &TextRun, drawn: &Drawn) -> Vec<Drawn>;
     fn place(&mut self, runs: &[CheckedRun], scale: f32) -> Placed;
 }
 
@@ -44,6 +45,10 @@ impl Draws for TextDrawer {
 
     fn draw(&self, run: &TextRun, scale: f32) -> Result<Drawn, NotDrawn> {
         TextDrawer::draw(self, run, scale)
+    }
+
+    fn draw_resized(&self, run: &TextRun, drawn: &Drawn) -> Vec<Drawn> {
+        TextDrawer::draw_resized(self, run, drawn)
     }
 
     fn place(&mut self, runs: &[CheckedRun], scale: f32) -> Placed {
@@ -124,7 +129,8 @@ impl Texts {
 
 /// One read on its way.
 struct Reading {
-    area: ScreenRect,
+    /// The view with its margin: where what was there stays.
+    around: ScreenRect,
     /// The newest frame before it began.
     before: Arc<Frame>,
     /// What was there when it began.
@@ -254,15 +260,14 @@ impl<R: Reads, D: Draws, C: Fn() -> Instant> Worker<R, D, C> {
     fn read(&mut self, view: &TextView, why: Why, before: Arc<Frame>, now: Instant) {
         let Self { reads, draws, clock, shared, since, id, log } = self;
         let since = since.as_mut().expect("a read has a view");
-        // Not cut to the element that holds the text: a view that sticks out of it would be due for ever.
-        let area = with_margin(&view.view);
-        since.again.began(now, area, why);
+        let area = since.again.began(now, view.view, why);
         since.changed = false;
         since.read = Some((before.clone(), view.caret));
 
         let old = since.texts.clone();
         let mut reading = Reading {
-            area,
+            // Also when only the view is read: the runs in the margin stay.
+            around: with_margin(&view.view),
             before,
             earlier: old.runs.clone(),
             fresh: Vec::new(),
@@ -271,7 +276,7 @@ impl<R: Reads, D: Draws, C: Fn() -> Instant> Worker<R, D, C> {
             counts: Counts::default(),
         };
         let go_on = || shared.is_wanted(view.epoch);
-        let report = reads.read(view, &go_on, &mut |part| {
+        let report = reads.read(view, &area, &go_on, &mut |part| {
             let Some(frame) = shared.frame_of(&view.output).filter(|_| go_on()) else { return };
             since.page = scale_of(&part, draws).or(since.page);
             reading.check(&part, since.page.unwrap_or(part.scale), frame, &view.output, draws);
@@ -292,6 +297,7 @@ impl<R: Reads, D: Draws, C: Fn() -> Instant> Worker<R, D, C> {
                 failed: counts.failed > 0,
                 same: same_runs(&reading.old.runs, &since.texts.runs),
                 cut: report.cut,
+                timed_out: report.timed_out,
                 changed: counts.changed > 0,
             },
         );
@@ -345,7 +351,7 @@ impl Reading {
         let given: Vec<ScreenRect> = part.pieces.iter().map(|p| p.rect).collect();
         let last = self.frame.take();
         let unchanged = |rect: &ScreenRect| last.as_ref().is_some_and(|last| same_pixels(last, &frame, output, rect));
-        keep_runs(&mut self.earlier, &given, &self.area, unchanged);
+        keep_runs(&mut self.earlier, &given, &self.around, unchanged);
         self.fresh.retain(|run| unchanged(&run.run.rect));
 
         self.counts.texts += part.pieces.len();
@@ -386,7 +392,7 @@ impl Reading {
                 self.counts.not_drawn += 1;
                 continue;
             };
-            let verdict = check(&cut, run.colour, &drawn, run.underline);
+            let verdict = check_run(&cut, run, &drawn, || draws.draw_resized(run, &drawn));
             match verdict.fit {
                 Some(fit) => {
                     self.counts.passed += 1;
@@ -410,6 +416,7 @@ fn line(why: Why, report: &Report, counts: &Counts, shown: usize) -> String {
         Why::View => "new place",
         Why::Change => "change",
         Why::Nothing => "nothing found before",
+        Why::Cut => "cut short before",
         Why::Failed => "a run failed before",
     };
     let Counts { texts, passed, failed, changed, caret, no_run, not_drawn, left_out, checking, masks } = counts;
@@ -437,7 +444,7 @@ fn line(why: Why, report: &Report, counts: &Counts, shown: usize) -> String {
         report.split,
         report.failed,
     );
-    for (is, what) in [(report.asked_points, "nine points asked"), (report.cut, "CUT"), (report.timed_out, "TIMED OUT")] {
+    for (is, what) in [(report.asked_points, "nine points asked"), (report.cut == CutShort::View, "CUT"), (report.cut == CutShort::Margin, "CUT in the margin"), (report.timed_out, "TIMED OUT")] {
         if is {
             line += ", ";
             line += what;
@@ -475,6 +482,8 @@ mod tests {
     /// Two places in the view.
     const HERE: ScreenRect = ScreenRect { left: 110, top: 55, width: 40, height: 16 };
     const THERE: ScreenRect = ScreenRect { left: 110, top: 75, width: 40, height: 16 };
+    /// One in the margin.
+    const BESIDE: ScreenRect = ScreenRect { left: 205, top: 55, width: 40, height: 16 };
     const INK: [u8; 3] = [0; 3];
 
     /// The letters of every made-up run: bars that leave most of the ground empty.
@@ -528,6 +537,11 @@ mod tests {
         ratio: Cell<f32>,
         scales: RefCell<Vec<f32>>,
         left_alone: Cell<bool>,
+        /// Where a limit ends the next reads, and the areas that were asked for.
+        cuts: RefCell<VecDeque<CutShort>>,
+        areas: RefCell<Vec<ScreenRect>>,
+        /// The runs match the picture only when drawn at this size, not at the reported one.
+        only_at: Cell<Option<f32>>,
     }
 
     impl World {
@@ -570,17 +584,24 @@ mod tests {
             self.0.left_alone.get()
         }
 
-        fn read(&mut self, _: &TextView, go_on: &dyn Fn() -> bool, part: &mut dyn FnMut(Part)) -> Report {
+        fn read(
+            &mut self,
+            _: &TextView,
+            area: &ScreenRect,
+            go_on: &dyn Fn() -> bool,
+            part: &mut dyn FnMut(Part),
+        ) -> Report {
             self.0.reads.set(self.0.reads.get() + 1);
+            self.0.areas.borrow_mut().push(*area);
             let answer = self.0.answers.borrow_mut().pop_front().unwrap_or_default();
             for (first, pieces) in answer {
                 first(&self.0);
                 part(Part { pieces, scale: 1.0 });
                 if !go_on() {
-                    return Report { cut: true, ..Report::default() };
+                    return Report { cut: CutShort::View, ..Report::default() };
                 }
             }
-            Report::default()
+            Report { cut: self.0.cuts.borrow_mut().pop_front().unwrap_or_default(), ..Report::default() }
         }
     }
 
@@ -595,9 +616,18 @@ mod tests {
             self.0.scales.borrow_mut().push(scale);
             self.0.drawn.set(self.0.drawn.get() + 1);
             let (width, height) = (run.rect.width as usize, run.rect.height as usize);
-            let ink = |i| if has_ink(i % width, i / width) { 1.0 } else { 0.0 };
+            // Two columns off is no match.
+            let off = if self.0.only_at.get().is_some() { 2 } else { 0 };
+            let ink = |i| if has_ink(i % width + off, i / width) { 1.0 } else { 0.0 };
             let coverage = Coverage { width, height, values: (0..width * height).map(ink).collect() };
             Ok(Drawn { coverage, baseline: 13, size_px: run.size_px, spread: 0.0 })
+        }
+
+        fn draw_resized(&self, run: &TextRun, drawn: &Drawn) -> Vec<Drawn> {
+            let Some(size_px) = self.0.only_at.take() else { return Vec::new() };
+            let right = self.draw(run, 1.0).unwrap();
+            self.0.only_at.set(Some(size_px));
+            vec![drawn.clone(), Drawn { size_px, ..right }]
         }
 
         fn place(&mut self, runs: &[CheckedRun], scale: f32) -> Placed {
@@ -627,6 +657,9 @@ mod tests {
             ratio: Cell::new(1.0),
             scales: RefCell::default(),
             left_alone: Cell::new(false),
+            cuts: RefCell::default(),
+            areas: RefCell::default(),
+            only_at: Cell::new(None),
         });
         world.show(frame);
         world.view(|_| {});
@@ -780,6 +813,50 @@ mod tests {
     }
 
     #[test]
+    fn a_read_cut_short_in_the_view_goes_on_with_the_view_alone() {
+        let (world, mut worker) = rig(picture(&[HERE, THERE, BESIDE]));
+        world.cuts.borrow_mut().push_back(CutShort::View);
+        world.answer(vec![run_at(HERE), run_at(BESIDE)]);
+        world.answer(vec![run_at(HERE), run_at(THERE)]);
+        go(&world, &mut worker, 5000);
+        assert_eq!(*world.areas.borrow(), [with_margin(&VIEW), VIEW]);
+        // What the first read showed in the margin stays.
+        assert_eq!(world.shown(), Some(vec![BESIDE, HERE, THERE]));
+        // The margin was not read to its end: a small move asks for it.
+        world.view(|v| v.view.left += 10);
+        go(&world, &mut worker, 90);
+        assert_eq!((world.reads.get(), world.areas.borrow()[2].left), (3, 60));
+    }
+
+    #[test]
+    fn a_read_that_is_always_cut_short_ends_after_three_more() {
+        let (world, mut worker) = rig(picture(&[HERE]));
+        for _ in 0..9 {
+            world.cuts.borrow_mut().push_back(CutShort::View);
+            world.answer(vec![run_at(HERE)]);
+        }
+        go(&world, &mut worker, 9000);
+        assert_eq!((world.reads.get(), world.shown()), (4, Some(vec![HERE])));
+        // Cut in the margin only: not repeated at all.
+        let (world, mut worker) = rig(picture(&[HERE]));
+        world.cuts.borrow_mut().push_back(CutShort::Margin);
+        world.answer(vec![run_at(HERE)]);
+        go(&world, &mut worker, 9000);
+        assert_eq!((world.reads.get(), world.shown()), (1, Some(vec![HERE])));
+    }
+
+    #[test]
+    fn a_run_that_matches_only_at_another_size_is_drawn_at_that() {
+        let (world, mut worker) = rig(picture(&[HERE, THERE]));
+        world.only_at.set(Some(12.2));
+        // Seven characters are not tried.
+        world.answer(vec![run_at(HERE), text_at(THERE, "made up")]);
+        go(&world, &mut worker, 240);
+        assert_eq!(world.shown(), Some(vec![HERE]));
+        assert_eq!(worker.since.as_ref().unwrap().texts.runs[0].fit.size_px, 12.2);
+    }
+
+    #[test]
     fn without_a_view_it_lets_go_of_everything_and_sleeps() {
         let (world, mut worker) = showing();
         world.share.set_view(None);
@@ -871,7 +948,7 @@ mod tests {
     #[test]
     fn the_log_line_says_what_was_read_and_no_text() {
         let counts = Counts { texts: 3, passed: 2, failed: 1, ..Counts::default() };
-        let report = Report { cut: true, nothing: Some("no window"), ..Report::default() };
+        let report = Report { cut: CutShort::View, nothing: Some("no window"), ..Report::default() };
         let line = line(Why::View, &report, &counts, 2);
         assert!(line.starts_with("[text] read (new place): 0 ms"), "{line}");
         assert!(line.contains("3 texts: 2 match, 1 don't") && line.ends_with("2 shown, CUT, nothing read: no window"), "{line}");

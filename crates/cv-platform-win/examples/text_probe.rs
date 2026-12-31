@@ -135,7 +135,7 @@ mod probe {
     use cv_core::{
         Frame, OutputInfo, ScreenPoint, ScreenRect,
         screen_text::{Look, NoRun, ODD_STYLE, TextRun, same_pixels},
-        text_check::{Cut, Verdict, check},
+        text_check::{Cut, Verdict, check_run},
         text_walk::{
             Children, ElementId, Facts, HOLDER_PARENTS_MAX, Holder, LEAF_LINES_MAX, Leaf, POINT_PARENTS_MAX, READ_MAX,
             Step, StepKind, accepts, find, holder, holder_points, in_order, joined, line_text, points, read_area,
@@ -1238,7 +1238,7 @@ mod probe {
                 let Ok(run) = run.text_run() else { return false };
                 let cut = picture.as_ref().and_then(|p| p.cut(&run.rect));
                 let (Ok(drawn), Some(cut)) = (drawer.draw(&run, target.options.scale), cut) else { return false };
-                check(&cut, run.colour, &drawn, run.underline).fit.is_some()
+                check_run(&cut, &run, &drawn, || drawer.draw_resized(&run, &drawn)).fit.is_some()
             };
             println!(
                 "after scroll {at} ms: {:.0} ms, {} leaves, {} without a rectangle, {} runs, {} match the picture{}",
@@ -1506,7 +1506,7 @@ mod probe {
                 let run = whole.text_run().map_err(Skip::No)?;
                 let cut = after.cut(&run.rect).ok_or(Skip::Outside)?;
                 let drawn = drawer.draw(&run, scale).map_err(Skip::NotDrawn)?;
-                Ok((check(&cut, run.colour, &drawn, run.underline), run, cut))
+                Ok((check_run(&cut, &run, &drawn, || drawer.draw_resized(&run, &drawn)), run, cut))
             });
             let (verdict, run, cut): (Verdict, TextRun, Cut) = match checked {
                 Ok(checked) => checked,
@@ -1624,7 +1624,7 @@ mod probe {
             for text in texts.iter().filter(|t| alike(t, &run.text) <= ALIKE_MAX) {
                 let other = TextRun { text: text.clone(), ..run.clone() };
                 let Ok(drawn) = drawer.draw(&other, scale) else { continue };
-                let pass = check(cut, run.colour, &drawn, run.underline).fit.is_some();
+                let pass = check_run(cut, &other, &drawn, || drawer.draw_resized(&other, &drawn)).fit.is_some();
                 worth.wrong.add(pass);
                 if pass {
                     lengths.push(text.trim().chars().count());
