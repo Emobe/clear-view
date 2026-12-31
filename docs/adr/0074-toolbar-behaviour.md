@@ -28,6 +28,7 @@ Option 2.
 
 - Top row: Menu, then the tabs that have something in them. Second row: the tab's buttons. They wrap when the window is narrow. Under them at most one settings area. If the window can't be tall enough, its content scrolls.
 - Menu opens the same way, as an area with its entries. A Menu entry that has settings shows them in the area's place.
+- The tabs come from one list in cv-core, in PRODUCT.md's order: Magnifier, Reader, and later Tools. The chosen tab is marked by its shape too: it is joined to the line under the tabs and has a bar.
 - The window keeps its title bar and stays on top. Its title is "Clearview". Closing it ends Clearview, as closing the panel does; so does Menu > Exit. It starts shown, as the panel does.
 
 ### What a click does
@@ -38,7 +39,7 @@ Option 2.
 | Zoom | type, Up and Down, − and + | the number | none |
 | 1x | to 1x; at 1x, back to the last zoom | none | none |
 | Window | full screen, or docked at the last edge | Full screen, Docked top | full screen and the four edges, panel size, which monitor |
-| Colour | none, or the last filter | Off, Inverted | none and the three filters |
+| Colour | none, or the last filter | None, Inverted | none and the three filters |
 | Pointer | real shape, or circle | Real shape, Circle | shape, size, outline, two colours |
 | Focus | `follow_focus` | On, Off | none |
 | Speech | on or off | On, Off | voice, volume, rate, detail, Test voice, Stop |
@@ -62,13 +63,14 @@ Option 2.
 ### Keyboard
 
 - Tab and Shift+Tab go through everything in the order it is drawn; the arrow keys move too, except in a slider or the zoom box; Space and Enter press.
+- Ctrl+Tab and Ctrl+Shift+Tab go to the next and previous tab from anywhere in the toolbar. On the tab row Left and Right do the same, with the focus going along. After the last tab comes the first.
 - Opening settings with the keyboard puts the focus on their first control. A click with the mouse puts the focus on what was clicked.
 - **Esc**: first closes a list that is open, then the settings area, with the focus back on its arrow (Menu: on Menu), then minimises. One press, one step.
 - No control needs a mouse. A colour is therefore a row of named colours plus red, green and blue sliders, in place of egui's colour picker.
 
 ### The hotkey
 
-- `Action::ShowToolbar` on Ctrl+Alt+Shift+C, not a speech key, last in `DEFAULT_BINDINGS` so the other ids stay. A failed registration is reported like the others (0005).
+- `Action::ShowToolbar` on Ctrl+Alt+Shift+C, not a speech key, after the zoom keys in `DEFAULT_BINDINGS`. A failed registration is reported like the others (0005).
 - app gives cv-platform-win the raw window handle. On the hotkey thread, which has just had the key and so may take the foreground: `ShowWindowAsync(SW_RESTORE)` if minimised, then `SetForegroundWindow`. Never winit's `focus_window`. Neither waits for the main thread.
 - The focus goes to the control that had it last, at first the Magnifier button. If the toolbar is already in front, the hotkey only moves the view there (0076).
 - Esc and Menu > Minimise minimise; Windows then puts the program before it in front. Whatever changes a setting outside the toolbar wakes it with `request_repaint`, minimised or not.
