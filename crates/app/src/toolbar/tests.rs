@@ -1,0 +1,470 @@
+//! The toolbar run by `egui_kittest`: the real code without a window. Names, roles and states are what
+//! AccessKit hands to Windows.
+
+use cv_core::{AppState, SpeechStatus};
+use egui::accesskit::{Role, Toggled};
+use egui::{Key, Modifiers, Vec2, vec2};
+use egui_kittest::Harness;
+use egui_kittest::kittest::{NodeT, Queryable};
+
+use super::{Area, Around, Request, Toolbar, look};
+
+pub struct Rig {
+    pub bar: Toolbar,
+    pub s: AppState,
+    pub speech: SpeechStatus,
+    pub failures: Vec<String>,
+    pub asked: Vec<Request>,
+    pub palette: look::Palette,
+    font: bool,
+}
+
+impl Rig {
+    pub fn new(s: AppState) -> Self {
+        Self {
+            bar: Toolbar::default(),
+            s,
+            speech: SpeechStatus::default(),
+            failures: Vec::new(),
+            asked: Vec::new(),
+            palette: look::DARK,
+            font: false,
+        }
+    }
+
+    pub fn harness(self) -> Harness<'static, Rig> {
+        self.sized(vec2(look::WIDTH, 700.0))
+    }
+
+    pub fn sized(self, size: Vec2) -> Harness<'static, Rig> {
+        let mut h = Harness::builder().with_size(size).build_ui_state(
+            |ui, rig: &mut Rig| {
+                if !rig.font {
+                    rig.font = true;
+                    look::install_font(ui.ctx(), crate::platform::ui_font());
+                }
+                look::apply(ui.ctx(), rig.palette);
+                egui::CentralPanel::default().show(ui, |ui| {
+                    egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+                        let around = Around { failures: &rig.failures, speech: &rig.speech };
+                        let asked = rig.bar.show(ui, &mut rig.s, &around);
+                        rig.asked.extend(asked);
+                    });
+                });
+            },
+            self,
+        );
+        h.run();
+        h
+    }
+}
+
+fn rig() -> Harness<'static, Rig> {
+    Rig::new(AppState::default()).harness()
+}
+
+const CONTROLS: [Role; 8] = [
+    Role::Button,
+    Role::Tab,
+    Role::SpinButton,
+    Role::CheckBox,
+    Role::RadioButton,
+    Role::ComboBox,
+    Role::Slider,
+    Role::ColorWell,
+];
+
+/// Every control a screen reader finds, as "Role name", in the order it is drawn.
+pub fn controls(h: &Harness<Rig>) -> Vec<String> {
+    h.root()
+        .children_recursive()
+        .filter(|n| CONTROLS.contains(&n.accesskit_node().role()))
+        .map(|n| format!("{:?} {}", n.accesskit_node().role(), n.accesskit_node().label().unwrap_or_default()))
+        .collect()
+}
+
+pub fn focused(h: &Harness<Rig>) -> String {
+    let node = h.root().children_recursive().find(|n| n.is_focused());
+    node.and_then(|n| n.accesskit_node().label()).unwrap_or_default()
+}
+
+pub fn press(h: &mut Harness<Rig>, key: Key) {
+    h.key_press(key);
+    h.run();
+}
+
+/// Presses the control with the keyboard.
+pub fn enter(h: &mut Harness<Rig>, name: &str) {
+    h.get_by_label(name).focus();
+    h.run();
+    press(h, Key::Enter);
+}
+
+pub fn click(h: &mut Harness<Rig>, name: &str) {
+    h.get_by_label(name).click();
+    h.run();
+}
+
+#[test]
+fn every_control_has_a_role_and_a_name() {
+    let h = rig();
+    let all = controls(&h);
+    assert_eq!(
+        all,
+        [
+            "Button Menu, closed",
+            "Tab Magnifier",
+            "Button Magnifier",
+            "Button Zoom out",
+            "SpinButton Zoom",
+            "Button Zoom in",
+            "Button Zoom 1x",
+        ]
+    );
+}
+
+#[test]
+fn the_containers_say_what_they_are() {
+    let h = rig();
+    let tabs = h.get_by_role(Role::TabList);
+    assert!(tabs.children().any(|n| n.accesskit_node().role() == Role::Tab), "the tabs are in the tab list");
+    let bar = h.get_by_role(Role::Toolbar);
+    assert_eq!(bar.accesskit_node().label().as_deref(), Some("Magnifier"));
+    assert!(bar.children_recursive().any(|n| n.accesskit_node().role() == Role::SpinButton));
+}
+
+#[test]
+fn the_chosen_tab_is_selected_and_an_empty_one_is_hidden() {
+    let h = rig();
+    assert_eq!(h.get_by_role(Role::Tab).accesskit_node().is_selected(), Some(true));
+    assert!(h.query_by_label("Reader").is_none(), "nothing on it yet");
+    assert!(h.query_by_label("Tools").is_none());
+}
+
+#[test]
+fn on_and_off_is_a_toggle_state_and_a_line_of_text() {
+    let mut h = rig();
+    let state = |h: &Harness<Rig>| {
+        let node = h.get_by_role_and_label(Role::Button, "Magnifier");
+        (node.accesskit_node().toggled(), node.accesskit_node().description())
+    };
+    assert_eq!(state(&h), (Some(Toggled::False), Some("Off".into())));
+    h.get_by_role_and_label(Role::Button, "Magnifier").click();
+    h.run();
+    assert!(h.state().s.enabled);
+    assert_eq!(state(&h), (Some(Toggled::True), Some("On".into())));
+}
+
+#[test]
+fn the_magnifier_button_has_the_focus_at_the_start_and_space_switches_it() {
+    let mut h = rig();
+    assert_eq!(focused(&h), "Magnifier");
+    press(&mut h, Key::Space);
+    assert!(h.state().s.enabled);
+}
+
+#[test]
+fn tab_goes_through_everything_and_round() {
+    let mut h = rig();
+    let mut seen = Vec::new();
+    for _ in 0..8 {
+        press(&mut h, Key::Tab);
+        seen.push(focused(&h));
+    }
+    assert_eq!(
+        seen,
+        ["Zoom out", "Zoom", "Zoom in", "Zoom 1x", "Menu, closed", "Magnifier", "Magnifier", "Zoom out"],
+        "the tab Magnifier, then the button Magnifier"
+    );
+}
+
+#[test]
+fn a_mouse_click_takes_the_focus() {
+    let mut h = rig();
+    click(&mut h, "Zoom in");
+    assert_eq!(focused(&h), "Zoom in");
+}
+
+#[test]
+fn zoom_by_buttons_and_arrows_takes_the_hotkeys_steps() {
+    let mut h = rig();
+    click(&mut h, "Zoom in");
+    assert_eq!(h.state().s.zoom, 2.5);
+    h.get_by_label("Zoom").focus();
+    h.run();
+    for _ in 0..4 {
+        press(&mut h, Key::ArrowUp);
+    }
+    assert_eq!(h.state().s.zoom, 5.0, "3, 3.5, 4, then whole steps");
+    press(&mut h, Key::ArrowDown);
+    assert_eq!(h.state().s.zoom, 4.0);
+    assert_eq!(focused(&h), "Zoom");
+}
+
+fn type_zoom(h: &mut Harness<Rig>, text: &str) {
+    h.get_by_label("Zoom").focus();
+    h.run();
+    h.get_by_label("Zoom").type_text(text);
+    h.run();
+}
+
+#[test]
+fn a_typed_zoom_counts_on_enter_and_not_digit_by_digit() {
+    let mut h = rig();
+    type_zoom(&mut h, "12");
+    assert_eq!(h.state().s.zoom, 2.0, "still typing");
+    press(&mut h, Key::Enter);
+    assert_eq!(h.state().s.zoom, 12.0);
+    assert_eq!(focused(&h), "Zoom");
+}
+
+#[test]
+fn a_typed_zoom_counts_when_the_focus_leaves_and_stays_in_range() {
+    let mut h = rig();
+    type_zoom(&mut h, "99");
+    press(&mut h, Key::Tab);
+    assert_eq!(h.state().s.zoom, 20.0);
+}
+
+#[test]
+fn esc_drops_a_typed_zoom() {
+    let mut h = rig();
+    type_zoom(&mut h, "12");
+    press(&mut h, Key::Escape);
+    assert_eq!(h.state().s.zoom, 2.0);
+    assert_eq!(focused(&h), "Zoom");
+}
+
+#[test]
+fn one_x_goes_there_and_back() {
+    let mut h = Rig::new(AppState { zoom: 10.0, ..AppState::default() }).harness();
+    let on = |h: &Harness<Rig>| h.get_by_label("Zoom 1x").accesskit_node().toggled();
+    assert_eq!(on(&h), Some(Toggled::False));
+    click(&mut h, "Zoom 1x");
+    assert_eq!((h.state().s.zoom, on(&h)), (1.0, Some(Toggled::True)));
+    enter(&mut h, "Zoom 1x");
+    assert_eq!((h.state().s.zoom, on(&h)), (10.0, Some(Toggled::False)));
+}
+
+#[test]
+fn esc_closes_the_menu_first_and_then_minimises() {
+    let mut h = rig();
+    enter(&mut h, "Menu, closed");
+    assert_eq!(h.state().bar.open, Some(Area::Menu));
+    assert_eq!(focused(&h), "All settings", "opened by keyboard: its first entry");
+    press(&mut h, Key::Escape);
+    assert_eq!(h.state().bar.open, None);
+    assert_eq!(focused(&h), "Menu, closed");
+    assert_eq!(h.state().asked, []);
+    press(&mut h, Key::Escape);
+    assert_eq!(h.state().asked, [Request::Minimise]);
+    assert_eq!(focused(&h), "Menu, closed", "still there when it comes back");
+}
+
+#[test]
+fn the_menu_opened_by_mouse_keeps_the_focus_on_menu() {
+    let mut h = rig();
+    click(&mut h, "Menu, closed");
+    assert_eq!(focused(&h), "Menu, open");
+    click(&mut h, "Menu, open");
+    assert_eq!(h.state().bar.open, None);
+}
+
+#[test]
+fn minimise_and_exit_ask_the_app() {
+    let mut h = rig();
+    click(&mut h, "Menu, closed");
+    click(&mut h, "Exit");
+    click(&mut h, "Minimise");
+    assert_eq!(h.state().asked, [Request::Exit, Request::Minimise]);
+    assert_eq!(h.state().bar.open, None);
+}
+
+#[test]
+fn all_settings_opens_from_the_menu_and_esc_goes_back_to_menu() {
+    let mut h = rig();
+    enter(&mut h, "Menu, closed");
+    press(&mut h, Key::Enter);
+    assert_eq!(h.state().bar.open, Some(Area::AllSettings));
+    assert_eq!(focused(&h), "Off", "its first control, the magnifier's old button");
+    h.get_by_label("Menu, open");
+    press(&mut h, Key::Escape);
+    assert_eq!((h.state().bar.open, focused(&h).as_str()), (None, "Menu, closed"));
+}
+
+#[test]
+fn esc_closes_an_open_list_and_leaves_the_settings_open() {
+    let mut h = Rig::new(AppState::default()).sized(vec2(look::WIDTH, 2600.0));
+    click(&mut h, "Menu, closed");
+    click(&mut h, "All settings");
+    let detail = h.state().s.tts_verbosity.label();
+    h.query_all_by_role(Role::ComboBox).find(|n| n.value().as_deref() == Some(detail)).expect("Detail").click();
+    h.run();
+    press(&mut h, Key::Escape);
+    assert_eq!(h.state().bar.open, Some(Area::AllSettings));
+    press(&mut h, Key::Escape);
+    assert_eq!(h.state().bar.open, None);
+}
+
+#[test]
+fn all_settings_opened_by_mouse_gives_the_focus_to_menu() {
+    let mut h = rig();
+    click(&mut h, "Menu, closed");
+    click(&mut h, "All settings");
+    assert_eq!(focused(&h), "Menu, open", "the entry that was clicked is gone");
+}
+
+/// Every setting the old panel had can still be reached.
+#[test]
+fn all_settings_has_the_old_panels_controls() {
+    let mut h = Rig::new(AppState {
+        display_mode: cv_core::DisplayMode::Docked(cv_core::Edge::Left),
+        interpolation: cv_core::Interpolation::CleanEdge,
+        ..AppState::default()
+    })
+    .sized(vec2(look::WIDTH, 2600.0));
+    click(&mut h, "Menu, closed");
+    click(&mut h, "All settings");
+    let all = controls(&h).join("\n");
+    for name in [
+        "Zoom", "Follow speed", "Fullscreen", "Top", "Bottom", "Left", "Right", "Panel size (%)",
+        "Move the panel to the monitor being magnified", "None", "Inverted", "Greyscale", "Grey+Inv", "Bilinear",
+        "Bicubic", "Sharp", "Smooth edges", "Edge threshold", "Sharpen text edges", "Strength",
+        "Remove colour fringes from text", "Redraw text from its font", "Draw the real pointer shape", "Pointer size",
+        "Outline width (px)", "Follow keyboard focus", "Volume", "Rate", "Speak caret moves", "Hover delay",
+        "Follow the word being read", "Highlight thickness (px)", "Test voice", "Stop",
+    ] {
+        assert!(all.contains(name), "{name} is not in\n{all}");
+    }
+    assert_eq!(all.matches("ColorWell").count(), 3, "fill, outline and highlight colour");
+    // Voice, detail, typing echo, mouse echo, step, highlight.
+    assert_eq!(all.matches("ComboBox").count(), 6);
+}
+
+#[test]
+fn a_failed_hotkey_is_always_shown() {
+    let mut rig = Rig::new(AppState::default());
+    rig.failures = vec!["Ctrl+Alt+Shift+Z: in use by another program".into()];
+    let h = rig.harness();
+    h.get_by_label("Hotkey Ctrl+Alt+Shift+Z: in use by another program");
+}
+
+#[test]
+fn ctrl_tab_with_one_tab_stays_there() {
+    let mut h = rig();
+    h.key_press_modifiers(Modifiers::CTRL, Key::Tab);
+    h.run();
+    assert_eq!(focused(&h), "Magnifier");
+    assert!(h.get_by_role(Role::Tab).is_focused());
+}
+
+/// Buttons that don't fit go to the next line, and stay whole.
+#[test]
+fn a_narrow_window_wraps_the_buttons() {
+    let h = Rig::new(AppState::default()).sized(vec2(look::MIN_SIZE.x, 500.0));
+    for n in h.root().children_recursive().filter(|n| n.accesskit_node().role() == Role::Button) {
+        let r = n.rect();
+        assert!(r.left() >= 0.0 && r.right() <= look::MIN_SIZE.x, "{:?} at {r:?}", n.accesskit_node().label());
+    }
+}
+
+/// Pictures for the owner, off screen, in the folder `CV_SHOTS` names:
+/// `CV_SHOTS=<folder> cargo test -p app pictures -- --ignored`.
+mod pictures {
+    use super::*;
+
+    pub fn save(h: &mut Harness<Rig>, name: &str) {
+        let Some(dir) = std::env::var_os("CV_SHOTS") else { return };
+        h.run();
+        let picture = h.render().expect("a picture");
+        picture.save(std::path::Path::new(&dir).join(format!("{name}.png"))).expect("saved");
+    }
+
+    /// As tall as the window would be.
+    fn fitted(rig: Rig, open: impl FnOnce(&mut Harness<Rig>)) -> Harness<'static, Rig> {
+        let mut h = rig.harness();
+        open(&mut h);
+        h.remove_cursor();
+        h.run();
+        let bottom = h
+            .root()
+            .children_recursive()
+            .filter(|n| CONTROLS.contains(&n.accesskit_node().role()))
+            .map(|n| n.rect().bottom())
+            .fold(0.0, f32::max);
+        h.set_size(vec2(look::WIDTH, (bottom + 34.0).clamp(look::MIN_SIZE.y, 860.0)));
+        h
+    }
+
+    /// What the Reader tab will look like, for the owner. Nothing in it works; Phase 17 builds it.
+    #[test]
+    #[ignore = "writes pictures"]
+    fn reader_tab_mock_up() {
+        use super::super::{icons::Icon, widgets::*};
+        use cv_core::toolbar::{Button, Tab};
+        let s = AppState::default();
+        let mut step = false;
+        let mut h = Harness::builder().with_size(vec2(look::WIDTH, 500.0)).build_ui(move |ui| {
+            if !step {
+                step = true;
+                look::install_font(ui.ctx(), crate::platform::ui_font());
+            }
+            look::apply(ui.ctx(), look::DARK);
+            egui::CentralPanel::default().show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.y = 0.0;
+                    icon_button(ui, "menu", look::MENU, Some(Icon::Menu), "Menu", "Menu", false);
+                    ui.add_space(look::GAP);
+                    tab(ui, "Magnifier", false);
+                    tab(ui, "Reader", true);
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.label("MOCK-UP: the Reader tab is not built yet")
+                    });
+                });
+                ui.separator();
+                ui.horizontal_wrapped(|ui| {
+                    for &b in Tab::Reader.buttons(true) {
+                        let (icon, name) = (super::super::buttons::icon(b, &s), b.name(&s));
+                        let face = Face { icon, label: b.label(), state: b.setting(&s), name: &name, on: b.is_on(&s) };
+                        match b.has_settings() {
+                            true => drop(split_button(ui, &name, &face, "", b == Button::Speech)),
+                            false => drop(button(ui, &name, &face)),
+                        }
+                    }
+                });
+                area(ui, "Speech settings", |ui| {
+                    let (mut voice, mut volume, mut rate, mut detail) = (0, 80, 50, 1);
+                    choices(ui, "Voice", &mut voice, &[(0, "Hazel"), (1, "George"), (2, "Zira")]);
+                    slider(ui, "Volume", &mut volume, 0..=100, 1.0, "");
+                    slider(ui, "Rate", &mut rate, 0..=100, 1.0, "");
+                    choices(ui, "Detail", &mut detail, &[(0, "Short"), (1, "Normal"), (2, "Full")]);
+                    ui.horizontal(|ui| {
+                        for t in ["Test voice", "Stop"] {
+                            text_button(ui, t, vec2(150.0, 44.0), t, t, false);
+                        }
+                    });
+                });
+            });
+        });
+        h.run();
+        let Some(dir) = std::env::var_os("CV_SHOTS") else { return };
+        let picture = h.render().expect("a picture");
+        picture.save(std::path::Path::new(&dir).join("15.2-mockup-reader-tab.png")).expect("saved");
+    }
+
+    #[test]
+    #[ignore = "writes pictures"]
+    fn magnifier_tab() {
+        let on = AppState { enabled: true, zoom: 10.0, ..AppState::default() };
+        save(&mut fitted(Rig::new(on.clone()), |_| {}), "15.4-magnifier-tab");
+        save(&mut fitted(Rig { palette: look::LIGHT, ..Rig::new(AppState::default()) }, |h| {
+            h.get_by_label("Zoom").focus();
+            h.run();
+        }), "15.4-light-zoom-focus");
+        save(&mut fitted(Rig::new(on.clone()), |h| enter(h, "Menu, closed")), "15.4-menu-open");
+        save(&mut fitted(Rig::new(on), |h| {
+            click(h, "Menu, closed");
+            click(h, "All settings");
+        }), "15.4-all-settings");
+    }
+}

@@ -21,6 +21,12 @@ dirs = { workspace = true }
 [target.'cfg(windows)'.dependencies]
 cv-platform-win = { path = "../cv-platform-win" }
 
+# Tests of the toolbar without a window, and pictures of it drawn off screen (ADR 0073). `image` only
+# writes the pictures.
+[dev-dependencies]
+egui_kittest = { version = "0.36.2", features = ["wgpu"] }
+image = { version = "0.25", default-features = false, features = ["png"] }
+
 [features]
 # Speech (v1.1). On by default since 2026-10-15 (your decision): the speech code is built in, but
 # speech itself stays off until `tts_enabled` is switched on, so the magnifier behaves as before.
