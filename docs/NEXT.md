@@ -1,11 +1,10 @@
 # Next
 
-State: awaiting-approval
-Item: Milestone 14, Redrawn text (Phase 14, M7): 14.2b, 14.3 and 14.4, all built, waiting for your test ("Verify" below). B-023 and B-024, found in and after its first test, are approved: PR #190 is merged into milestone/14-redrawn-text, merge PR #191 into it first (/flow:merge 191). One more bug of redrawn text is open and does not block: B-025 (minor; a page that has just opened can stay blurry until you move, more often since B-024 at one place). Its fix starts from milestone/14-redrawn-text, as this code is not on master yet. 4K is for another time by your decision in chat on 2026-12-28 (ADR 0069). Also open and not waiting for this: 6.8 (you), one week of normal use by the tester with the plain tester build (`cargo build --release`). The defaults for sharpening (6.9) and fringe removal (6.10) are not picked yet; both are off.
-Branch: milestone/14-redrawn-text
-Yolo run: 14, 16
-ADR: 0072 (Accepted with the plan for B-024). Before it: 0071 (Accepted, for B-023), 0061 to 0065 (Accepted), 0066 to 0070 (auto-accepted under your /flow:yolo on 2026-12-28, branch adr/14-redrawn-text-reading; 0069 and 0070 are on the milestone branch. 0070 was written after you had stopped the run and said to carry on with 14.4: read it first)
-Last approved: B-024, fix/B-024-info-box-never-sharp (PR #191), 2026-12-31, by your /flow:approve with no notes. Before it: B-023, fix/B-023-text-stays-blurry (PR #190), 2026-12-31, by your /flow:approve with no notes. Before it: 14.2a, step/14.2a-find-lines (PR #187), 2026-12-28, by your /flow:approve with no notes. Before it: 14.1, step/14.1-text-probe (PR #186), 2026-12-27, by your /flow:approve with no notes. Before it: 6.10, step/6.10-remove-fringes (PR #183), 2026-12-27, by your /flow:approve with no notes. Before it: 6.9, step/6.9-sharpen-text (PR #182), 2026-12-27, by your /flow:approve with no notes. Before it: 6.4, step/6.4-uiaccess-build (PR #180), 2026-12-27, by your /flow:approve with no notes. The signed exe has not been run: docs/STATUS.md "Needs your run", commands in PR #180. Before it: B-012, fix/B-012-dotnet-text-box-timeout (PR #178, merged), 2026-12-27, by your /flow:approve B-012 with no notes; ADR 0054 was accepted with its plan. Still yours: the Status lines of 0008 ("partly superseded by 0052") and of 0028 and 0035 ("partly superseded by 0049").
+State: ready
+Item: 6.8 (you) One week of normal use by the tester instead of ZoomText, with the plain tester build (`cargo build --release`). Before it: merge milestone 14 (/flow:merge 14, PR #188), then milestone 16 (16.1, docs only, PR #189) is awaiting your approval on milestone/16-zoomtext-comparison. Also yours and open: 14.6, a few days of redrawn text in the browser, which decides whether 14.7 to 14.10 are worth it. Open bug, does not block: B-025 (minor). 4K is for another time (ADR 0069). The defaults for sharpening (6.9) and fringe removal (6.10) are not picked yet; both are off. Signing and what waits for it (6.5a, 6.5b, 6.6, 6.7, 13.2) are on hold: do not offer them as next.
+Branch: none
+ADR: none needed for 6.8. Milestone 14 was built on 0061 to 0072, all Accepted (0066 to 0070 auto-accepted under your /flow:yolo on 2026-12-28)
+Last approved: milestone 14, milestone/14-redrawn-text (PR #188), 2026-12-31, by your /flow:approve with no notes. Before it: B-024, fix/B-024-info-box-never-sharp (PR #191), 2026-12-31, by your /flow:approve with no notes. Before it: B-023, fix/B-023-text-stays-blurry (PR #190), 2026-12-31, by your /flow:approve with no notes. Before it: 14.2a, step/14.2a-find-lines (PR #187), 2026-12-28, by your /flow:approve with no notes. Before it: 14.1, step/14.1-text-probe (PR #186), 2026-12-27, by your /flow:approve with no notes. Before it: 6.10, step/6.10-remove-fringes (PR #183), 2026-12-27, by your /flow:approve with no notes. Before it: 6.9, step/6.9-sharpen-text (PR #182), 2026-12-27, by your /flow:approve with no notes. Before it: 6.4, step/6.4-uiaccess-build (PR #180), 2026-12-27, by your /flow:approve with no notes. The signed exe has not been run: docs/STATUS.md "Needs your run", commands in PR #180. Before it: B-012, fix/B-012-dotnet-text-box-timeout (PR #178, merged), 2026-12-27, by your /flow:approve B-012 with no notes; ADR 0054 was accepted with its plan. Still yours: the Status lines of 0008 ("partly superseded by 0052") and of 0028 and 0035 ("partly superseded by 0049").
 Stacking: off (your decision, 2026-12-25). It was on from 2026-12-24 on integration/13-speech.
 Integration branch: none
 
@@ -23,13 +22,13 @@ B-019 was built on 2026-12-25 from ADR 0048 and approved the same day (docs/BUGS
 
 ## Milestone
 
-Nothing here is recorded as done: only your /flow:approve does that.
+14.2b, 14.3 and 14.4 were approved by your /flow:approve 14 on 2026-12-31. Kept as a record.
 
-- 14.2b: built, step/14.2b-text-core, not tested by you
-- 14.3: built, step/14.3-text-layer, not tested by you
-- 14.4: built, step/14.4-text-thread, not tested by you
+- 14.2b: done, step/14.2b-text-core, approved 2026-12-31
+- 14.3: done, step/14.3-text-layer, approved 2026-12-31
+- 14.4: done, step/14.4-text-thread, approved 2026-12-31
 - 14.5: dropped (your decision, 2026-12-28)
-- 14.6 (you): yours, after the milestone's test
+- 14.6 (you): yours, open
 - 14.7: blocked (waiting for 14.6, which decides whether the next steps are worth it)
 - 14.8: blocked (waiting for 14.6)
 - 14.9: blocked (waiting for 14.6; its ADR is not written)
@@ -53,19 +52,6 @@ The yolo run was stopped by you on 2026-12-28 and 14.4 went on the same day by y
 - Gate on 2026-12-28: build, clippy with 0 warnings, 1461 tests.
 
 ## Verify
-
-Milestone 14, on milestone/14-redrawn-text, `cargo run --release`, in Brave or Edge, with PR #191 merged into it.
-
-1. Tick "Redraw text from its font" and go to 10x on a Wikipedia article. A moment after you stop moving, the text turns sharp. It has the right words, in the right place, with no doubled letters.
-2. Scroll and move about. While it moves you see today's blurry text, then it turns sharp again. No old words stay behind over new ones, also when you change tab or window.
-3. Zoom the browser to 150% (Ctrl and +). Text still turns sharp.
-4. Select some text, search on the page, and type in a text box. The selection, the mark and what you type show as they do today.
-5. A page with a password field: nothing of the password appears any clearer than today.
-6. Colour filter Inverted, docked mode, and the pointer over text: all as before, with sharp text under the pointer.
-7. Untick it: the text goes back to today's look at once. Close Clearview: the system cursor is back.
-8. Leave it on for a while on ordinary sites. Say which sites stay blurry, and whether the change from blurry to sharp bothers you (14.6 and 14.10).
-
-If something is wrong, start it with `CV_TEXT_LOG=1` and keep the `[text]` lines. They hold no page text.
 
 ## How B-024 got here
 
