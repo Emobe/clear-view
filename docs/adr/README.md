@@ -103,3 +103,7 @@ What gets easier, what gets harder, what to revisit and when.
 - 0070 Tell the browser's own zoom from the width of the longer texts (Accepted, auto: /flow:yolo, 2026-12-28; supersedes in part 0061 and 0062: the display's scale as the only one)
 - 0071 Read on where a read was cut short, and undo the rounding of letter sizes (Accepted; supersedes in part 0066 and 0067: a cut read is not repeated, the area last read; in part 0062 and 0070: the reported size as the only one)
 - 0072 Look into a tall box above the view for what hangs out of it (Accepted, approved with the fix for B-024, 2026-12-31; supersedes in part 0066: which boxes are walked)
+- 0073 The toolbar stays on egui, with AccessKit on (Accepted, auto: /flow:yolo, 2026-12-31; extends 0004, supersedes nothing)
+- 0074 How the toolbar behaves (Accepted, auto: /flow:yolo, 2026-12-31; extends 0005 and 0014 with Ctrl+Alt+Shift+C, supersedes nothing)
+- 0075 How the toolbar looks (Accepted, auto: /flow:yolo, 2026-12-31; supersedes nothing)
+- 0076 The view goes to the toolbar (Accepted, auto: /flow:yolo, 2026-12-31; extends 0004's event list, supersedes nothing)
