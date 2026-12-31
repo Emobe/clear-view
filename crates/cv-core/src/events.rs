@@ -124,6 +124,13 @@ pub enum CoreEvent {
         /// spoken or cut off, following was switched off, or another window is in front.
         rect: Option<ScreenRect>,
     },
+    /// Where the keyboard is on Clearview's own toolbar (ADR 0076), from the toolbar itself: no
+    /// thread asks our window. Only while the toolbar is in front, and not for the mouse.
+    ToolbarFocus {
+        at: Instant,
+        /// `None`: the toolbar is no longer in front.
+        rect: Option<ScreenRect>,
+    },
     /// Something reading has to say that is not text of the document (ADR 0028).
     ReadingNote { at: Instant, note: ReadNote },
 }
@@ -256,6 +263,7 @@ impl CoreEvent {
             | Self::ReadingStop { at, .. }
             | Self::ReadingStep { at, .. }
             | Self::ReadingWord { at, .. }
+            | Self::ToolbarFocus { at, .. }
             | Self::ReadingNote { at, .. } => *at,
         }
     }
@@ -304,6 +312,8 @@ impl CoreEvent {
                 if *last { " (last)" } else { "" },
                 app.exe
             ),
+            Self::ToolbarFocus { rect: Some(rect), .. } => format!("toolbar focus {rect}"),
+            Self::ToolbarFocus { rect: None, .. } => "toolbar left".into(),
             Self::ReadingState { session, state, .. } => format!("reading session {session} {state:?}"),
             Self::ReadingStop { session, .. } => format!("reading session {session} stopped"),
             Self::ReadingStep { app, session, unit, .. } => {

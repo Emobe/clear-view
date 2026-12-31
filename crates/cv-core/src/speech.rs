@@ -530,7 +530,8 @@ pub fn utterances_for(event: &CoreEvent, settings: &SpeechSettings) -> Vec<Utter
         | CoreEvent::ReadingState { .. }
         | CoreEvent::ReadingStop { .. }
         | CoreEvent::ReadingWord { .. }
-        | CoreEvent::ReadingNote { .. } => Vec::new(),
+        | CoreEvent::ReadingNote { .. }
+        | CoreEvent::ToolbarFocus { .. } => Vec::new(),
     }
 }
 
