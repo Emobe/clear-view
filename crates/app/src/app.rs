@@ -276,6 +276,12 @@ impl eframe::App for ClearViewApp {
                 });
                 // Works in every interpolation mode, so it is never greyed out (ADR 0059).
                 ui.checkbox(&mut s.remove_fringes, "Remove colour fringes from text");
+                // Off by default (ADR 0061). Which programs: cv-core's `screen_text::is_asked`.
+                ui.checkbox(&mut s.redraw_text, "Redraw text from its font (Brave, Chrome, Edge)")
+                    .on_hover_text(
+                        "From 2x zoom, text in these browsers is drawn again at the zoomed size, so it stays sharp. \
+                         Text that does not match the picture stays as it is.",
+                    );
 
                 ui.add_space(8.0);
 
@@ -526,6 +532,7 @@ fn apply_changes(live: &mut AppState, before: &AppState, after: &AppState) {
         sharpen_text,
         sharpen_strength,
         remove_fringes,
+        redraw_text,
         display_mode,
         panel_size,
         panel_follows_monitor,
@@ -720,6 +727,15 @@ mod tests {
     fn the_fringe_setting_is_copied() {
         let before = AppState::default();
         let after = AppState { remove_fringes: true, ..before.clone() };
+        let mut live = AppState { enabled: true, ..before.clone() };
+        apply_changes(&mut live, &before, &after);
+        assert_eq!(live, AppState { enabled: true, ..after });
+    }
+
+    #[test]
+    fn the_redrawn_text_setting_is_copied() {
+        let before = AppState::default();
+        let after = AppState { redraw_text: true, ..before.clone() };
         let mut live = AppState { enabled: true, ..before.clone() };
         apply_changes(&mut live, &before, &after);
         assert_eq!(live, AppState { enabled: true, ..after });

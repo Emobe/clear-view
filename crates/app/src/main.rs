@@ -46,6 +46,23 @@ impl Drop for CaretGuard {
     }
 }
 
+/// Stops the text thread when dropped, so a panic in `main` still ends it.
+struct TextGuard(Option<platform::TextHandle>);
+
+impl TextGuard {
+    fn shutdown(&mut self) {
+        if let Some(handle) = self.0.take() {
+            handle.shutdown();
+        }
+    }
+}
+
+impl Drop for TextGuard {
+    fn drop(&mut self) {
+        self.shutdown();
+    }
+}
+
 /// Stops the focus thread when dropped, so a panic in `main` still unhooks it. Only with `tts`.
 #[cfg(feature = "tts")]
 struct FocusGuard(Option<platform::FocusHandle>);
@@ -164,6 +181,10 @@ fn main() -> eframe::Result {
     #[cfg(not(feature = "tts"))]
     let _ = launch_line;
 
+    // What the render thread and the text thread hand each other (ADR 0067): the view one way, the
+    // text to draw the other.
+    let text_share: Arc<cv_core::screen_text::TextShare> = Arc::default();
+
     // Renderer thread: overlay window, reads frame_state + app state and drains its core events.
     // The guard stops it and restores the machine on return or panic; Ctrl+C and closing the
     // console are handled inside the backend.
@@ -173,9 +194,14 @@ fn main() -> eframe::Result {
         outputs,
         desired_output.clone(),
         events.subscribe(),
+        text_share.clone(),
     )));
 
     let mut caret = CaretGuard(Some(platform::spawn_caret_source(events.clone())));
+
+    // Text thread (redrawn text, ADR 0061, 0067). It sleeps until the render thread writes a view,
+    // which it does only while the magnifier and `redraw_text` are on, from 2x.
+    let mut text = TextGuard(Some(platform::spawn_text_source(text_share, frame_state)));
 
     // Focus thread (ADR 0015), only with `tts`. It takes WinEvents but reads nothing while speech
     // is off; the speech on/off hotkey and the panel wake it.
@@ -373,6 +399,8 @@ fn main() -> eframe::Result {
     // Before the other threads stop, so the system cursor is back first.
     overlay.shutdown();
     caret.shutdown();
+    // After the caret thread and before the speech side's (ADR 0061).
+    text.shutdown();
     #[cfg(feature = "tts")]
     focus.shutdown();
     // After the focus thread and before speech (ADR 0022).

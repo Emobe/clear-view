@@ -16,6 +16,7 @@ use cv_core::{
     Interpolation, OutputInfo, PointerLook, PointerShape, ScreenPoint, ScreenRect, SharedState,
     Tracker,
     geometry::{self, panel_pct_to_px, window_dims},
+    screen_text::{TextScene, TextShare},
     tracking,
 };
 
@@ -23,6 +24,7 @@ use crate::{
     gfx::WgpuState,
     host::{Layout, OverlayHost},
     perf,
+    redraw::{Now, Redraw},
 };
 
 /// The magnifier for one overlay window: smoothing, the active monitor, the applied layout and
@@ -34,11 +36,12 @@ pub struct Magnifier {
 impl Magnifier {
     /// Creates the wgpu surface on `host`'s window, sized to `start`, the monitor the window
     /// starts on. `events` is this view's subscription to the core events (ADR 0008); the tick
-    /// drains it.
+    /// drains it. `text` is what it shares with the text thread (ADR 0067).
     ///
     /// # Safety
     /// The windows behind `host.raw_handles()` and `host.pan_handles()` must stay valid until
     /// this `Magnifier` is dropped.
+    #[allow(clippy::too_many_arguments)]
     pub unsafe fn new(
         host: &impl OverlayHost,
         start: OutputInfo,
@@ -47,6 +50,7 @@ impl Magnifier {
         frame_state: FrameState,
         desired_output: Arc<AtomicU32>,
         events: Receiver<CoreEvent>,
+        text: Arc<TextShare>,
     ) -> Self {
         let (display, window) = host.raw_handles();
         let pan = host.pan_handles();
@@ -57,7 +61,7 @@ impl Magnifier {
             )
         };
         Self {
-            view: View::new(wgpu, start, outputs, app_state, frame_state, desired_output, events),
+            view: View::new(wgpu, start, outputs, app_state, frame_state, desired_output, events, text),
         }
     }
 
@@ -90,6 +94,13 @@ pub(crate) trait Renderer {
     /// for [`POINTER_SHAPE`]. Called only for a new shape.
     fn upload_pointer_mask(&mut self, data: &[u8], width: u32, height: u32);
     fn write_uniforms(&mut self, uniforms: &Uniforms);
+    /// Takes the glyph masks and runs of a scene, in place of the last one's (ADR 0062).
+    fn upload_text(&mut self, scene: &TextScene);
+    /// Draws the uploaded scene into the text layer, for the next `render` with
+    /// `Uniforms::text_layer` 1.
+    fn draw_text(&mut self, view: &LayerView);
+    /// Frees all that `upload_text` and `draw_text` made.
+    fn free_text(&mut self);
     /// Draws and presents. False when the surface is lost or outdated.
     fn render(&mut self) -> bool;
     /// Whether the pan window has a surface (ADR 0011). Without one the magnifier never pans.
@@ -100,6 +111,17 @@ pub(crate) trait Renderer {
     fn write_pan_uniforms(&mut self, uniforms: &Uniforms);
     /// Draws and presents the pan window. False when its surface is lost or outdated.
     fn render_pan(&mut self) -> bool;
+}
+
+/// How the text layer is drawn; the layer stays as it is while this does.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct LayerView {
+    /// The window's size, and so the layer's.
+    pub window: (u32, u32),
+    /// Left, top, width and height of the crop in screen pixels.
+    pub view: [f32; 4],
+    /// Which of the scene's runs are drawn.
+    pub shown: Vec<bool>,
 }
 
 /// Everything the shader's uniform buffer holds, compared to skip redundant writes.
@@ -117,6 +139,8 @@ pub(crate) struct Uniforms {
     pub sharpen: f32,
     /// 1 takes the coloured edges of ClearType text out of every texel read (ADR 0059), else 0.
     pub defringe: u32,
+    /// 1 lays the text layer over the picture (ADR 0062), else 0.
+    pub text_layer: u32,
     pub pointer: PointerDraw,
     pub mark: MarkDraw,
 }
@@ -344,9 +368,12 @@ struct View<R> {
     /// The word being read aloud, as last published, and when (ADR 0030). Kept whatever the
     /// highlight setting says, so switching it on marks the word at once.
     word: Option<(ScreenRect, Instant)>,
+    /// Redrawn text (ADR 0067).
+    text: Redraw,
 }
 
 impl<R: Renderer> View<R> {
+    #[allow(clippy::too_many_arguments)]
     fn new(
         renderer: R,
         start: OutputInfo,
@@ -355,6 +382,7 @@ impl<R: Renderer> View<R> {
         frame_state: FrameState,
         desired_output: Arc<AtomicU32>,
         events: Receiver<CoreEvent>,
+        text: Arc<TextShare>,
     ) -> Self {
         let centre = ScreenPoint {
             x: start.left + start.width as i32 / 2,
@@ -390,6 +418,7 @@ impl<R: Renderer> View<R> {
             look: PointerLook::Unknown,
             last_mask: None,
             word: None,
+            text: Redraw::new(text),
         }
     }
 
@@ -400,6 +429,10 @@ impl<R: Renderer> View<R> {
         let Ok(frame) = self.frame_state.lock().map(|f| f.clone()) else {
             return;
         };
+        self.text.note_caret(&events);
+        if !state.redraw_wanted() {
+            self.text.stop(&mut self.renderer);
+        }
 
         if state.enabled {
             if let Some(p) = host.position() {
@@ -627,6 +660,8 @@ impl<R: Renderer> View<R> {
         self.active = active;
         self.primary = primary;
         if moved {
+            // The runs' places are screen points, and those may mean something else now.
+            self.text.stop(&mut self.renderer);
             self.applied = Applied::Stale;
         }
     }
@@ -672,8 +707,9 @@ impl<R: Renderer> View<R> {
         let crop = geometry::compute_crop(cx, cy, win_w, win_h, state.zoom, fw as f32, fh as f32);
 
         // Upload only when the capture thread has produced a new Arc<Frame>.
+        let mut new_frame = false;
         if let Some(frame) = &frame {
-            let new_frame = self.last_frame.as_ref().is_none_or(|last| !Arc::ptr_eq(last, frame));
+            new_frame = self.last_frame.as_ref().is_none_or(|last| !Arc::ptr_eq(last, frame));
             if new_frame {
                 let timer = perf::start();
                 self.renderer.upload_frame(&frame.data, frame.width, frame.height);
@@ -681,6 +717,19 @@ impl<R: Renderer> View<R> {
                 self.last_frame = Some(Arc::clone(frame));
             }
         }
+
+        let text_layer = state.redraw_wanted() && {
+            let (x, y) = (self.target.0.floor() as i32, self.target.1.floor() as i32);
+            let now = Now {
+                output: &self.active,
+                crop: &crop,
+                window: (win_w, win_h),
+                target: ScreenPoint { x, y },
+                frame: self.last_frame.as_ref(),
+                new_frame,
+            };
+            self.text.tick(&mut self.renderer, &now)
+        };
 
         // The pointer marks the real pointer, wherever the view is; none when it is out of view.
         let px = geometry::to_monitor_local(self.pointer.x as f32, self.active.left);
@@ -697,6 +746,7 @@ impl<R: Renderer> View<R> {
             edge_threshold: state.edge_threshold,
             sharpen: state.sharpening(),
             defringe: state.remove_fringes.into(),
+            text_layer: text_layer.into(),
             pointer,
             mark: self.mark_draw(state, &crop, win_w, win_h),
         };
@@ -790,6 +840,8 @@ impl<R: Renderer> View<R> {
             // no fringe big enough to see (ADR 0059).
             sharpen: 0.0,
             defringe: 0,
+            // Text is redrawn in the magnified view only.
+            text_layer: 0,
             pointer,
             // The word is marked in the magnified view only (ADR 0030).
             mark: MarkDraw::NONE,
@@ -916,6 +968,10 @@ mod tests {
         Upload(u32, u32),
         /// A pointer mask of this size.
         Mask(u32, u32),
+        /// A scene's id.
+        UploadText(u64),
+        DrawText(LayerView),
+        FreeText,
         Uniforms(Uniforms),
         Render,
     }
@@ -962,6 +1018,15 @@ mod tests {
         }
         fn write_uniforms(&mut self, uniforms: &Uniforms) {
             self.calls.push(Gpu::Uniforms(*uniforms));
+        }
+        fn upload_text(&mut self, scene: &TextScene) {
+            self.calls.push(Gpu::UploadText(scene.id));
+        }
+        fn draw_text(&mut self, view: &LayerView) {
+            self.calls.push(Gpu::DrawText(view.clone()));
+        }
+        fn free_text(&mut self) {
+            self.calls.push(Gpu::FreeText);
         }
         fn render(&mut self) -> bool {
             self.calls.push(Gpu::Render);
@@ -1061,6 +1126,8 @@ mod tests {
         desired: Arc<AtomicU32>,
         /// The core event channel the view drains.
         events: Sender<CoreEvent>,
+        /// What the view shares with the text thread.
+        text: Arc<TextShare>,
         now: Instant,
     }
 
@@ -1077,6 +1144,7 @@ mod tests {
             let (events, rx) = channel();
             let frame = (start.width, start.height);
             let trace: Trace = Arc::default();
+            let text = Arc::new(TextShare::default());
             let renderer = FakeRenderer {
                 frame,
                 render_ok: true,
@@ -1094,6 +1162,7 @@ mod tests {
                 frames.clone(),
                 desired.clone(),
                 rx,
+                text.clone(),
             );
             // Test time starts at the view's own start, so the first tick's `dt` is one TICK.
             let now = view.last_tick;
@@ -1106,7 +1175,7 @@ mod tests {
                 pan: Vec::new(),
                 trace,
             };
-            Self { view, host, state, frames, desired, events, now }
+            Self { view, host, state, frames, desired, events, text, now }
         }
 
         /// Sends a 2x20 msaa caret centred on (x, y), drained by the next tick.
@@ -1181,7 +1250,7 @@ mod tests {
 
         fn publish_frame(&self) -> Arc<Frame> {
             let (width, height) = self.view.renderer.frame;
-            let frame = Arc::new(Frame { width, height, data: Vec::new() });
+            let frame = Arc::new(Frame { width, height, data: Vec::new(), output: 0 });
             *self.frames.lock().unwrap() = Some(Arc::clone(&frame));
             frame
         }
@@ -1593,6 +1662,7 @@ mod tests {
                 edge_threshold: 0.3,
                 sharpen: 0.0,
                 defringe: 0,
+                text_layer: 0,
                 pointer: PointerDraw::marker(POINTER_CIRCLE),
                 mark: MarkDraw::NONE,
             })
@@ -2750,6 +2820,332 @@ mod tests {
         rig.point_at(100, 200);
         rig.settle();
         assert_eq!(rig.pan_uniforms().expect("the pan shows").defringe, 0);
+    }
+
+    // ── Redrawn text (ADR 0062, 0063, 0067) ──────────────────────────────────
+
+    /// Redrawn text switched on at 10x, fullscreen on the primary, with the pointer in its middle: the
+    /// view is 192x108 at (864, 486). One tick taken, with a frame.
+    fn redrawing() -> (Rig, Arc<Frame>) {
+        let mut rig = Rig::new();
+        rig.set(|s| {
+            s.enabled = true;
+            s.zoom = 10.0;
+            s.redraw_text = true;
+        });
+        let frame = shown_frame(&rig, primary(), &[]);
+        rig.tick();
+        (rig, frame)
+    }
+
+    /// Hands the view a new frame of `output`, black but for white pixels at `changed`.
+    fn shown_frame(rig: &Rig, output: OutputInfo, changed: &[(i32, i32)]) -> Arc<Frame> {
+        let OutputInfo { idx, left, top, width, height } = output;
+        let mut data = vec![0; width as usize * height as usize * 4];
+        for (x, y) in changed {
+            let at = ((y - top) as usize * width as usize + (x - left) as usize) * 4;
+            data[at..at + 4].fill(255);
+        }
+        let frame = Arc::new(Frame { width, height, data, output: idx });
+        *rig.frames.lock().unwrap() = Some(Arc::clone(&frame));
+        frame
+    }
+
+    const FIRST: ScreenRect = ScreenRect { left: 900, top: 500, width: 80, height: 20 };
+    const SECOND: ScreenRect = ScreenRect { left: 900, top: 530, width: 80, height: 20 };
+
+    /// A scene for the view as it is, with a run at each of `rects`, checked against `frame`.
+    fn text_scene(rig: &Rig, id: u64, rects: &[ScreenRect], frame: &Arc<Frame>) -> Arc<TextScene> {
+        let runs = rects.iter().map(|rect| cv_core::screen_text::PlacedRun {
+            rect: *rect,
+            background: [255; 3],
+            colour: [0; 3],
+            glyphs: Vec::new(),
+            underline: None,
+        });
+        Arc::new(TextScene {
+            id,
+            epoch: rig.text.view().unwrap().epoch,
+            output: frame.output,
+            scale: 10.0,
+            runs: runs.collect(),
+            masks: Vec::new(),
+            frame: Arc::clone(frame),
+        })
+    }
+
+    impl Rig {
+        /// Ticks and returns what was done about text, and whether the text layer shows after it.
+        fn text_step(&mut self) -> (Vec<Gpu>, bool) {
+            let (_, gpu) = self.step();
+            let text = |c: &Gpu| matches!(c, Gpu::UploadText(_) | Gpu::DrawText(_) | Gpu::FreeText);
+            (gpu.into_iter().filter(text).collect(), self.view.last_uniforms.unwrap().text_layer == 1)
+        }
+
+        /// Ticks and returns the runs in the layer; none when it does not show.
+        fn shown_runs(&mut self) -> Vec<bool> {
+            let (_, on) = self.text_step();
+            let runs = || self.view.text.shown_runs().unwrap_or_default();
+            if on { runs() } else { Vec::new() }
+        }
+    }
+
+    #[test]
+    fn text_no_scene_sends_zero() {
+        let (mut rig, _) = redrawing();
+        assert_eq!(rig.text_step(), (vec![], false));
+    }
+
+    #[test]
+    fn text_the_view_is_written_every_tick() {
+        let (mut rig, _) = redrawing();
+        let view = rig.text.view().unwrap();
+        assert_eq!((view.epoch, &view.output, view.caret), (1, &primary(), None));
+        assert_eq!(view.view, ScreenRect { left: 864, top: 486, width: 192, height: 108 });
+        assert_eq!((view.scale, view.target), (10.0, ScreenPoint { x: 960, y: 540 }));
+
+        rig.set(|s| s.smooth_speed = 1.0);
+        rig.point_at(1000, 540);
+        rig.tick();
+        let view = rig.text.view().unwrap();
+        assert_eq!((view.view.left, view.target.x, view.epoch), (904, 1000, 1));
+    }
+
+    #[test]
+    fn text_a_scene_is_uploaded_once_and_the_layer_follows_the_crop() {
+        let (mut rig, frame) = redrawing();
+        rig.text.set_scene(Some(text_scene(&rig, 7, &[FIRST, SECOND], &frame)));
+        let layer = |left| LayerView { window: (1920, 1080), view: [left, 486.0, 192.0, 108.0], shown: vec![true; 2] };
+        assert_eq!(rig.text_step(), (vec![Gpu::UploadText(7), Gpu::DrawText(layer(864.0))], true));
+        // Nothing moved: the layer stays as it is.
+        assert_eq!(rig.text_step(), (vec![], true));
+
+        rig.set(|s| s.smooth_speed = 1.0);
+        rig.point_at(1000, 540);
+        assert_eq!(rig.text_step(), (vec![Gpu::DrawText(layer(904.0))], true));
+
+        // Another scene takes its place.
+        rig.text.set_scene(Some(text_scene(&rig, 8, &[FIRST], &frame)));
+        let (gpu, on) = rig.text_step();
+        assert!(on && gpu[0] == Gpu::UploadText(8) && matches!(gpu[1], Gpu::DrawText(_)), "{gpu:?}");
+    }
+
+    #[test]
+    fn text_out_of_view_is_not_drawn() {
+        let (mut rig, frame) = redrawing();
+        let away = ScreenRect { left: 100, ..FIRST };
+        rig.text.set_scene(Some(text_scene(&rig, 1, &[away], &frame)));
+        assert_eq!(rig.text_step(), (vec![], false));
+        rig.text.set_scene(Some(text_scene(&rig, 2, &[FIRST, away], &frame)));
+        assert_eq!(rig.shown_runs(), [true, false]);
+    }
+
+    #[test]
+    fn text_a_changed_pixel_drops_only_its_run_in_the_same_tick() {
+        let (mut rig, frame) = redrawing();
+        rig.text.set_scene(Some(text_scene(&rig, 1, &[FIRST, SECOND], &frame)));
+        assert_eq!(rig.shown_runs(), [true, true]);
+
+        shown_frame(&rig, primary(), &[(979, 519)]);
+        assert_eq!(rig.shown_runs(), [false, true]);
+        // For good: the old picture coming back does not bring it back.
+        *rig.frames.lock().unwrap() = Some(frame);
+        assert_eq!(rig.shown_runs(), [false, true]);
+        // With the last one gone there is no layer.
+        shown_frame(&rig, primary(), &[(900, 530)]);
+        assert_eq!(rig.text_step(), (vec![], false));
+    }
+
+    #[test]
+    fn text_a_new_frame_with_the_same_pixels_keeps_all() {
+        let (mut rig, frame) = redrawing();
+        rig.text.set_scene(Some(text_scene(&rig, 1, &[FIRST, SECOND], &frame)));
+        rig.tick();
+        // Changed right beside both.
+        shown_frame(&rig, primary(), &[(899, 510), (980, 510), (900, 520), (900, 529)]);
+        assert_eq!(rig.shown_runs(), [true, true]);
+    }
+
+    #[test]
+    fn text_a_scene_older_than_the_frame_loses_only_its_changed_runs() {
+        let (mut rig, old) = redrawing();
+        shown_frame(&rig, primary(), &[(910, 540)]);
+        rig.tick();
+        rig.text.set_scene(Some(text_scene(&rig, 1, &[FIRST, SECOND], &old)));
+        assert_eq!(rig.shown_runs(), [true, false]);
+    }
+
+    #[test]
+    fn text_switched_off_ends_in_the_same_tick() {
+        let offs: [fn(&mut AppState); 3] =
+            [|s| s.redraw_text = false, |s| s.zoom = 1.9, |s| s.enabled = false];
+        for off in offs {
+            let (mut rig, frame) = redrawing();
+            rig.text.set_scene(Some(text_scene(&rig, 1, &[FIRST], &frame)));
+            assert!(rig.text_step().1);
+            rig.set(off);
+            let enabled = rig.state.read().enabled;
+            let (gpu, on) = rig.text_step();
+            assert_eq!(gpu, [Gpu::FreeText]);
+            // Switched off altogether, nothing is drawn at all.
+            assert_eq!(on, !enabled);
+            assert_eq!(rig.text.view(), None);
+
+            // Once only: what is there after that is left alone.
+            let view = redrawing().0.text.view();
+            rig.text.set_view(view.clone());
+            assert_eq!(rig.text_step().0, []);
+            assert_eq!(rig.text.view(), view);
+        }
+    }
+
+    #[test]
+    fn text_never_switched_on_does_nothing() {
+        let mut rig = Rig::new();
+        rig.set(|s| {
+            s.enabled = true;
+            s.zoom = 10.0;
+        });
+        shown_frame(&rig, primary(), &[]);
+        assert_eq!(rig.text_step(), (vec![], false));
+        assert_eq!(rig.text.view(), None);
+    }
+
+    #[test]
+    fn text_a_late_scene_of_an_old_epoch_is_ignored() {
+        let (mut rig, frame) = redrawing();
+        let late = text_scene(&rig, 1, &[FIRST], &frame);
+        rig.set(|s| s.enabled = false);
+        rig.tick();
+        rig.set(|s| s.enabled = true);
+        rig.tick();
+        assert_eq!(rig.text.view().unwrap().epoch, 2);
+        rig.text.set_scene(Some(late));
+        assert_eq!(rig.text_step(), (vec![], false));
+        rig.text.set_scene(Some(text_scene(&rig, 2, &[FIRST], &frame)));
+        assert!(rig.text_step().1);
+    }
+
+    #[test]
+    fn text_of_another_monitor_is_not_drawn() {
+        let (mut rig, frame) = redrawing();
+        rig.text.set_scene(Some(text_scene(&rig, 1, &[FIRST], &frame)));
+        assert!(rig.text_step().1);
+
+        rig.point_at(2500, 500);
+        // The first tick there still has the frame of the primary.
+        assert!(!rig.text_step().1);
+        let there = shown_frame(&rig, second(), &[]);
+        assert!(!rig.text_step().1);
+        assert_eq!(rig.text.view().unwrap().output, second());
+        let run = ScreenRect { left: 2500, top: 500, width: 20, height: 20 };
+        rig.set(|s| s.smooth_speed = 1.0);
+        rig.text.set_scene(Some(text_scene(&rig, 2, &[run], &there)));
+        assert!(rig.text_step().1);
+    }
+
+    #[test]
+    fn text_the_carets_run_hides_and_comes_back() {
+        let (mut rig, frame) = redrawing();
+        // The caret right of the second run takes the view with it, and hides nothing.
+        rig.caret_at(981, 540);
+        rig.text.set_scene(Some(text_scene(&rig, 1, &[FIRST, SECOND], &frame)));
+        assert_eq!(rig.shown_runs(), [true, true]);
+        rig.caret_at(970, 540);
+        assert_eq!(rig.shown_runs(), [true, false]);
+        assert_eq!(rig.text.view().unwrap().caret, Some(ScreenRect { left: 969, top: 530, width: 2, height: 20 }));
+        rig.caret_at(970, 510);
+        assert_eq!(rig.shown_runs(), [false, true]);
+        let app = AppId { pid: 1, exe: "notepad.exe".into() };
+        rig.events.send(CoreEvent::CaretLost { at: rig.now, app }).unwrap();
+        assert_eq!(rig.shown_runs(), [true, true]);
+        assert_eq!(rig.text.view().unwrap().caret, None);
+    }
+
+    #[test]
+    fn text_only_a_real_caret_hides_a_run() {
+        let (mut rig, frame) = redrawing();
+        rig.text.set_scene(Some(text_scene(&rig, 1, &[FIRST], &frame)));
+        let caret = |rig: &Rig, source, width| {
+            let app = AppId { pid: 1, exe: "brave.exe".into() };
+            let rect = ScreenRect { width, ..FIRST };
+            rig.events.send(CoreEvent::CaretMoved { at: rig.now, rect, source, app }).unwrap();
+        };
+        // The rectangle of a control that has the focus.
+        caret(&rig, CaretSource::FocusRect, 80);
+        assert_eq!(rig.shown_runs(), [true]);
+        // Some programs give a caret no width.
+        caret(&rig, CaretSource::Uia, 0);
+        assert!(rig.shown_runs().is_empty());
+        // It is known also when it came while the magnifier was off.
+        rig.set(|s| s.enabled = false);
+        rig.tick();
+        caret(&rig, CaretSource::Gui, 2);
+        rig.tick();
+        rig.set(|s| s.enabled = true);
+        rig.tick();
+        assert!(rig.text.view().unwrap().caret.is_some());
+    }
+
+    #[test]
+    fn text_scale_is_what_is_drawn_on_a_panel_larger_than_the_monitor() {
+        // The panel stays on the primary, 2560 wide, and shows the 1280 wide one beside it.
+        let wide = OutputInfo { idx: 0, left: 0, top: 0, width: 2560, height: 1440 };
+        let small = OutputInfo { idx: 1, left: 2560, top: 0, width: 800, height: 600 };
+        let mut rig = Rig::with(wide.clone(), vec![wide, small.clone()]);
+        rig.set(|s| {
+            s.enabled = true;
+            s.display_mode = DisplayMode::Docked(Edge::Top);
+            s.panel_size = 25;
+            s.zoom = 2.0;
+            s.redraw_text = true;
+            s.smooth_speed = 1.0;
+        });
+        rig.point_at(2900, 300);
+        rig.tick();
+        let view = rig.text.view().unwrap();
+        // 1280 pixels at 2x would not fit in 800.
+        assert_eq!((view.view.left, view.view.width, view.scale), (2560, 800, 3.2));
+        // As big as the panel.
+        let frame = shown_frame(&rig, small, &[]);
+        let run = ScreenRect { left: 2900, top: 300, width: 20, height: 20 };
+        rig.text.set_scene(Some(text_scene(&rig, 1, &[run], &frame)));
+        let (gpu, on) = rig.text_step();
+        assert!(on && matches!(&gpu[1], Gpu::DrawText(l) if l.window == (2560, 360)), "{gpu:?}");
+    }
+
+    #[test]
+    fn text_goes_when_the_monitors_change() {
+        let (mut rig, frame) = redrawing();
+        let scene = text_scene(&rig, 1, &[FIRST], &frame);
+        rig.text.set_scene(Some(scene));
+        assert!(rig.text_step().1);
+        // The primary is now the other one: the same index and size, but another place.
+        let moved = OutputInfo { left: -1920, ..primary() };
+        rig.view.outputs_changed(vec![moved, OutputInfo { left: 0, ..second() }]);
+        assert_eq!(rig.text.view(), None);
+        let (gpu, on) = rig.text_step();
+        assert_eq!((gpu, on), (vec![Gpu::FreeText], false));
+        assert_eq!(rig.text.view().unwrap().epoch, 2);
+    }
+
+    #[test]
+    fn the_pan_window_never_draws_text() {
+        let mut rig = Rig::new();
+        rig.docked_top();
+        rig.set(|s| {
+            s.zoom = 10.0;
+            s.redraw_text = true;
+            s.smooth_speed = 1.0;
+        });
+        rig.point_at(960, 100);
+        let frame = shown_frame(&rig, primary(), &[]);
+        rig.tick();
+        let view = rig.text.view().unwrap().view;
+        rig.text.set_scene(Some(text_scene(&rig, 1, &[view], &frame)));
+        assert!(rig.text_step().1);
+        let pan = rig.view.last_pan_uniforms.expect("the pan window is drawn");
+        assert_eq!(pan.text_layer, 0);
     }
 
     #[test]

@@ -1,10 +1,10 @@
 # Next
 
 State: ready
-Item: 14.2b Core (M7), ADR first: run `/flow:adr 14.2b`. Your decisions in chat on 2026-12-28, after 14.2a met ADR 0065's stop rule: drop the similar font (14.5), and go on with the page's own font. The ADR has to change ADR 0064 so that links are read and a view is not missed when the nine points fall beside the text, and take the similar font out of ADR 0063 and 0065. Numbers for both: docs/prototypes/redrawn-text.md "Third run". Do not start `/flow:step 14.2b` before it is Accepted. Also open and not waiting for this: 6.8 (you), one week of normal use by the tester with the plain tester build (`cargo build --release`), and 16.1 (docs only). The defaults for sharpening (6.9) and fringe removal (6.10) are not picked yet; both are off.
+Item: 6.8 (you) One week of normal use by the tester instead of ZoomText, with the plain tester build (`cargo build --release`). Before it: merge milestone 14 (/flow:merge 14, PR #188), then milestone 16 (16.1, docs only, PR #189) is awaiting your approval on milestone/16-zoomtext-comparison. Also yours and open: 14.6, a few days of redrawn text in the browser, which decides whether 14.7 to 14.10 are worth it. Open bug, does not block: B-025 (minor). 4K is for another time (ADR 0069). The defaults for sharpening (6.9) and fringe removal (6.10) are not picked yet; both are off. Signing and what waits for it (6.5a, 6.5b, 6.6, 6.7, 13.2) are on hold: do not offer them as next.
 Branch: none
-ADR: none yet for the change; 0061 to 0065 are Accepted
-Last approved: 14.2a, step/14.2a-find-lines (PR #187), 2026-12-28, by your /flow:approve with no notes. Before it: 14.1, step/14.1-text-probe (PR #186), 2026-12-27, by your /flow:approve with no notes. Before it: 6.10, step/6.10-remove-fringes (PR #183), 2026-12-27, by your /flow:approve with no notes. Before it: 6.9, step/6.9-sharpen-text (PR #182), 2026-12-27, by your /flow:approve with no notes. Before it: 6.4, step/6.4-uiaccess-build (PR #180), 2026-12-27, by your /flow:approve with no notes. The signed exe has not been run: docs/STATUS.md "Needs your run", commands in PR #180. Before it: B-012, fix/B-012-dotnet-text-box-timeout (PR #178, merged), 2026-12-27, by your /flow:approve B-012 with no notes; ADR 0054 was accepted with its plan. Still yours: the Status lines of 0008 ("partly superseded by 0052") and of 0028 and 0035 ("partly superseded by 0049").
+ADR: none needed for 6.8. Milestone 14 was built on 0061 to 0072, all Accepted (0066 to 0070 auto-accepted under your /flow:yolo on 2026-12-28)
+Last approved: milestone 14, milestone/14-redrawn-text (PR #188), 2026-12-31, by your /flow:approve with no notes. Before it: B-024, fix/B-024-info-box-never-sharp (PR #191), 2026-12-31, by your /flow:approve with no notes. Before it: B-023, fix/B-023-text-stays-blurry (PR #190), 2026-12-31, by your /flow:approve with no notes. Before it: 14.2a, step/14.2a-find-lines (PR #187), 2026-12-28, by your /flow:approve with no notes. Before it: 14.1, step/14.1-text-probe (PR #186), 2026-12-27, by your /flow:approve with no notes. Before it: 6.10, step/6.10-remove-fringes (PR #183), 2026-12-27, by your /flow:approve with no notes. Before it: 6.9, step/6.9-sharpen-text (PR #182), 2026-12-27, by your /flow:approve with no notes. Before it: 6.4, step/6.4-uiaccess-build (PR #180), 2026-12-27, by your /flow:approve with no notes. The signed exe has not been run: docs/STATUS.md "Needs your run", commands in PR #180. Before it: B-012, fix/B-012-dotnet-text-box-timeout (PR #178, merged), 2026-12-27, by your /flow:approve B-012 with no notes; ADR 0054 was accepted with its plan. Still yours: the Status lines of 0008 ("partly superseded by 0052") and of 0028 and 0035 ("partly superseded by 0049").
 Stacking: off (your decision, 2026-12-25). It was on from 2026-12-24 on integration/13-speech.
 Integration branch: none
 
@@ -20,9 +20,46 @@ Probe run of 2026-12-25 (plan approved in chat; run by Claude at your request wi
 
 B-019 was built on 2026-12-25 from ADR 0048 and approved the same day (docs/BUGS.md "Fixed", docs/STATUS.md "Works"). The Status lines of 0038 ("partly superseded by 0047 and 0048") and 0047 ("superseded in part by 0048") are still yours to change or ask for.
 
+## Milestone
+
+14.2b, 14.3 and 14.4 were approved by your /flow:approve 14 on 2026-12-31. Kept as a record.
+
+- 14.2b: done, step/14.2b-text-core, approved 2026-12-31
+- 14.3: done, step/14.3-text-layer, approved 2026-12-31
+- 14.4: done, step/14.4-text-thread, approved 2026-12-31
+- 14.5: dropped (your decision, 2026-12-28)
+- 14.6 (you): yours, open
+- 14.7: blocked (waiting for 14.6, which decides whether the next steps are worth it)
+- 14.8: blocked (waiting for 14.6)
+- 14.9: blocked (waiting for 14.6; its ADR is not written)
+- 14.10: blocked (waiting for 14.6; its ADR is not written)
+- 14.11 (you): yours
+
+The yolo run was stopped by you on 2026-12-28 and 14.4 went on the same day by your word in chat. Milestone 16: 16.1 is on milestone/16-zoomtext-comparison (docs/prototypes/zoomtext-comparison.md and zoomtext-features.md), stacked on this branch. 16.2 is yours: want, later or no for each row.
+
+### Why it stopped at 14.3, and why it went on
+
+- One mode took over 3 ms at 3840x2160 in some runs (Smooth edges with fringe removal, 2x, moving, little text: 2.91 to 3.45 ms). It is about as slow without text (2.89 to 3.42 ms), so the filter costs that, not the text.
+- You decided in chat on 2026-12-28 that 4K is for another time. ADR 0069 judges the 3 ms at 2560x1440 instead, where the slowest of all modes takes 1.34 ms. 4K speed belongs to 5.5c, on hold.
+- You were not asked separately about this: with `redraw_text` off a frame takes up to 0.02 ms more than before at 2560x1440 (0.04 ms at 4K), with the same pixels. ADR 0069 accepts it as the agent's reading.
+
+### How 14.4 got here
+
+- Built: the text thread (crates/cv-platform-win/src/text/), its place in app, and the checkbox "Redraw text from its font (Brave, Chrome, Edge)", off by default.
+- Tried by Claude with `text_events` on a hidden desktop, in Brave and Edge: docs/prototypes/redrawn-text.md "The text thread". **The app itself was not run**: overlay, shader and thread have not been seen together.
+- Found that way: at any browser zoom but 100% nothing was redrawn. ADR 0070 fixes it.
+- Still open, and safe because the picture stays: long lines in an odd letter size are refused (Wikipedia's donation banner). A site with its own font that is not installed stays as it is today; how much of the web that is has not been measured. Measure 20 to 30 sites before 14.6 is judged.
+- Gate on 2026-12-28: build, clippy with 0 warnings, 1461 tests.
+
 ## Verify
 
-Nothing waits for a test.
+## How B-024 got here
+
+What was done (2026-12-31): one new rule in cv-core `text_walk` (`is_looked_into`, ADR 0072). Gate passed: 1478 tests, 0 warnings. Measured in Brave on a hidden desktop: docs/prototypes/redrawn-text.md "The fix for B-024". The app itself was not run.
+
+## How B-023 got here
+
+What was done (2026-12-31): cv-core `read_again` (`CutShort`, `Why::Cut`, the area last read), `screen_text::rounded_sizes`, `text_check::check_run`, `keep_runs` (neighbours may share a pixel, so that a repeat takes no sharp text away); cv-platform-win `text/` (`Reads::read` takes the area, `draw_resized`); `text_probe` uses the same check. Gate passed. Measured in Brave on a hidden desktop, wrong text 0.66% and 0.83% (limit 1%): docs/prototypes/redrawn-text.md "The fix for B-023". The app itself was not run.
 
 ## How 14.2a got here
 
