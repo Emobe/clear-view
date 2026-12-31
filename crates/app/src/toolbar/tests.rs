@@ -9,6 +9,8 @@ use egui_kittest::kittest::{NodeT, Queryable};
 
 use super::{Area, Around, Request, Toolbar, look};
 
+mod window;
+
 pub struct Rig {
     pub bar: Toolbar,
     pub s: AppState,
@@ -47,7 +49,11 @@ impl Rig {
                 egui::CentralPanel::default().show(ui, |ui| {
                     egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
                         let around = Around { failures: &rig.failures, speech: &rig.speech };
-                        let asked = rig.bar.show(ui, &mut rig.s, &around);
+                        // On a copy that is written back, as app does it.
+                        let before = rig.s.clone();
+                        let mut s = before.clone();
+                        let asked = rig.bar.show(ui, &mut s, &around);
+                        crate::app::apply_changes(&mut rig.s, &before, &s);
                         rig.asked.extend(asked);
                     });
                 });
@@ -119,6 +125,8 @@ fn every_control_has_a_role_and_a_name() {
             "SpinButton Zoom",
             "Button Zoom in",
             "Button Zoom 1x",
+            "Button Window, full screen",
+            "Button Window settings, closed",
         ]
     );
 }
@@ -167,13 +175,24 @@ fn the_magnifier_button_has_the_focus_at_the_start_and_space_switches_it() {
 fn tab_goes_through_everything_and_round() {
     let mut h = rig();
     let mut seen = Vec::new();
-    for _ in 0..8 {
+    for _ in 0..10 {
         press(&mut h, Key::Tab);
         seen.push(focused(&h));
     }
     assert_eq!(
         seen,
-        ["Zoom out", "Zoom", "Zoom in", "Zoom 1x", "Menu, closed", "Magnifier", "Magnifier", "Zoom out"],
+        [
+            "Zoom out",
+            "Zoom",
+            "Zoom in",
+            "Zoom 1x",
+            "Window, full screen",
+            "Window settings, closed",
+            "Menu, closed",
+            "Magnifier",
+            "Magnifier",
+            "Zoom out",
+        ],
         "the tab Magnifier, then the button Magnifier"
     );
 }
@@ -381,7 +400,7 @@ mod pictures {
     }
 
     /// As tall as the window would be.
-    fn fitted(rig: Rig, open: impl FnOnce(&mut Harness<Rig>)) -> Harness<'static, Rig> {
+    pub fn fitted(rig: Rig, open: impl FnOnce(&mut Harness<Rig>)) -> Harness<'static, Rig> {
         let mut h = rig.harness();
         open(&mut h);
         h.remove_cursor();
@@ -425,7 +444,8 @@ mod pictures {
                 ui.horizontal_wrapped(|ui| {
                     for &b in Tab::Reader.buttons(true) {
                         let (icon, name) = (super::super::buttons::icon(b, &s), b.name(&s));
-                        let face = Face { icon, label: b.label(), state: b.setting(&s), name: &name, on: b.is_on(&s) };
+                        let state = b.setting(&s);
+                        let face = Face { icon, label: b.label(), state, longest: state, name: &name, on: b.is_on(&s) };
                         match b.has_settings() {
                             true => drop(split_button(ui, &name, &face, "", b == Button::Speech)),
                             false => drop(button(ui, &name, &face)),
