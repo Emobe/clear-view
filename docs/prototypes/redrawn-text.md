@@ -366,3 +366,50 @@ Not tried: another graphics card, text read from a real window, any of this in t
 - **Long lines in an odd letter size are refused.** Wikipedia's banner reports 12.5 points; its lines are 0.13 to 0.16 px wider per character than drawn, and over 90 to 148 characters the letters drift away from the picture's (score 0.43 to 0.45, limit 0.70). The rounding to half a point is the likely cause, not proven. Drawing at the size the width asks for, when it is within that rounding, might bring them back; it would need the wrong-text test again.
 
 Not tried: Chrome (not installed), a monitor at another scale than 100% (Brave's own switch was used), a page being typed in, a slower computer.
+
+## The fix for B-023 (2026-12-31, ADR 0071)
+
+Brave, new profiles, hidden desktop, release build, 2560x1400 window. The app itself was not run. `scripts/verify/t-b023.ps1` (local, not in git); the small moves were measured with a throwaway copy of `text_events`.
+
+**Small moves**: the view moves 60 px and stands for 5 or 6 s. The share of the view's dark pixels (blue links do not count) that lie under no redrawn text:
+
+| Page | Zoom | After 2.5 s | After 5 or 6 s | What is left |
+|---|---|---|---|---|
+| Ice core, "Ice core data", 5 and 4 stops | 2.5x and 2x | 0 to 0.1% | 0 to 0.1% | |
+| Ice core, "References", just opened | 2x | 54% | 12.6% | also text that was never reached (B-025) |
+| Ice core, "References", the next 3 stops | 2x | 6.2 to 8.6% | 6.2 to 6.8% | list numbers, brackets, short pieces; 6.9% with a trial limit of 6 s |
+| United States, "History", 4 stops, from the second on | 2x | 23 to 26% | 23 to 26% | the info box (B-024) |
+
+- In "References" nearly every read met the limit and was repeated, as ADR 0071 says.
+- **Shown text went away again in the first run** (144 runs, then 139): neighbours on a line can share one pixel, and a read cut short between them gave one and took the other away. `keep_runs` no longer counts one shared pixel as an overlap; after that the number never fell while the view stood. The two rows for "References" and the 2x one for "Ice core data" were measured after this change, the others before it.
+- On "United States" the first text came only with the third read, up to 5 s after the page was opened; Brave gave no text element before. Once four such reads had found nothing, and nothing was redrawn for 10 s, until the picture or the view changes. That is ADR 0067's rule, not new.
+
+**Wrong text**, four pages (Ice core, Screen magnifier, GitHub microsoft/terminal, United States) at 15 and 45%:
+
+| Page zoom | Wrong text let through (limit 1%) | Longest let through | Right text kept |
+|---|---|---|---|
+| 100% | 121 of 18,276 (0.66%) | 7 characters | 1136 of 1219 |
+| 150%, set in the browser | 178 of 21,546 (0.83%) | 7 characters | 998 of 1041 |
+
+- Other sizes are tried from 8 characters on, so none of the wrong text came through them. On Ice core alone it is 1.1% and 1.3%, nearly all of 1 to 3 characters.
+- Captions (Arial, reported as 14 px): none refused at 100%, 2 at 150%.
+
+## The fix for B-024 (2026-12-31, ADR 0072)
+
+Brave, new profiles, 100%, hidden desktop, release build, 2560x1400 window, `text_events` and `text_probe`. The app itself was not run. What asking tall boxes above the area costs is in ADR 0072.
+
+**United States, opened at "History"**
+
+| | Before | After |
+|---|---|---|
+| Info box, 2x | all pixels | sharp but for brackets, bullets and single marks |
+| Info box, 10x | not measured | sharp but for brackets and single marks; 64 of 102 texts redrawn, none refused by the check |
+| Elements looked at, 2x, view with margin | 624 | 1187 |
+| Finding the text, 2x, view with margin | 334 to 371 ms | 683 to 881 ms |
+| Finding the text, 2x, the view alone (repeats) | 437 ms | 511 to 762 ms |
+| Whole view sharp, 2x, page settled | 2 reads (without the box) | 2 to 3 reads, about 3 to 4 s |
+
+- That is what a read costs at the top of the same page too, where the box was found before (580 to 620 ms).
+- Nearly every read there meets the 1 s limit now. In the first read after the page opens nothing or 2 texts were shown (43 and 100 before): B-025.
+- **Ice core**, 10x, 15% down, six views: the same number of texts as in the B-023 run, 117 to 198 ms (109 to 324 ms then).
+- **Wrong text** at "History", where the check now has the box's words too: 96 of 8125 let through (1.2%), 286 of 305 right ones kept. The check itself was not changed. 90 of the 96 have 2 characters, as on the reference marks of other pages; two have 3, and **four have 8 to 12**, where 7 was the longest before. Which texts those are was not looked into; numbers of the same width in the box are the likely kind. With the four pages of the B-023 run: 217 of 26,401 (0.82%, limit 1%).

@@ -1,4 +1,4 @@
-//! Redrawn text (roadmap Phase 14, ADR 0061 to 0068): what a run of text on the screen is, which
+//! Redrawn text (roadmap Phase 14, ADR 0061 to 0071): what a run of text on the screen is, which
 //! text may be redrawn, and what the text thread and the render thread hand each other. How the
 //! text is found is in [`crate::text_walk`], whether it matches the picture in
 //! [`crate::text_check`], when it is read again in [`crate::read_again`].
@@ -163,6 +163,28 @@ pub fn width_fit(drawn: [f32; 2], rect_width: u32, scale: f32) -> WidthFit {
     }
 }
 
+/// The letter sizes at which a run may really have been drawn (ADR 0071), as a browser rounds what it
+/// reports to half a point: those that make it as wide as its rectangle, or 1 pixel less, without and
+/// with the spaces at its end, and lie within a quarter of a point of the reported size.
+///
+/// `size_px` is the run's own, `drawn` its two widths at `scale` times that size, as for [`width_fit`].
+pub fn rounded_sizes(size_px: f32, scale: f32, drawn: [f32; 2], rect_width: u32) -> Vec<f32> {
+    // Back from the whole pixel size to the half point it was made from.
+    let points = size_px * 72.0 / 96.0;
+    let points = if size_px.fract() == 0.0 { (points * 2.0).round() / 2.0 } else { points };
+    let (from, to) = ((points - 0.25) * 96.0 / 72.0 * scale, (points + 0.25) * 96.0 / 72.0 * scale);
+    let mut sizes: Vec<f32> = Vec::new();
+    for wanted in [rect_width as f32, rect_width as f32 - 1.0] {
+        for drawn in drawn {
+            let size = size_px * scale * wanted / drawn;
+            if (from..=to).contains(&size) && !sizes.iter().any(|s| (s - size).abs() < 0.001) {
+                sizes.push(size);
+            }
+        }
+    }
+    sizes
+}
+
 /// The zoom levels of the browsers' menus, in percent; 33 and 67 stand for a third and two thirds.
 const PAGE_ZOOMS: [f32; 17] = [
     25.0, 100.0 / 3.0, 50.0, 200.0 / 3.0, 75.0, 80.0, 90.0, 100.0, 110.0, 125.0, 150.0, 175.0, 200.0, 250.0, 300.0,
@@ -229,7 +251,9 @@ pub struct CheckedRun {
 /// Drops the earlier runs that do not go into the new scene (ADR 0067). One stays when it lies in
 /// the new area, its pixels are the same in the frame the new runs were checked against
 /// (`unchanged`), and it overlaps none of `given`: the rectangles of everything the read gave,
-/// whether it passed or not. The new runs that passed are added by the caller.
+/// whether it passed or not. Neighbours may share a pixel, as rectangles are rounded outwards: else a
+/// read that was cut short between two of them would take the other away (ADR 0071). The new runs that
+/// passed are added by the caller.
 pub fn keep_runs(
     earlier: &mut Vec<CheckedRun>,
     given: &[ScreenRect],
@@ -238,7 +262,9 @@ pub fn keep_runs(
 ) {
     earlier.retain(|kept| {
         let rect = &kept.run.rect;
-        rect.intersects(area) && !given.iter().any(|g| g.intersects(rect)) && unchanged(rect)
+        let is_edge = |o: &ScreenRect| (o.width == 1 && rect.width > 1) || (o.height == 1 && rect.height > 1);
+        let in_place = |g: &ScreenRect| g.intersection(rect).is_some_and(|o| !is_edge(&o));
+        rect.intersects(area) && !given.iter().any(in_place) && unchanged(rect)
     });
 }
 
@@ -541,6 +567,50 @@ mod tests {
         }
         // No whole size gives 9.5 pt: 12 px is 9 pt, 13 px is 10 pt.
         assert!((size_px(9.5) - 12.667).abs() < 0.001);
+    }
+
+    #[test]
+    fn rounded_sizes_are_those_the_width_asks_for() {
+        let near = |sizes: Vec<f32>, wanted: &[f32]| {
+            let same = sizes.len() == wanted.len() && sizes.iter().zip(wanted).all(|(a, b)| (a - b).abs() < 0.001);
+            assert!(same, "{sizes:?}, wanted {wanted:?}");
+        };
+        // 10 pixels wide for each of the size, no space at the end: the width and 1 less.
+        near(rounded_sizes(14.0, 1.0, [140.0, 140.0], 142), &[14.2, 14.1]);
+        // With a space of 4 pixels at the end.
+        near(rounded_sizes(14.0, 1.0, [140.0, 144.0], 142), &[14.2, 14.0 * 142.0 / 144.0, 14.1, 14.0 * 141.0 / 144.0]);
+        // On a page at 150% the size and what rounding hides are half as much again.
+        near(rounded_sizes(14.0, 1.5, [210.0, 210.0], 214), &[21.0 * 214.0 / 210.0, 21.3]);
+        // 14 px is 10.5 points: 10.25 to 10.75 are 13.667 to 14.333 px.
+        near(rounded_sizes(14.0, 1.0, [1400.0, 1400.0], 1434), &[14.33]);
+        near(rounded_sizes(14.0, 1.0, [1400.0, 1400.0], 1435), &[]);
+        near(rounded_sizes(14.0, 1.0, [1400.0, 1400.0], 1366), &[]);
+        // 11.5 points is taken for 15 px, but may be up to 11.75, 15.667 px.
+        near(rounded_sizes(15.0, 1.0, [1500.0, 1500.0], 1566), &[15.66, 15.65]);
+        // Nothing drawn.
+        near(rounded_sizes(14.0, 1.0, [0.0, 0.0], 140), &[]);
+    }
+
+    #[test]
+    fn a_run_stays_beside_a_neighbour_that_shares_a_pixel_with_it() {
+        // B-023: a read that was cut short gave the neighbour only. Rectangles are rounded outwards.
+        let at = |rect: ScreenRect| {
+            let run = TextRun::new("word", rect, &look()).unwrap();
+            let fit = Fit { shift: (0, 0), baseline: 13, size_px: 16.0, spread: 0.0, underline: None };
+            CheckedRun { run, fit, background: [255; 3] }
+        };
+        let rect = |left, top, width, height| ScreenRect { left, top, width, height };
+        let stays = |shown, given| {
+            let mut kept = vec![at(shown)];
+            keep_runs(&mut kept, &[given], &rect(0, 0, 400, 400), |_| true);
+            !kept.is_empty()
+        };
+        let shown = rect(100, 100, 40, 17);
+        assert!(stays(shown, rect(139, 100, 30, 17)) && stays(shown, rect(61, 100, 40, 17)));
+        assert!(stays(shown, rect(100, 116, 40, 17)) && stays(shown, rect(100, 84, 40, 17)));
+        // Two pixels are more than rounding, and one is all there is of a narrow one.
+        assert!(!stays(shown, rect(138, 100, 30, 17)) && !stays(shown, rect(100, 115, 40, 17)));
+        assert!(!stays(rect(100, 100, 1, 17), rect(100, 100, 1, 17)));
     }
 
     #[test]

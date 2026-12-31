@@ -1,4 +1,4 @@
-//! Whether a run of redrawn text is what the picture shows (ADR 0063, 0065, 0068). The run is
+//! Whether a run of redrawn text is what the picture shows (ADR 0063, 0065, 0068, 0071). The run is
 //! drawn at 1x by the caller and compared with the pixels of its rectangle; only a run that passes
 //! every test is redrawn, else the picture stays. Pure: pixels in, a verdict out.
 //!
@@ -13,7 +13,7 @@
 
 use std::ops::RangeInclusive;
 
-use crate::{Frame, OutputInfo, ScreenRect};
+use crate::{Frame, OutputInfo, ScreenRect, screen_text::TextRun};
 
 /// The least part of the rectangle its most common colour covers (ADR 0063).
 pub const BACKGROUND_MIN: f32 = 0.30;
@@ -243,6 +243,23 @@ pub fn check(cut: &Cut, colour: [u8; 3], drawn: &Drawn, underlined: bool) -> Ver
     Verdict { fit, score, ink, parts, ..none }
 }
 
+/// The least characters of a run that is tried at other sizes (ADR 0071). Wrong words of this length
+/// never passed the check (ADR 0065).
+const OTHER_SIZES_CHARS: usize = 8;
+
+/// [`check`] for `run`, whose letter size may have been rounded (ADR 0071): when `drawn` was compared
+/// and refused, and the run is long enough, `others` gives it at the other sizes it may have
+/// ([`rounded_sizes`](crate::screen_text::rounded_sizes)). They have the same limits; the best that
+/// passes counts, and with none that does the first verdict.
+pub fn check_run(cut: &Cut, run: &TextRun, drawn: &Drawn, others: impl FnOnce() -> Vec<Drawn>) -> Verdict {
+    let first = check(cut, run.colour, drawn, run.underline);
+    if first.fit.is_some() || first.score.is_none() || run.text.trim().chars().count() < OTHER_SIZES_CHARS {
+        return first;
+    }
+    let passed = others().into_iter().map(|d| check(cut, run.colour, &d, run.underline)).filter(|v| v.fit.is_some());
+    passed.max_by(|a, b| a.score.unwrap_or(0.0).total_cmp(&b.score.unwrap_or(0.0))).unwrap_or(first)
+}
+
 // ── The underline ────────────────────────────────────────────────────────────
 
 /// A line across the whole run.
@@ -469,6 +486,49 @@ mod tests {
             }
         }
         cut
+    }
+
+    // ── Other sizes ──────────────────────────────────────────────────────────
+
+    fn run_of(text: &str) -> TextRun {
+        use crate::screen_text::Look;
+        let look = Look { font: Some("Made".into()), points: Some(12.0), colour: Some(BLACK), ..Look::default() };
+        TextRun::new(text, ScreenRect { left: 0, top: 0, width: W as u32, height: H as u32 }, &look).unwrap()
+    }
+
+    #[test]
+    fn a_refused_run_is_tried_at_other_sizes_and_the_best_counts() {
+        let cut = black_on_white(&letters(0));
+        let sized = |dx, size_px| Drawn { size_px, spread: 0.0, ..drawn(letters(dx)) };
+        // Three pixels off is refused, one is let through, none is the best.
+        let others = || vec![sized(3, 16.1), sized(1, 16.2), sized(0, 16.3), sized(-3, 16.4)];
+        let fit = check_run(&cut, &run_of("made up words"), &sized(3, 16.0), others).fit.unwrap();
+        assert_eq!((fit.size_px, fit.shift, fit.spread), (16.3, (0, 0), 0.0));
+        // None passes: what was said of the first.
+        let first = check(&cut, BLACK, &sized(3, 16.0), false);
+        assert!(first.fit.is_none() && first.score.is_some());
+        assert_eq!(check_run(&cut, &run_of("made up words"), &sized(3, 16.0), || vec![sized(-3, 16.4)]), first);
+    }
+
+    #[test]
+    fn other_sizes_are_only_for_a_longer_run_that_was_compared_and_refused() {
+        let never = || -> Vec<Drawn> { panic!("asked for other sizes") };
+        let cut = black_on_white(&letters(0));
+        // It passed.
+        assert!(check_run(&cut, &run_of("made up words"), &drawn(letters(0)), never).fit.is_some());
+        // Seven characters; the spaces around them do not count.
+        assert!(check_run(&cut, &run_of(" made up "), &drawn(letters(3)), never).fit.is_none());
+        // Nothing to compare: one colour only.
+        let blank = black_on_white(&coverage(|_, _| 0.0));
+        let blank = Cut { pixels: blank.pixels.iter().enumerate().map(|(i, _)| [(i % 7 * 30) as u8; 3]).collect(), ..blank };
+        assert_eq!(check_run(&blank, &run_of("made up words"), &drawn(letters(3)), never).score, None);
+        // Eight are enough.
+        let asked = std::cell::Cell::new(false);
+        check_run(&cut, &run_of("made ups"), &drawn(letters(3)), || {
+            asked.set(true);
+            Vec::new()
+        });
+        assert!(asked.get());
     }
 
     // ── The whole run ────────────────────────────────────────────────────────
