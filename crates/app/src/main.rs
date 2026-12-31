@@ -1,5 +1,6 @@
 mod app;
 mod settings;
+mod toolbar;
 
 use std::sync::{Arc, Mutex, OnceLock, atomic::{AtomicBool, AtomicU32, Ordering}};
 
