@@ -393,3 +393,23 @@ Brave, new profiles, hidden desktop, release build, 2560x1400 window. The app it
 
 - Other sizes are tried from 8 characters on, so none of the wrong text came through them. On Ice core alone it is 1.1% and 1.3%, nearly all of 1 to 3 characters.
 - Captions (Arial, reported as 14 px): none refused at 100%, 2 at 150%.
+
+## The fix for B-024 (2026-12-31, ADR 0072)
+
+Brave, new profiles, 100%, hidden desktop, release build, 2560x1400 window, `text_events` and `text_probe`. The app itself was not run. What asking tall boxes above the area costs is in ADR 0072.
+
+**United States, opened at "History"**
+
+| | Before | After |
+|---|---|---|
+| Info box, 2x | all pixels | sharp but for brackets, bullets and single marks |
+| Info box, 10x | not measured | sharp but for brackets and single marks; 64 of 102 texts redrawn, none refused by the check |
+| Elements looked at, 2x, view with margin | 624 | 1187 |
+| Finding the text, 2x, view with margin | 334 to 371 ms | 683 to 881 ms |
+| Finding the text, 2x, the view alone (repeats) | 437 ms | 511 to 762 ms |
+| Whole view sharp, 2x, page settled | 2 reads (without the box) | 2 to 3 reads, about 3 to 4 s |
+
+- That is what a read costs at the top of the same page too, where the box was found before (580 to 620 ms).
+- Nearly every read there meets the 1 s limit now. In the first read after the page opens nothing or 2 texts were shown (43 and 100 before): B-025.
+- **Ice core**, 10x, 15% down, six views: the same number of texts as in the B-023 run, 117 to 198 ms (109 to 324 ms then).
+- **Wrong text** at "History", where the check now has the box's words too: 96 of 8125 let through (1.2%), 286 of 305 right ones kept. The check itself was not changed. 90 of the 96 have 2 characters, as on the reference marks of other pages; two have 3, and **four have 8 to 12**, where 7 was the longest before. Which texts those are was not looked into; numbers of the same width in the box are the likely kind. With the four pages of the B-023 run: 217 of 26,401 (0.82%, limit 1%).

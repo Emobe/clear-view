@@ -8,9 +8,13 @@ Recorded with /flow:bug, or by /flow:step when found outside the item being buil
 
 Found: 2026-12-31, by Claude, while measuring B-023. Not part of it: nothing has to move, and it was so before that fix.
 Severity: normal
-Area: cv-platform-win `text/draw.rs`, cv-core `screen_text::width_fit` (ADR 0062, 0070)
+Area: cv-core `text_walk` (ADR 0066, 0072)
 Repro: "Redraw text from its font" on, Brave at 100%, https://en.wikipedia.org/wiki/United_States, the box on the right ("Independence", "Area", "Population"). Its black text stays pixelated; the text beside it turns sharp. Seen with `text_events`' thread on a hidden desktop, not in the app.
 Notes: The texts are read, but refused before the check: `text_probe` says "width off" for 55 and 60 texts at two places of the page (58 and 80 on 2026-12-28, before the fix for B-023), but only 12 and 13 with the page at 150%. The numbers of Wikipedia's reference lists ("65.") stay pixelated too, probably for the same reason. The cause was not looked for.
+
+Cause (2026-12-31, measured in Brave on a hidden desktop): the notes above are wrong about it. The box's words pass the check wherever they are read; what "width off" counts there is single brackets, bullets and full stops. The box is a direct child of the article's first section and hangs out below it. Once that section has scrolled off the top, `is_walked` skipped it with everything in it, 291 texts at https://en.wikipedia.org/wiki/United_States#History, so the box was never found there. With the page scrolled 2% it was sharp.
+
+Fixed in code on fix/B-024-info-box-never-sharp (ADR 0072), waiting for your test. Left over: brackets, bullets, single full stops and the "[f]" kind of mark stay pixelated (ADR 0071), and the numbers of the reference lists, which were not looked into (ADR 0064 says list markers are not found).
 
 ### B-025 Right after a crowded page opens, some text is not reached until you move, with redrawn text on
 
@@ -19,6 +23,8 @@ Severity: minor
 Area: cv-core `read_again` (ADR 0067, 0071)
 Repro: "Redraw text from its font" on, Brave, open https://en.wikipedia.org/wiki/Ice_core#References at 2x and stay there for 10 s: a few pieces such as "pp. 165-170" stay pixelated until you move. Seen on a hidden desktop, not in the app.
 Notes: Brave gives no text for the first second or two, and those empty reads use up some of the three repeats that ADR 0071 counts together. 12.6% of the view's dark pixels were left after 6 s at the first stop, 6.2 to 6.8% at the next three, which is all that can't be redrawn there (6.9% with a trial limit of 6 s). The same limit can leave a page blurry that takes longer to open: on "United States" four empty reads once ended it for the 10 s it was watched. Counting the two apart would change ADR 0071.
+
+Worse at one place since the fix for B-024 (2026-12-31): at https://en.wikipedia.org/wiki/United_States#History at 2x, just opened, the read after three empty ones now also has the info box to find, about 540 elements more, and met its 1 s limit with 0 and 2 texts shown (2 runs). Before that fix it showed 43 and 100, and once none. The whole view then stays blurry until you move; after that it fills in within 2 to 3 s.
 
 ## Closed, not reproducible
 

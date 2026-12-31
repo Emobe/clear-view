@@ -1,7 +1,7 @@
 # Next
 
-State: in-progress
-Item: B-024, the info box on Wikipedia's "United States" is never redrawn, with redrawn text on. The plan and ADR 0072 were approved in chat on 2026-12-31 and the fix is being written. It goes into milestone/14-redrawn-text (PR #188). Before that: Milestone 14, Redrawn text (Phase 14, M7): 14.2b, 14.3 and 14.4, all built, waiting for your test ("Verify" below). B-023, found in its first test, is approved and merged into it (PR #190). B-025 (minor, redrawn text) is open and does not block; its fix starts from milestone/14-redrawn-text, as this code is not on master yet. 4K is for another time by your decision in chat on 2026-12-28 (ADR 0069). Also open and not waiting for this: 6.8 (you), one week of normal use by the tester with the plain tester build (`cargo build --release`). The defaults for sharpening (6.9) and fringe removal (6.10) are not picked yet; both are off.
+State: awaiting-approval
+Item: B-024, the info box on Wikipedia's "United States" is never redrawn, with redrawn text on. The plan and ADR 0072 were approved in chat on 2026-12-31 and the fix was built the same day, waiting for your test ("Verify" below). It goes into milestone/14-redrawn-text (PR #188). Before that: Milestone 14, Redrawn text (Phase 14, M7): 14.2b, 14.3 and 14.4, all built, waiting for your test ("Verify, milestone 14" below). B-023, found in its first test, is approved and merged into it (PR #190). B-025 (minor, redrawn text) is open and does not block; its fix starts from milestone/14-redrawn-text, as this code is not on master yet. 4K is for another time by your decision in chat on 2026-12-28 (ADR 0069). Also open and not waiting for this: 6.8 (you), one week of normal use by the tester with the plain tester build (`cargo build --release`). The defaults for sharpening (6.9) and fringe removal (6.10) are not picked yet; both are off.
 Branch: fix/B-024-info-box-never-sharp, from milestone/14-redrawn-text
 Yolo run: 14, 16
 ADR: 0072 (Accepted with the plan for B-024, on this branch). Before it: 0071 (Accepted, for B-023), 0061 to 0065 (Accepted), 0066 to 0070 (auto-accepted under your /flow:yolo on 2026-12-28, branch adr/14-redrawn-text-reading; 0069 and 0070 are on the milestone branch. 0070 was written after you had stopped the run and said to carry on with 14.4: read it first)
@@ -54,7 +54,21 @@ The yolo run was stopped by you on 2026-12-28 and 14.4 went on the same day by y
 
 ## Verify
 
-Milestone 14, on milestone/14-redrawn-text, `cargo run --release`, in Brave or Edge, with PR #190 merged into it.
+B-024, on fix/B-024-info-box-never-sharp, `cargo run --release`, in Brave at 100%, with "Redraw text from its font" ticked.
+
+1. Open https://en.wikipedia.org/wiki/United_States#History at 2x, with the pointer on the article text, not in the box on the right. Wait about 5 s; if the view is still blurry (B-025), move a little. Then "Independence", "Area" and "Population" turn sharp like the article, within 3 to 4 s.
+2. The same place at 10x, with the pointer just left of the box so that part of it is in view: its words are sharp, right, and in the right place.
+3. Scroll about in https://en.wikipedia.org/wiki/Ice_core: text turns sharp as fast as before.
+
+Known to stay pixelated, not a fail: brackets, bullets, single full stops and marks such as "[f]", and the numbers of the reference lists. A crowded page that has just opened can stay blurry until you move (B-025); this fix makes that more likely at the place in point 1.
+
+After your /flow:approve B-024 the branch goes into milestone/14-redrawn-text; then test milestone 14 with the list below.
+
+What was done (2026-12-31): one new rule in cv-core `text_walk` (`is_looked_into`, ADR 0072). Gate passed: 1478 tests, 0 warnings. Measured in Brave on a hidden desktop: docs/prototypes/redrawn-text.md "The fix for B-024". The app itself was not run.
+
+## Verify, milestone 14
+
+On milestone/14-redrawn-text, `cargo run --release`, in Brave or Edge. After B-024.
 
 1. Tick "Redraw text from its font" and go to 10x on a Wikipedia article. A moment after you stop moving, the text turns sharp. It has the right words, in the right place, with no doubled letters.
 2. Scroll and move about. While it moves you see today's blurry text, then it turns sharp again. No old words stay behind over new ones, also when you change tab or window.
