@@ -81,7 +81,7 @@ v1 is done when the tester uses Clearview instead of ZoomText for a full week of
 
 - **M8 Toolbar**: the toolbar with the Magnifier tab. Done when you have used it for a few days.
 - **M9 Reader tab**: every setting is on the toolbar and the old panel is gone.
-- **M10 Toolbar spoken and checked**: Clearview speaks its own toolbar, and it is checked in Narrator and NVDA. Done when the tester has used it for a week.
+- **M10 Toolbar spoken and checked**: Clearview speaks its own toolbar, and it is checked in Narrator. Done when the tester has used it for a week.
 
 ## Toolbar (M8 to M10)
 
