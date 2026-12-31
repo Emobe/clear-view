@@ -1,4 +1,4 @@
-//! When the text in the view is read again (ADR 0067): pure rules over the time, what the picture
+//! When the text in the view is read again (ADR 0067, 0071): pure rules over the time, what the picture
 //! did and what the last read gave. The text thread says what happened and asks if a read is due.
 //!
 //! A read is due when there was none yet, when the view has left the area last read, or when the
@@ -7,11 +7,13 @@
 //! began is over.
 //!
 //! While nothing changes, a read that found nothing is repeated a few times, and one with a run that
-//! did not match the picture once.
+//! did not match the picture once. One that a limit ended before the view's own text was done is
+//! repeated for the view alone, counted together with those that found nothing. What a read did not
+//! finish does not count as read: the view has then left the area last read as soon as it moves.
 
 use std::time::{Duration, Instant};
 
-use crate::ScreenRect;
+use crate::{ScreenRect, text_walk::with_margin};
 
 /// How long the picture must be still before the text is read.
 pub const STILL: Duration = Duration::from_millis(150);
@@ -21,7 +23,7 @@ pub const FILM: Duration = Duration::from_secs(1);
 pub const WAIT: Duration = Duration::from_millis(500);
 /// The longest it grows to beside something that never stops moving.
 pub const WAIT_MAX: Duration = Duration::from_secs(4);
-/// How often a read that found nothing is repeated.
+/// How often a read that found nothing, or was cut short in the view, is repeated.
 const NOTHING_MAX: u32 = 3;
 /// How often one with a run that failed the check is.
 const FAILED_MAX: u32 = 1;
@@ -38,8 +40,20 @@ pub enum Why {
     Change,
     /// The last read found nothing.
     Nothing,
+    /// A limit ended the last read before the view's own text was done.
+    Cut,
     /// A run of the last read did not match the picture.
     Failed,
+}
+
+/// What a limit left out of a read. The view's own text is read before the margin's.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default)]
+pub enum CutShort {
+    #[default]
+    No,
+    /// The view's own text was done.
+    Margin,
+    View,
 }
 
 /// What a read gave.
@@ -51,14 +65,18 @@ pub struct Gave {
     pub failed: bool,
     /// The runs to draw are those that were there already ([`crate::screen_text::same_runs`]).
     pub same: bool,
-    /// The time limit ended it. It is not repeated while nothing changes (ADR 0066).
-    pub cut: bool,
+    /// Whether a limit ended it, and where.
+    pub cut: CutShort,
+    /// The program did not answer in time.
+    pub timed_out: bool,
     /// A run was left out because its pixels changed while it was read.
     pub changed: bool,
 }
 
 struct Last {
     began: Instant,
+    view: ScreenRect,
+    /// What counts as read.
     area: ScreenRect,
     why: Why,
     /// The picture changed since it began.
@@ -107,7 +125,11 @@ impl ReadAgain {
         if last.changed {
             return (settled && since(last.began) >= self.wait).then_some(Why::Change);
         }
-        let gave = last.gave.filter(|g| !g.cut && since(last.began) >= WAIT)?;
+        let gave = last.gave.filter(|_| since(last.began) >= WAIT)?;
+        if gave.cut != CutShort::No {
+            let again = gave.cut == CutShort::View && !gave.timed_out && last.nothing < NOTHING_MAX;
+            return again.then_some(Why::Cut);
+        }
         if !gave.found {
             (last.nothing < NOTHING_MAX).then_some(Why::Nothing)
         } else {
@@ -115,16 +137,19 @@ impl ReadAgain {
         }
     }
 
-    /// A read for `why` starts. `area` is the view with its margin, *not* cut to the element that
-    /// holds the text: a view that sticks out of it would else never lie in the area.
-    pub fn began(&mut self, now: Instant, area: ScreenRect, why: Why) {
+    /// A read for `why` starts. Gives the area it is for: the view with its margin, or the view alone
+    /// after a read that was cut short in it. *Not* cut to the element that holds the text: a view that
+    /// sticks out of it would else never lie in the area.
+    pub fn began(&mut self, now: Instant, view: ScreenRect, why: Why) -> ScreenRect {
+        let area = if why == Why::Cut { view } else { with_margin(&view) };
         let before = self.last.as_ref().map_or((0, 0), |last| (last.nothing, last.failed));
         let (nothing, failed) = match why {
-            Why::Nothing => (before.0 + 1, before.1),
+            Why::Nothing | Why::Cut => (before.0 + 1, before.1),
             Why::Failed => (before.0, before.1 + 1),
             Why::First | Why::View | Why::Change => (0, 0),
         };
-        self.last = Some(Last { began: now, area, why, changed: false, gave: None, nothing, failed });
+        self.last = Some(Last { began: now, view, area, why, changed: false, gave: None, nothing, failed });
+        area
     }
 
     /// The read is done. The wait doubles when only a change had asked for it and it gave nothing
@@ -132,6 +157,9 @@ impl ReadAgain {
     pub fn done(&mut self, now: Instant, gave: Gave) {
         let Some(last) = &mut self.last else { return };
         last.gave = Some(gave);
+        if gave.cut != CutShort::No || gave.timed_out || !gave.found {
+            last.area = last.view;
+        }
         let for_nothing = last.why == Why::Change && gave.same;
         self.wait = if for_nothing { (self.wait * 2).min(WAIT_MAX) } else { WAIT };
         if gave.changed {
@@ -183,13 +211,26 @@ mod tests {
     }
 
     const VIEW: ScreenRect = ScreenRect { left: 100, top: 100, width: 200, height: 100 };
+    /// With its margin.
     const AREA: ScreenRect = ScreenRect { left: 0, top: 50, width: 400, height: 200 };
+    /// The view after a small move, still inside the margin.
+    const NEAR: ScreenRect = ScreenRect { left: 100, top: 120, width: 200, height: 100 };
 
     /// All runs matched and are new.
-    const GOOD: Gave = Gave { found: true, failed: false, same: false, cut: false, changed: false };
+    const GOOD: Gave = Gave {
+        found: true,
+        failed: false,
+        same: false,
+        cut: CutShort::No,
+        timed_out: false,
+        changed: false,
+    };
     const SAME: Gave = Gave { same: true, ..GOOD };
     const NOTHING: Gave = Gave { found: false, same: true, ..GOOD };
     const FAILED: Gave = Gave { failed: true, ..GOOD };
+    const CUT: Gave = Gave { cut: CutShort::View, ..GOOD };
+    const MARGIN_CUT: Gave = Gave { cut: CutShort::Margin, ..GOOD };
+    const TIMED_OUT: Gave = Gave { timed_out: true, ..GOOD };
 
     /// The rule with a clock in ms. Reads take no time.
     struct Rig {
@@ -226,7 +267,8 @@ mod tests {
         fn go(&mut self, ms: u64, why: Why, gave: Gave) {
             assert_eq!(self.due(ms - 1), None, "{} ms", ms - 1);
             assert_eq!(self.due(ms), Some(why), "{ms} ms");
-            self.rule.began(self.at(ms), AREA, why);
+            let area = self.rule.began(self.at(ms), VIEW, why);
+            assert_eq!(area, if why == Why::Cut { VIEW } else { AREA });
             self.rule.done(self.at(ms), gave);
         }
 
@@ -236,7 +278,7 @@ mod tests {
             for ms in (from..to).step_by(40) {
                 self.change(ms);
                 if let Some(why) = self.due(ms) {
-                    self.rule.began(self.at(ms), AREA, why);
+                    self.rule.began(self.at(ms), VIEW, why);
                     self.rule.done(self.at(ms), gave);
                     reads.push(ms);
                 }
@@ -337,7 +379,7 @@ mod tests {
         assert_eq!(rig.rule.due(rig.at(last + 520), &VIEW), None);
         assert_eq!(rig.rule.due(rig.at(last + 520), &away), Some(Why::View));
         // And that read sets it back.
-        rig.rule.began(rig.at(last + 520), AREA, Why::View);
+        rig.rule.began(rig.at(last + 520), VIEW, Why::View);
         rig.rule.done(rig.at(last + 520), SAME);
         assert_eq!(rig.rule.wait, WAIT);
     }
@@ -373,10 +415,58 @@ mod tests {
     }
 
     #[test]
-    fn a_read_cut_by_the_limit_is_not_repeated() {
-        for gave in [NOTHING, FAILED] {
-            let mut rig = Rig::read(Gave { cut: true, ..gave });
+    fn a_view_that_moves_after_a_cut_read_is_read_again() {
+        // B-023: what lies in the margin was never read, so a small move must ask for it.
+        for gave in [CUT, MARGIN_CUT, TIMED_OUT, NOTHING] {
+            let rig = Rig::read(gave);
+            assert_eq!(rig.rule.due(rig.at(649), &NEAR), None, "{gave:?}");
+            assert_eq!(rig.rule.due(rig.at(650), &NEAR), Some(Why::View), "{gave:?}");
+        }
+        // After a whole read it does not.
+        for gave in [GOOD, SAME, FAILED] {
+            let rig = Rig::read(gave);
+            assert_ne!(rig.rule.due(rig.at(2_000), &NEAR), Some(Why::View), "{gave:?}");
+        }
+    }
+
+    #[test]
+    fn a_read_cut_short_in_the_view_is_repeated_three_times() {
+        for gave in [CUT, Gave { failed: true, ..CUT }, Gave { found: false, ..CUT }] {
+            let mut rig = Rig::read(gave);
+            for ms in [650, 1_150, 1_650] {
+                rig.go(ms, Why::Cut, gave);
+            }
             assert_eq!(rig.due(60_000), None);
+            // A change starts afresh.
+            rig.change(70_000);
+            rig.go(70_150, Why::Change, gave);
+            rig.go(70_650, Why::Cut, gave);
+        }
+    }
+
+    #[test]
+    fn repeats_of_cut_and_of_empty_reads_are_counted_together() {
+        let mut rig = Rig::read(CUT);
+        rig.go(650, Why::Cut, NOTHING);
+        rig.go(1_150, Why::Nothing, CUT);
+        rig.go(1_650, Why::Cut, CUT);
+        assert_eq!(rig.due(60_000), None);
+    }
+
+    #[test]
+    fn a_repeat_that_was_whole_is_the_last_and_only_the_view_is_read() {
+        let mut rig = Rig::read(CUT);
+        rig.go(650, Why::Cut, GOOD);
+        assert_eq!(rig.due(60_000), None);
+        assert_eq!(rig.rule.due(rig.at(60_000), &NEAR), Some(Why::View));
+    }
+
+    #[test]
+    fn a_read_cut_in_the_margin_or_by_a_timeout_is_not_repeated() {
+        let margin_failed = Gave { failed: true, ..MARGIN_CUT };
+        for gave in [MARGIN_CUT, margin_failed, TIMED_OUT, Gave { timed_out: true, ..CUT }] {
+            let mut rig = Rig::read(gave);
+            assert_eq!(rig.due(60_000), None, "{gave:?}");
             rig.change(70_000);
             assert_eq!(rig.due(70_150), Some(Why::Change));
         }

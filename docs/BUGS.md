@@ -4,7 +4,21 @@ Recorded with /flow:bug, or by /flow:step when found outside the item being buil
 
 ## Open
 
-None.
+### B-024 The info box on Wikipedia's "United States" is never redrawn, with redrawn text on
+
+Found: 2026-12-31, by Claude, while measuring B-023. Not part of it: nothing has to move, and it was so before that fix.
+Severity: normal
+Area: cv-platform-win `text/draw.rs`, cv-core `screen_text::width_fit` (ADR 0062, 0070)
+Repro: "Redraw text from its font" on, Brave at 100%, https://en.wikipedia.org/wiki/United_States, the box on the right ("Independence", "Area", "Population"). Its black text stays pixelated; the text beside it turns sharp. Seen with `text_events`' thread on a hidden desktop, not in the app.
+Notes: The texts are read, but refused before the check: `text_probe` says "width off" for 55 and 60 texts at two places of the page (58 and 80 on 2026-12-28, before the fix for B-023), but only 12 and 13 with the page at 150%. The numbers of Wikipedia's reference lists ("65.") stay pixelated too, probably for the same reason. The cause was not looked for.
+
+### B-025 Right after a crowded page opens, some text is not reached until you move, with redrawn text on
+
+Found: 2026-12-31, by Claude, while measuring the fix for B-023. What ADR 0071 leaves over.
+Severity: minor
+Area: cv-core `read_again` (ADR 0067, 0071)
+Repro: "Redraw text from its font" on, Brave, open https://en.wikipedia.org/wiki/Ice_core#References at 2x and stay there for 10 s: a few pieces such as "pp. 165-170" stay pixelated until you move. Seen on a hidden desktop, not in the app.
+Notes: Brave gives no text for the first second or two, and those empty reads use up some of the three repeats that ADR 0071 counts together. 12.6% of the view's dark pixels were left after 6 s at the first stop, 6.2 to 6.8% at the next three, which is all that can't be redrawn there (6.9% with a trial limit of 6 s). The same limit can leave a page blurry that takes longer to open: on "United States" four empty reads once ended it for the 10 s it was watched. Counting the two apart would change ADR 0071.
 
 ## Closed, not reproducible
 
@@ -31,6 +45,15 @@ Seen again (2026-12-24, with the test setup in scripts/verify on integration/rea
 Not seen in the current build (2026-12-27, master at 9f9f21c, debug build, Notepad, fullscreen 10x, speech on, simulated keys, `scripts/verify/t-b007.ps1`): 6 of 6 fresh starts, 3 with the key order the bug was seen with (Ctrl, Alt, Shift, R) and 3 with the later one (Ctrl, Shift, Alt, R). Reading began each time, no `timed out` line within 2.5 s of the read key or in the whole log, and both Right presses afterwards gave a `[focus] caret` line, 4 ms each. Notepad's File menu did not take the focus in any of them, not even with the old order, so the state of 2026-12-24 may not have come back. Why the call timed out then is still unknown. From the code: one timed-out call marks the window hung until the foreground changes (ADR 0015 "Hung windows"), which is why a click in Notepad did not bring caret speech back; that part is as the ADR says and unchanged.
 
 ## Fixed
+
+### B-023 Some paragraphs and picture captions stay pixelated after moving, with redrawn text on
+
+Found: 2026-12-28, by you, in the test of milestone 14 (14.4). Written down on 2026-12-30: until then it was only in the chat.
+Fixed: 2026-12-31, on fix/B-023-text-stays-blurry (ADR 0071, PR #190, into milestone/14-redrawn-text). Approved by your /flow:approve B-023 on 2026-12-31, with no notes.
+Severity: normal
+Area: cv-core `read_again`, cv-platform-win `text/` (ADR 0062, 0066, 0067, 0070)
+Repro: "Redraw text from its font" on, Brave, https://en.wikipedia.org/wiki/Ice_core. Move to different parts of the page. Some sentences stay pixelated.
+Notes: Your words: "It looks good, sometimes it does not re-render a paragraph though. I was moving to different parts and it would still have some sentences pixelated." Your zoom is not known. Reproduced on 2026-12-28 with `text_events` on a hidden desktop. Two causes: a read that meets its 1 s limit counts as whole, so small moves ask for no new one (seen at 2x to 3x, not at 10x); and the browser rounds letter sizes to half a point, so picture captions fail the check at every zoom. The fix follows ADR 0071. Found with it and fixed too: a read cut short between two neighbours that share a pixel took sharp text away. Left over: B-024 and B-025.
 
 ### B-012 Mouse echo times out over a text box in a .NET window
 

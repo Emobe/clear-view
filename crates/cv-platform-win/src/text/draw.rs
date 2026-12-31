@@ -1,6 +1,7 @@
-//! Drawing text with DirectWrite, into memory (ADR 0062, 0067, 0068).
+//! Drawing text with DirectWrite, into memory (ADR 0062, 0067, 0068, 0071).
 //!
-//! - [`TextDrawer::draw`]: a run at 1x, for cv-core's `text_check`.
+//! - [`TextDrawer::draw`]: a run at 1x, for cv-core's `text_check`; [`TextDrawer::draw_resized`]: the
+//!   same at the sizes it may have when the program rounded the one it reports.
 //! - [`TextDrawer::place`]: the runs that passed, laid out at the zoomed size, as glyph masks and
 //!   where they go. The size, the spread, the baseline and the underline are the check's own, times
 //!   the scale, so what is drawn large is what was checked small.
@@ -19,7 +20,7 @@ use std::{
 
 use cv_core::{
     ScreenRect,
-    screen_text::{CheckedRun, GlyphMask, PlacedGlyph, PlacedRun, TextRun, WidthFit, baseline, width_fit},
+    screen_text::{CheckedRun, GlyphMask, PlacedGlyph, PlacedRun, TextRun, WidthFit, baseline, rounded_sizes, width_fit},
     text_check::{Coverage, Drawn},
 };
 use windows::{
@@ -149,6 +150,20 @@ impl TextDrawer {
         let baseline = baseline(run.rect.height, ascent, descent, size_px);
         let coverage = text.spread(spread).and_then(|()| self.picture(&text, &run.rect, baseline));
         Ok(Drawn { coverage: coverage.map_err(|_| NotDrawn::Failed)?, baseline, size_px, spread })
+    }
+
+    /// The run at the other sizes it may have, when the one `drawn` has comes from a rounded one
+    /// (ADR 0071), with nothing spread between its letters. A size that can't be drawn is left out.
+    pub fn draw_resized(&self, run: &TextRun, drawn: &Drawn) -> Vec<Drawn> {
+        let font = self.font(&run.font, DWRITE_FONT_WEIGHT(run.weight.into()), run.italic);
+        let (Some((ascent, descent)), Ok(text)) = (font, self.layout(run, drawn.size_px)) else { return Vec::new() };
+        let sizes = rounded_sizes(run.size_px, drawn.size_px / run.size_px, text.widths, run.rect.width);
+        let at = |size_px: f32| {
+            let baseline = baseline(run.rect.height, ascent, descent, size_px);
+            let coverage = self.picture(&self.layout(run, size_px).ok()?, &run.rect, baseline).ok()?;
+            Some(Drawn { coverage, baseline, size_px, spread: 0.0 })
+        };
+        sizes.into_iter().filter_map(at).collect()
     }
 
     /// How much wider the run's rectangle is than the run drawn at its reported size; `None` when its
@@ -565,7 +580,7 @@ impl Drop for Dib {
 mod tests {
     use cv_core::{
         screen_text::Look,
-        text_check::{Cut, Verdict, check},
+        text_check::{Cut, Verdict, check, check_run},
     };
 
     use super::*;
@@ -675,6 +690,30 @@ mod tests {
         run.rect.height = 32;
         assert_eq!(drawer.draw(&run, 1.0), Err(NotDrawn::Width));
         assert_eq!(drawer.draw(&run, 1.5).map_or(0.0, |d| d.size_px), 24.0);
+    }
+
+    #[test]
+    fn a_text_whose_size_was_rounded_still_matches() {
+        // B-023, a caption as Brave gives it on Wikipedia: reported as 14 px, really 14.144, with a
+        // space at its end that the rectangle leaves out.
+        let drawer = TextDrawer::new().unwrap();
+        let mut run = run("Ice auger patented in 1932; ", "Arial", 1);
+        run.size_px = 14.0;
+        let real = drawer.layout(&run, 14.144).unwrap();
+        run.rect.width = real.widths[0].ceil() as u32;
+        let drawn = draw(&drawer, &run);
+        let picture = cut(&drawer.picture(&real, &run.rect, drawn.baseline).unwrap(), 0, 0..0);
+        assert_eq!(check(&picture, run.colour, &drawn, false).fit, None);
+        let verdict = check_run(&picture, &run, &drawn, || drawer.draw_resized(&run, &drawn));
+        let fit = verdict.fit.unwrap_or_else(|| panic!("{verdict:?}"));
+        assert!((fit.size_px - 14.144).abs() < 0.1 && fit.spread == 0.0, "{fit:?}");
+        // The same on a page at 150%, whose zoom is not in the reported size.
+        let real = drawer.layout(&run, 14.144 * 1.5).unwrap();
+        (run.rect.width, run.rect.height) = (real.widths[0].ceil() as u32, 32);
+        let drawn = drawer.draw(&run, 1.5).unwrap();
+        let picture = cut(&drawer.picture(&real, &run.rect, drawn.baseline).unwrap(), 0, 0..0);
+        let verdict = check_run(&picture, &run, &drawn, || drawer.draw_resized(&run, &drawn));
+        assert!(verdict.fit.is_some_and(|f| (f.size_px - 21.216).abs() < 0.12), "{verdict:?}");
     }
 
     #[test]
