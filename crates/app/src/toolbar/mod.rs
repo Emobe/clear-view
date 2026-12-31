@@ -7,6 +7,7 @@
 
 mod areas;
 mod buttons;
+pub mod follow;
 pub mod icons;
 pub mod look;
 #[cfg(test)]
@@ -110,16 +111,25 @@ impl Toolbar {
         if esc {
             self.escape(&mut frame, list_open);
         }
-        self.keep_focus(&ctx);
+        self.keep_focus(ui);
         look::focus_ring(ui);
         frame.asked
     }
 
     /// Something always has the keyboard focus: at the start the first button; after egui took it on
     /// Esc, what had it before; and after a control went away, what opened the area that is showing.
-    fn keep_focus(&mut self, ctx: &egui::Context) {
+    fn keep_focus(&mut self, ui: &Ui) {
+        let ctx = ui.ctx();
         match ctx.memory(|m| m.focused()) {
-            Some(id) => self.focus = id,
+            Some(id) => {
+                // egui does not scroll to what Tab reaches.
+                if self.focus != id
+                    && let Some(r) = ctx.read_response(id)
+                {
+                    ui.scroll_to_rect(r.rect.expand(look::GAP), None);
+                }
+                self.focus = id;
+            }
             None => {
                 if ctx.read_response(self.focus).is_none() {
                     // What had it is not drawn any more.
@@ -129,6 +139,11 @@ impl Toolbar {
                 ctx.request_repaint();
             }
         }
+    }
+
+    /// The control with the keyboard focus and where it was drawn.
+    pub fn focused(&self, ctx: &egui::Context) -> Option<(Id, egui::Rect)> {
+        ctx.read_response(self.focus).map(|r| (self.focus, r.rect))
     }
 
     fn top_row(&mut self, ui: &mut Ui) {

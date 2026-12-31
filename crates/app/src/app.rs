@@ -1,18 +1,28 @@
 use std::sync::{Arc, Mutex, OnceLock};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Instant;
 
-use cv_core::{AppState, SharedState};
+use cv_core::{AppState, CoreEvent, EventHub, ScreenRect, SharedState};
 use eframe::egui;
 
+use crate::toolbar::follow::{Follow, Seen};
 use crate::toolbar::{Around, Request, Toolbar, look};
 
 /// Filled with the egui context once the window exists. Threads that change state the panel
 /// shows (the hotkey thread flips `enabled`) call `request_repaint()` on it afterwards.
 pub type RepaintSlot = Arc<OnceLock<egui::Context>>;
 
-/// The panel's window, for the return hotkey (ADR 0074). `None` until the window exists, and again
-/// once eframe has ended.
-pub type PanelSlot = Arc<Mutex<Option<crate::platform::PanelWindow>>>;
+/// What the return hotkey needs of the toolbar (ADR 0074), shared with the hotkey thread.
+#[derive(Debug, Default)]
+pub struct Panel {
+    /// `None` until the window exists, and again once eframe has ended.
+    pub window: Mutex<Option<crate::platform::PanelWindow>>,
+    /// The hotkey was pressed: the next frame with the toolbar in front moves the view there (ADR
+    /// 0076).
+    pub called: AtomicBool,
+}
+
+pub type PanelSlot = Arc<Panel>;
 
 /// One line per binding that failed to register, for the settings panel. Filled once at startup
 /// by the hotkey thread; never saved.
@@ -67,6 +77,10 @@ pub struct ClearViewApp {
     #[cfg(feature = "tts")]
     key_flags: Arc<KeyFlags>,
     toolbar: Toolbar,
+    panel: PanelSlot,
+    /// Where the toolbar says that the view should come to it (ADR 0076).
+    events: Arc<EventHub>,
+    follow: Follow,
     /// How tall the content was when the window was last made to fit it.
     fitted: Option<f32>,
 }
@@ -90,7 +104,8 @@ impl ClearViewApp {
         cc: &eframe::CreationContext<'_>,
         state: SharedState,
         repaint: RepaintSlot,
-        panel: &PanelSlot,
+        panel: PanelSlot,
+        events: Arc<EventHub>,
         hotkey_failures: HotkeyFailures,
         #[cfg(feature = "tts")] parts: SpeechParts,
     ) -> Self {
@@ -98,7 +113,7 @@ impl ClearViewApp {
         // Anything that changes displayed state from another thread must wake it via `repaint`.
         let _ = repaint.set(cc.egui_ctx.clone());
         look::install_font(&cc.egui_ctx, crate::platform::ui_font());
-        *panel.lock().unwrap() = crate::platform::PanelWindow::of(cc);
+        *panel.window.lock().unwrap() = crate::platform::PanelWindow::of(cc);
         #[cfg(feature = "tts")]
         let SpeechParts { speech, focus, hover, reader, key_flags } = parts;
         Self {
@@ -115,12 +130,23 @@ impl ClearViewApp {
             #[cfg(feature = "tts")]
             key_flags,
             toolbar: Toolbar::default(),
+            panel,
+            events,
+            follow: Follow::default(),
             fitted: None,
         }
     }
 }
 
 impl eframe::App for ClearViewApp {
+    /// Also runs while the window is minimised, when `ui` does not.
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        if !in_front(ctx) {
+            let seen = Seen::away(Instant::now(), self.panel.called.swap(false, Ordering::Relaxed));
+            self.show_focus(seen);
+        }
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         look::apply(ui.ctx(), look::for_theme(ui.ctx().system_theme()));
 
@@ -146,6 +172,10 @@ impl eframe::App for ClearViewApp {
                 .y
         });
         self.fit_window(ui.ctx(), shown.inner);
+        if in_front(ui.ctx()) {
+            let seen = self.seen(ui.ctx());
+            self.show_focus(seen);
+        }
 
         self.write_back(&before, &s);
         for request in asked {
@@ -182,6 +212,38 @@ impl ClearViewApp {
         ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(egui::vec2(width, height)));
         if let Some(top) = top {
             ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(top));
+        }
+    }
+
+    fn seen(&self, ctx: &egui::Context) -> Seen {
+        let (key, mouse, scale, inner) = ctx.input(|i| {
+            // The raw events, because the toolbar takes some keys out of the others.
+            let any = |is: fn(&egui::Event) -> bool| i.raw.events.iter().any(is);
+            (
+                any(|e| matches!(e, egui::Event::Key { pressed: true, .. } | egui::Event::AccessKitActionRequest(_))),
+                any(|e| matches!(e, egui::Event::PointerButton { pressed: true, .. })),
+                i.pixels_per_point(),
+                i.viewport().inner_rect,
+            )
+        });
+        let focus = self.toolbar.focused(ctx).zip(inner).map(|((id, rect), inner)| {
+            let at = rect.translate(inner.min.to_vec2()) * scale;
+            let at = ScreenRect {
+                left: at.left().round() as i32,
+                top: at.top().round() as i32,
+                width: at.width().round() as u32,
+                height: at.height().round() as u32,
+            };
+            (id, at)
+        });
+        let called = self.panel.called.swap(false, Ordering::Relaxed);
+        Seen { now: Instant::now(), front: true, called, key, mouse, focus }
+    }
+
+    /// Moves the magnified view to the control with the keyboard focus, or gives it back.
+    fn show_focus(&mut self, seen: Seen) {
+        if let Some(rect) = self.follow.frame(seen) {
+            self.events.publish(CoreEvent::ToolbarFocus { at: seen.now, rect });
         }
     }
 
@@ -239,7 +301,7 @@ impl ClearViewApp {
             #[cfg(feature = "tts")]
             Request::StopSpeech => {
                 // The reader before speech (ADR 0028).
-                self.reader.command(crate::platform::ReaderCommand::Silence, std::time::Instant::now());
+                self.reader.command(crate::platform::ReaderCommand::Silence, Instant::now());
                 self.speech.silence();
             }
             #[cfg(feature = "tts")]
@@ -248,6 +310,11 @@ impl ClearViewApp {
             Request::TestVoice | Request::StopSpeech | Request::RefreshVoices => {}
         }
     }
+}
+
+/// Whether the toolbar has the keyboard.
+fn in_front(ctx: &egui::Context) -> bool {
+    ctx.input(|i| i.viewport().focused == Some(true) && i.viewport().minimized != Some(true))
 }
 
 /// The height inside a window at `outer` that shows `wanted` points of content, and where its corner

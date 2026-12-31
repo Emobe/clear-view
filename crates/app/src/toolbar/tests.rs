@@ -342,6 +342,19 @@ fn all_settings_has_the_old_panels_controls() {
 }
 
 #[test]
+fn tab_scrolls_to_what_it_reaches() {
+    let mut h = Rig::new(AppState::default()).sized(vec2(look::WIDTH, 400.0));
+    enter(&mut h, "Menu, closed");
+    press(&mut h, Key::Enter);
+    for i in 0..30 {
+        press(&mut h, Key::Tab);
+        let node = h.root().children_recursive().find(|n| n.is_focused()).expect("a focused control");
+        let r = node.rect();
+        assert!(r.top() >= 0.0 && r.bottom() <= 400.0, "Tab {i}: {:?} at {r:?}", node.accesskit_node().label());
+    }
+}
+
+#[test]
 fn a_failed_hotkey_is_always_shown() {
     let mut rig = Rig::new(AppState::default());
     rig.failures = vec!["Ctrl+Alt+Shift+Z: in use by another program".into()];

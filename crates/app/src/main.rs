@@ -275,10 +275,11 @@ fn main() -> eframe::Result {
                     // Changes no state (ADR 0074). The handle is copied out first, so no lock is
                     // held during the call. No window yet, or no longer: nothing happens.
                     Action::ShowToolbar => {
-                        let window = *panel.lock().unwrap();
+                        let window = *panel.window.lock().unwrap();
                         if let Some(window) = window {
                             eprintln!("[keys] show toolbar");
                             platform::bring_to_front(window);
+                            panel.called.store(true, Ordering::Relaxed);
                             wake();
                         }
                         return;
@@ -389,6 +390,7 @@ fn main() -> eframe::Result {
     // The toolbar on the main thread (ADR 0073).
     let state_for_egui = shared.clone();
     let panel_for_egui = panel.clone();
+    let events_for_egui = events.clone();
     #[cfg(feature = "tts")]
     let speech_for_panel = speech.clone();
     let result = eframe::run_native(
@@ -406,7 +408,8 @@ fn main() -> eframe::Result {
                 cc,
                 state_for_egui,
                 repaint,
-                &panel_for_egui,
+                panel_for_egui,
+                events_for_egui,
                 hotkey_failures,
                 #[cfg(feature = "tts")]
                 app::SpeechParts { speech: speech_for_panel, focus: focus_waker, hover: hover_waker, reader: reader_waker, key_flags },
@@ -415,7 +418,7 @@ fn main() -> eframe::Result {
     );
 
     // winit only posts the window's destruction, so it can still be there while the threads stop.
-    *panel.lock().unwrap() = None;
+    *panel.window.lock().unwrap() = None;
 
     // Before the other threads stop, so the system cursor is back first.
     overlay.shutdown();

@@ -139,6 +139,9 @@ pub struct Tracker {
     follow_reading: bool,
     /// Set from the first `ReadingWord` with a rectangle until one without, or [`READING_FOR`].
     reading: Option<Reading>,
+    /// What was followed before the toolbar took the view (ADR 0076). `None` while it has not, or
+    /// when something else has taken the view since.
+    toolbar: Option<Mode>,
 }
 
 impl Tracker {
@@ -167,6 +170,7 @@ impl Tracker {
             && distance(pointer, anchor) > POINTER_RETURN_PX
         {
             self.mode = Mode::Pointer;
+            self.toolbar = None;
         }
         self.apply_pending(now, pointer, view);
         for event in events {
@@ -270,39 +274,34 @@ impl Tracker {
             return;
         }
         match event {
+            CoreEvent::ToolbarFocus { rect: Some(rect), .. } => self.show_toolbar(*rect, now, pointer, view),
+            CoreEvent::ToolbarFocus { rect: None, .. } => {
+                if let Some(before) = self.toolbar.take() {
+                    self.pending = None;
+                    self.mode = match before {
+                        Mode::Pointer => Mode::Pointer,
+                        Mode::Caret { target, .. } => Mode::Caret { anchor: pointer, target },
+                    };
+                }
+            }
             CoreEvent::CaretMoved { rect, source, .. } => {
-                let still = self.pointer_still(now);
-                let clicked = *source == CaretSource::FocusRect && rect.contains(pointer);
-                // The newest event is the one that counts.
-                self.pending = (!still
-                    && !clicked
-                    && *source == CaretSource::FocusRect
-                    && matches!(self.mode, Mode::Pointer))
-                .then_some(Pending { rect: *rect, since: now, pointer });
-                self.mode = match self.mode {
-                    // Clicked into a box: the view is already on the click.
-                    Mode::Pointer if clicked => Mode::Pointer,
-                    // The view is on the pointer, so the caret is measured from there.
-                    Mode::Pointer if still => Mode::Caret {
-                        anchor: pointer,
-                        target: caret_target(point(pointer), *rect, *source, view, CARET_MARGIN),
-                    },
-                    Mode::Pointer => Mode::Pointer,
-                    Mode::Caret { anchor, target } => Mode::Caret {
-                        anchor: if still { pointer } else { anchor },
-                        target: caret_target(target, *rect, *source, view, CARET_MARGIN),
-                    },
-                };
+                // Another program has the keyboard: there is nothing to give back any more.
+                self.toolbar = None;
+                self.caret_at(*rect, *source, now, pointer, view);
             }
             // Hold: the view stays where the caret was until the pointer moves or a caret
             // comes back.
             CoreEvent::CaretLost { .. } => {
-                self.pending = None;
+                // The toolbar coming to the front loses the caret, sometimes after its first event.
+                if self.toolbar.is_none() {
+                    self.pending = None;
+                }
                 if let Some(reading) = &mut self.reading {
                     reading.held = None;
                 }
             }
-            CoreEvent::ReadingWord { rect: Some(rect), .. } if self.follow_reading => {
+            // With the toolbar in front the last words of the reading don't take the view from it.
+            CoreEvent::ReadingWord { rect: Some(rect), .. } if self.follow_reading && self.toolbar.is_none() => {
                 let held = self.reading.take().and_then(|r| r.held);
                 self.reading = Some(Reading { word: *rect, last: now, held });
                 self.pending = None;
@@ -359,6 +358,41 @@ impl Tracker {
             | CoreEvent::ReadingWord { .. }
             | CoreEvent::ReadingNote { .. } => {}
         }
+    }
+
+    /// A caret or a focused control is at `rect`: takes the view there, unless the pointer has it.
+    fn caret_at(&mut self, rect: ScreenRect, source: CaretSource, now: Instant, pointer: ScreenPoint, view: (f32, f32)) {
+        let still = self.pointer_still(now);
+        let clicked = source == CaretSource::FocusRect && rect.contains(pointer);
+        // The newest event is the one that counts.
+        self.pending = (!still
+            && !clicked
+            && source == CaretSource::FocusRect
+            && matches!(self.mode, Mode::Pointer))
+        .then_some(Pending { rect, since: now, pointer });
+        self.mode = match self.mode {
+            // Clicked into a box: the view is already on the click.
+            Mode::Pointer if clicked => Mode::Pointer,
+            // The view is on the pointer, so the caret is measured from there.
+            Mode::Pointer if still => Mode::Caret {
+                anchor: pointer,
+                target: caret_target(point(pointer), rect, source, view, CARET_MARGIN),
+            },
+            Mode::Pointer => Mode::Pointer,
+            Mode::Caret { anchor, target } => Mode::Caret {
+                anchor: if still { pointer } else { anchor },
+                target: caret_target(target, rect, source, view, CARET_MARGIN),
+            },
+        };
+    }
+
+    /// The keyboard is on a control of the toolbar: shows it as the caret thread's focus rectangle
+    /// is shown, whatever `follow_focus` says, and ends following a word (ADR 0076).
+    fn show_toolbar(&mut self, rect: ScreenRect, now: Instant, pointer: ScreenPoint, view: (f32, f32)) {
+        let before = self.toolbar.take().unwrap_or(self.mode);
+        self.reading = None;
+        self.caret_at(rect, CaretSource::FocusRect, now, pointer, view);
+        self.toolbar = Some(before);
     }
 }
 
@@ -509,6 +543,105 @@ mod tests {
         fn following(&self) -> Following {
             self.tracker.following()
         }
+    }
+
+    /// A control of the toolbar, 112 by 80.
+    fn toolbar(left: i32, top: i32) -> CoreEvent {
+        let rect = ScreenRect { left, top, width: 112, height: 80 };
+        CoreEvent::ToolbarFocus { at: Instant::now(), rect: Some(rect) }
+    }
+
+    fn toolbar_left() -> CoreEvent {
+        CoreEvent::ToolbarFocus { at: Instant::now(), rect: None }
+    }
+
+    #[test]
+    fn the_toolbar_takes_the_view_and_gives_it_back_to_the_pointer() {
+        let mut rig = Rig::new();
+        let t = rig.tick(300, p(1000, 500), [toolbar(2000, 100)]);
+        assert!(approx(t, (2056.0, 140.0)), "follow_focus is off: {t:?}");
+        let t = rig.tick(300, p(1000, 500), [toolbar(2200, 100)]);
+        assert!(approx(t, (2256.0, 140.0)), "{t:?}");
+        let t = rig.tick(300, p(1000, 500), [toolbar_left()]);
+        assert!(approx(t, (1000.0, 500.0)), "{t:?}");
+        assert_eq!(rig.following(), Following::Pointer);
+    }
+
+    #[test]
+    fn the_toolbar_gives_the_view_back_to_the_caret() {
+        let mut rig = Rig::new();
+        rig.on_far_caret();
+        rig.tick(300, p(1000, 500), [toolbar(2000, 100), lost()]);
+        let t = rig.tick(300, p(1000, 500), [toolbar(2200, 100)]);
+        assert!(approx(t, (2256.0, 140.0)), "{t:?}");
+        let t = rig.tick(300, p(1000, 500), [toolbar_left()]);
+        assert!(approx(t, (1500.0, 500.0)), "{t:?}");
+    }
+
+    #[test]
+    fn a_pointer_that_took_the_view_keeps_it_when_the_toolbar_goes() {
+        let mut rig = Rig::new();
+        rig.on_far_caret();
+        rig.tick(300, p(1000, 500), [toolbar(2000, 100)]);
+        rig.tick(300, p(2050, 150), []);
+        assert_eq!(rig.following(), Following::Pointer);
+        let t = rig.tick(300, p(2050, 150), [toolbar_left()]);
+        assert!(approx(t, (2050.0, 150.0)), "{t:?}");
+        assert_eq!(rig.following(), Following::Pointer);
+    }
+
+    #[test]
+    fn the_next_programs_caret_wins_over_what_was_followed_before() {
+        let mut rig = Rig::new();
+        rig.tick(300, p(1000, 500), [toolbar(2000, 100)]);
+        // Its caret can come before the toolbar has noticed that it is no longer in front.
+        rig.tick(300, p(1000, 500), [caret(1500, 900)]);
+        let t = rig.tick(16, p(1000, 500), [toolbar_left()]);
+        assert!(approx(t, (1500.0, 900.0)), "{t:?}");
+    }
+
+    #[test]
+    fn a_toolbar_control_under_the_pointer_leaves_the_view_on_the_pointer() {
+        let mut rig = Rig::new();
+        let t = rig.tick(300, p(1000, 500), [toolbar(950, 450)]);
+        assert!(approx(t, (1000.0, 500.0)), "{t:?}");
+        let t = rig.tick(300, p(1000, 500), [toolbar_left()]);
+        assert!(approx(t, (1000.0, 500.0)), "{t:?}");
+    }
+
+    #[test]
+    fn a_toolbar_control_waits_for_a_moving_pointer_even_when_the_caret_is_lost() {
+        let mut rig = Rig::new();
+        rig.tick(300, p(1020, 500), [toolbar(2000, 100)]);
+        assert_eq!(rig.following(), Following::Pointer);
+        rig.tick(16, p(1020, 500), [lost()]);
+        let t = rig.tick(400, p(1020, 500), []);
+        assert!(approx(t, (2056.0, 140.0)), "{t:?}");
+    }
+
+    #[test]
+    fn the_toolbar_ends_following_a_word() {
+        let mut rig = Rig::new();
+        rig.tracker.set_follow_reading(true);
+        let word = |left| CoreEvent::ReadingWord {
+            at: Instant::now(),
+            session: 1,
+            rect: Some(ScreenRect { left, top: 900, width: 60, height: 20 }),
+        };
+        rig.tick(300, p(1000, 500), [word(1500)]);
+        let t = rig.tick(300, p(1000, 500), [toolbar(2000, 100), word(1600)]);
+        assert!(approx(t, (2056.0, 140.0)), "{t:?}");
+        // Once it is gone, reading that goes on is followed again.
+        let t = rig.tick(300, p(1000, 500), [toolbar_left(), word(2300)]);
+        assert!(approx(t, (2330.0, 910.0)), "{t:?}");
+    }
+
+    #[test]
+    fn leaving_a_toolbar_that_never_took_the_view_changes_nothing() {
+        let mut rig = Rig::new();
+        rig.on_far_caret();
+        let t = rig.tick(16, p(1000, 500), [toolbar_left()]);
+        assert!(approx(t, (1500.0, 500.0)), "{t:?}");
     }
 
     #[test]
