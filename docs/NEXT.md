@@ -27,7 +27,7 @@ B-019 was built on 2026-12-25 from ADR 0048 and approved the same day (docs/BUGS
 - 15.2: built (ADRs 0073 to 0076)
 - 15.3: built, step/15.3-toolbar-core
 - 15.4: built, step/15.4-toolbar-window (icons: step/15.4a-icons)
-- 15.5: pending
+- 15.5: built, step/15.5-esc-return (hotkey: step/15.5a-return-hotkey; Esc came with 15.4)
 - 15.6: pending
 - 15.7: pending
 - 15.8: pending
