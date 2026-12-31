@@ -1,13 +1,10 @@
 use std::sync::{Arc, Mutex, OnceLock};
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use cv_core::{
-    AppState, ColorFilter, DisplayMode, Edge, Interpolation, PANEL_SIZE_MAX, PANEL_SIZE_MIN,
-    POINTER_OUTLINE_MAX, POINTER_SIZE_MAX, POINTER_SIZE_MIN, SharedState, ZOOM_MAX, ZOOM_MIN,
-};
+use cv_core::{AppState, SharedState};
 use eframe::egui;
 
-use crate::platform::TOGGLE_LABEL;
+use crate::toolbar::{Around, Request, Toolbar, look};
 
 /// Filled with the egui context once the window exists. Threads that change state the panel
 /// shows (the hotkey thread flips `enabled`) call `request_repaint()` on it afterwards.
@@ -65,9 +62,9 @@ pub struct ClearViewApp {
     /// Which keystrokes the hotkey thread forwards (ADR 0020, 0021).
     #[cfg(feature = "tts")]
     key_flags: Arc<KeyFlags>,
-    /// The voice dropdown was open last frame, so opening it reads the voice list again.
-    #[cfg(feature = "tts")]
-    voice_list_open: bool,
+    toolbar: Toolbar,
+    /// How tall the content was when the window was last made to fit it.
+    fitted: Option<f32>,
 }
 
 /// The speech side's handles the panel uses (ADR 0013, 0015, 0020, 0022). Only with `tts`.
@@ -95,6 +92,7 @@ impl ClearViewApp {
         // egui only repaints on input or an explicit request, so the panel does not poll.
         // Anything that changes displayed state from another thread must wake it via `repaint`.
         let _ = repaint.set(cc.egui_ctx.clone());
+        look::install_font(&cc.egui_ctx, crate::platform::ui_font());
         #[cfg(feature = "tts")]
         let SpeechParts { speech, focus, hover, reader, key_flags } = parts;
         Self {
@@ -110,409 +108,150 @@ impl ClearViewApp {
             reader,
             #[cfg(feature = "tts")]
             key_flags,
-            #[cfg(feature = "tts")]
-            voice_list_open: false,
-        }
-    }
-
-    /// The voice dropdown and its note (ADR 0012). Usable only while speech is on, because the
-    /// engines (and so the list) exist only then. A pick is saved in `tts_voice`.
-    #[cfg(feature = "tts")]
-    fn voice_picker(&mut self, ui: &mut egui::Ui, s: &mut AppState) {
-        use cv_core::voice::{SpeechState, voice_label, voice_note};
-
-        let status = self.speech.status();
-        let speaking = status
-            .speaking_with
-            .as_ref()
-            .and_then(|id| status.voices.iter().find(|v| &v.id == id));
-        let current = speaking.map_or_else(|| "Default voice".to_string(), voice_label);
-        let mut open = false;
-        ui.add_enabled_ui(s.tts_enabled && status.state == SpeechState::On, |ui| {
-            let shown = egui::ComboBox::from_id_salt("tts_voice")
-                .selected_text(current)
-                .width(220.0)
-                .show_ui(ui, |ui| {
-                    for voice in &status.voices {
-                        let picked = speaking.is_some_and(|v| v.id == voice.id);
-                        if ui.selectable_label(picked, voice_label(voice)).clicked() {
-                            s.tts_voice = Some(voice.id.clone());
-                        }
-                    }
-                });
-            open = shown.inner.is_some();
-        });
-        // Rising edge only: the list is read when it is opened, not polled.
-        if open && !self.voice_list_open {
-            self.speech.refresh_voices();
-        }
-        self.voice_list_open = open;
-        // With speech switched off the thread publishes Off, whose note says to turn it on.
-        if let Some(note) = voice_note(&status) {
-            ui.colored_label(egui::Color32::GRAY, note);
+            toolbar: Toolbar::default(),
+            fitted: None,
         }
     }
 }
 
 impl eframe::App for ClearViewApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
-        egui::CentralPanel::default().show(ui, |ui| {
-            // The panel is taller than a small window once everything is shown (docked, smooth
-            // edges, pointer settings), so it scrolls instead of cutting controls off.
-            egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-                ui.heading("clear-view");
-                ui.separator();
+        look::apply(ui.ctx(), look::for_theme(ui.ctx().system_theme()));
 
-                // Draw against a local copy so no lock is held while egui runs. Only fields the
-                // panel changed are written back, so a hotkey toggle of `enabled` is never overwritten.
-                let mut s = self.state.read().clone();
-                let before = s.clone();
+        // Draw against a local copy so no lock is held while egui runs. Only fields the toolbar
+        // changed are written back, so a hotkey toggle of `enabled` is never overwritten.
+        let mut s = self.state.read().clone();
+        let before = s.clone();
+        // Set once at startup by the hotkey thread; a lock failure just hides the lines.
+        let failures = self.hotkey_failures.lock().map(|f| f.clone()).unwrap_or_default();
+        #[cfg(feature = "tts")]
+        let speech = self.speech.status();
+        #[cfg(not(feature = "tts"))]
+        let speech = cv_core::SpeechStatus::default();
+        let around = Around { failures: &failures, speech: &speech };
 
-                // Enable / disable toggle
-                ui.horizontal(|ui| {
-                    ui.label("Magnifier");
-                    let label = if s.enabled { "On" } else { "Off" };
-                    if ui.button(label).clicked() {
-                        s.enabled = !s.enabled;
-                    }
-                    ui.label(format!("  ({TOGGLE_LABEL} to toggle)"));
-                });
-
-                // Set once at startup by the hotkey thread; a lock failure just hides the lines.
-                if let Ok(failures) = self.hotkey_failures.lock() {
-                    for line in failures.iter() {
-                        ui.colored_label(egui::Color32::LIGHT_RED, format!("Hotkey {line}"));
-                    }
-                }
-
-                ui.add_space(8.0);
-
-                // Zoom slider
-                ui.add(
-                    egui::Slider::new(&mut s.zoom, ZOOM_MIN..=ZOOM_MAX)
-                        .step_by(0.1)
-                        .text("Zoom"),
-                );
-
-                ui.add_space(4.0);
-
-                // Smooth follow speed
-                ui.add(
-                    egui::Slider::new(&mut s.smooth_speed, 0.01..=1.0)
-                        .step_by(0.01)
-                        .text("Follow speed"),
-                );
-
-                ui.add_space(8.0);
-
-                // Display mode
-                ui.label("Display mode");
-                ui.horizontal_wrapped(|ui| {
-                    ui.radio_value(&mut s.display_mode, DisplayMode::Fullscreen,        "Fullscreen");
-                    ui.radio_value(&mut s.display_mode, DisplayMode::Docked(Edge::Top),    "Top");
-                    ui.radio_value(&mut s.display_mode, DisplayMode::Docked(Edge::Bottom), "Bottom");
-                    ui.radio_value(&mut s.display_mode, DisplayMode::Docked(Edge::Left),   "Left");
-                    ui.radio_value(&mut s.display_mode, DisplayMode::Docked(Edge::Right),  "Right");
-                });
-
-                // Panel size — only shown when docked
-                if s.display_mode != DisplayMode::Fullscreen {
-                    ui.add_space(4.0);
-                    ui.add(
-                        egui::Slider::new(&mut s.panel_size, PANEL_SIZE_MIN..=PANEL_SIZE_MAX)
-                            .text("Panel size (%)"),
-                    );
-                    // Off: the panel stays on the primary monitor (roadmap 5.2).
-                    ui.checkbox(
-                        &mut s.panel_follows_monitor,
-                        "Move the panel to the monitor being magnified",
-                    );
-                }
-
-                ui.add_space(8.0);
-
-                // Colour filter
-                ui.label("Colour filter");
-                ui.horizontal_wrapped(|ui| {
-                    ui.radio_value(&mut s.color_filter, ColorFilter::None,              "None");
-                    ui.radio_value(&mut s.color_filter, ColorFilter::Inverted,          "Inverted");
-                    ui.radio_value(&mut s.color_filter, ColorFilter::Greyscale,         "Greyscale");
-                    ui.radio_value(&mut s.color_filter, ColorFilter::GreyscaleInverted, "Grey+Inv");
-                });
-
-                ui.add_space(8.0);
-
-                // Interpolation selector
-                ui.label("Interpolation");
-                ui.horizontal_wrapped(|ui| {
-                    ui.radio_value(&mut s.interpolation, Interpolation::Bilinear,  "Bilinear");
-                    ui.radio_value(&mut s.interpolation, Interpolation::Bicubic,   "Bicubic");
-                    ui.radio_value(&mut s.interpolation, Interpolation::Sharp,     "Sharp");
-                    ui.radio_value(&mut s.interpolation, Interpolation::CleanEdge, "Smooth edges");
-                });
-
-                // cleanEdge similarity threshold — only shown for that mode
-                if s.interpolation == Interpolation::CleanEdge {
-                    ui.add_space(4.0);
-                    ui.add(
-                        egui::Slider::new(&mut s.edge_threshold, 0.0..=1.0)
-                            .step_by(0.01)
-                            .text("Edge threshold"),
-                    );
-                }
-
-                // Sharpening (ADR 0058) works on the Bilinear and Bicubic picture only. The saved
-                // values are kept while it is greyed out.
-                ui.add_space(4.0);
-                ui.add_enabled_ui(s.interpolation.can_sharpen(), |ui| {
-                    ui.checkbox(&mut s.sharpen_text, "Sharpen text edges");
-                    ui.add_enabled_ui(s.sharpen_text, |ui| {
-                        ui.add(
-                            egui::Slider::new(&mut s.sharpen_strength, 0.0..=1.0)
-                                .step_by(0.05)
-                                .text("Strength"),
-                        );
-                    });
-                });
-                // Works in every interpolation mode, so it is never greyed out (ADR 0059).
-                ui.checkbox(&mut s.remove_fringes, "Remove colour fringes from text");
-                // Off by default (ADR 0061). Which programs: cv-core's `screen_text::is_asked`.
-                ui.checkbox(&mut s.redraw_text, "Redraw text from its font (Brave, Chrome, Edge)")
-                    .on_hover_text(
-                        "From 2x zoom, text in these browsers is drawn again at the zoomed size, so it stays sharp. \
-                         Text that does not match the picture stays as it is.",
-                    );
-
-                ui.add_space(8.0);
-
-                // Pointer in the magnified view (ADR 0010). Off: the circle, which has no settings.
-                ui.label("Pointer");
-                ui.checkbox(&mut s.pointer_shape, "Draw the real pointer shape (off: circle)");
-                ui.add_enabled_ui(s.pointer_shape, |ui| {
-                    ui.add(
-                        egui::Slider::new(&mut s.pointer_size, POINTER_SIZE_MIN..=POINTER_SIZE_MAX)
-                            .step_by(0.5)
-                            .text("Pointer size"),
-                    );
-                    ui.add(
-                        egui::Slider::new(&mut s.pointer_outline, 0.0..=POINTER_OUTLINE_MAX)
-                            .step_by(0.5)
-                            .text("Outline width (px)"),
-                    );
-                    ui.horizontal(|ui| {
-                        ui.color_edit_button_srgb(&mut s.pointer_fill);
-                        ui.label("Fill colour");
-                    });
-                    ui.horizontal(|ui| {
-                        ui.color_edit_button_srgb(&mut s.pointer_outline_colour);
-                        ui.label("Outline colour");
-                    });
-                });
-
-                // Keyboard focus is read by the focus thread, which is built with `tts`.
-                #[cfg(feature = "tts")]
-                {
-                    ui.add_space(8.0);
-                    ui.separator();
-                    ui.heading("Keyboard focus");
-                    ui.add_space(4.0);
-                    ui.checkbox(&mut s.follow_focus, "Follow keyboard focus")
-                        .on_hover_text("When focus moves to a control (Tab, arrows, menus), the view goes to it.");
-                }
-
-                #[cfg(feature = "tts")]
-                {
-                    ui.add_space(8.0);
-                    ui.separator();
-                    ui.heading("Speech");
-                    ui.add_space(4.0);
-
-                    ui.horizontal(|ui| {
-                        ui.label("Speech");
-                        let label = if s.tts_enabled { "On" } else { "Off" };
-                        if ui.button(label).clicked() {
-                            s.tts_enabled = !s.tts_enabled;
-                        }
-                    });
-
-                    ui.add_space(4.0);
-                    self.voice_picker(ui, &mut s);
-
-                    ui.add_space(4.0);
-
-                    ui.add_enabled(
-                        s.tts_enabled,
-                        egui::Slider::new(&mut s.tts_volume, 0..=100).text("Volume"),
-                    );
-                    ui.add_enabled(
-                        s.tts_enabled,
-                        egui::Slider::new(&mut s.tts_rate_neutral, 0..=100).text("Rate"),
-                    );
-                    ui.add_enabled_ui(s.tts_enabled, |ui| {
-                        ui.horizontal(|ui| {
-                            ui.label("Detail");
-                            egui::ComboBox::from_id_salt("tts_verbosity")
-                                .selected_text(s.tts_verbosity.label())
-                                .show_ui(ui, |ui| {
-                                    for level in cv_core::Verbosity::ALL {
-                                        ui.selectable_value(&mut s.tts_verbosity, level, level.label());
-                                    }
-                                });
-                        });
-                        // Typing echo (ADR 0020). Ctrl+Alt+Shift+K cycles it too (roadmap 10.3).
-                        ui.horizontal(|ui| {
-                            ui.label("Typing echo");
-                            egui::ComboBox::from_id_salt("tts_typing_echo")
-                                .selected_text(s.tts_typing_echo.label())
-                                .show_ui(ui, |ui| {
-                                    for mode in cv_core::TypingEchoMode::ALL {
-                                        ui.selectable_value(&mut s.tts_typing_echo, mode, mode.label());
-                                    }
-                                })
-                                .response
-                                .on_hover_text("Ctrl+Alt+Shift+K cycles it: off, characters, words, both.");
-                        });
-                        // Caret speech (ADR 0021).
-                        ui.checkbox(&mut s.tts_caret_echo, "Speak caret moves").on_hover_text(
-                            "Arrows, Home, End, Page Up and Page Down say the character, word or line at the caret \
-                             in a text box. Not in windows run as administrator.",
-                        );
-                        // Mouse echo (ADR 0022). Ctrl+Alt+Shift+M cycles it too.
-                        ui.horizontal(|ui| {
-                            ui.label("Mouse echo");
-                            egui::ComboBox::from_id_salt("tts_mouse_echo")
-                                .selected_text(s.tts_mouse_echo.label())
-                                .show_ui(ui, |ui| {
-                                    for mode in cv_core::MouseEchoMode::ALL {
-                                        ui.selectable_value(&mut s.tts_mouse_echo, mode, mode.label());
-                                    }
-                                })
-                                .response
-                                .on_hover_text(
-                                    "Says the word, line or item under the pointer when it rests. \
-                                     Ctrl+Alt+Shift+M cycles it: off, word, line.",
-                                );
-                        });
-                        ui.add_enabled(
-                            s.tts_mouse_echo != cv_core::MouseEchoMode::Off,
-                            egui::Slider::new(
-                                &mut s.tts_mouse_echo_delay_ms,
-                                cv_core::MOUSE_ECHO_DELAY_MIN..=cv_core::MOUSE_ECHO_DELAY_MAX,
-                            )
-                            .text("Hover delay")
-                            .suffix(" ms"),
-                        )
-                        .on_hover_text("How long the pointer rests before mouse echo speaks.");
-                        // What the step keys move by (ADR 0029). Ctrl+Alt+Shift+U cycles it too.
-                        ui.horizontal(|ui| {
-                            ui.label("Reading step");
-                            egui::ComboBox::from_id_salt("tts_read_unit")
-                                .selected_text(s.tts_read_unit.label())
-                                .show_ui(ui, |ui| {
-                                    for unit in cv_core::ReadUnit::ALL {
-                                        ui.selectable_value(&mut s.tts_read_unit, unit, unit.label());
-                                    }
-                                })
-                                .response
-                                .on_hover_text(
-                                    "What Ctrl+Alt+Shift+Right and Left move by in a document. \
-                                     Ctrl+Alt+Shift+U cycles it: word, line, sentence, paragraph.",
-                                );
-                        });
-                        // The view follows the voice while a document is read (ADR 0030, 0032).
-                        ui.checkbox(&mut s.tts_read_follow, "Follow the word being read")
-                            .on_hover_text(
-                                "While a document is read aloud, the view moves with the voice, and the \
-                                 document scrolls to the word when it is out of view. The document also \
-                                 scrolls while the word is highlighted: to stop that, turn both off.",
-                            );
-                        // The mark on that word (ADR 0030).
-                        ui.horizontal(|ui| {
-                            ui.label("Highlight the word being read");
-                            egui::ComboBox::from_id_salt("tts_read_highlight")
-                                .selected_text(s.tts_read_highlight.label())
-                                .show_ui(ui, |ui| {
-                                    for style in cv_core::HighlightStyle::ALL {
-                                        ui.selectable_value(&mut s.tts_read_highlight, style, style.label());
-                                    }
-                                })
-                                .response
-                                .on_hover_text("Marks the word in the magnified view while a document is read aloud.");
-                        });
-                        ui.add_enabled_ui(s.tts_read_highlight != cv_core::HighlightStyle::Off, |ui| {
-                            ui.horizontal(|ui| {
-                                ui.color_edit_button_srgb(&mut s.tts_read_highlight_colour);
-                                ui.label("Highlight colour");
-                            });
-                        });
-                        ui.add_enabled(
-                            s.tts_read_highlight.has_thickness(),
-                            egui::Slider::new(
-                                &mut s.tts_read_highlight_thickness,
-                                cv_core::HIGHLIGHT_THICKNESS_MIN..=cv_core::HIGHLIGHT_THICKNESS_MAX,
-                            )
-                            .text("Highlight thickness (px)"),
-                        );
-                    });
-
-                    ui.add_space(4.0);
-                    ui.horizontal(|ui| {
-                        ui.add_enabled_ui(s.tts_enabled, |ui| {
-                            if ui.button("Test voice").clicked() {
-                                self.speech.say(cv_core::Utterance::new(cv_core::Kind::Test, TEST_SENTENCE));
-                            }
-                            if ui.button("Stop").clicked() {
-                                // The reader before speech (ADR 0028).
-                                let now = std::time::Instant::now();
-                                self.reader.command(crate::platform::ReaderCommand::Silence, now);
-                                self.speech.silence();
-                            }
-                        });
-                    });
-                }
-
-                if s != before {
-                    apply_changes(&mut self.state.write(), &before, &s);
-                    // After the lock is released: the thread reads the fields again.
-                    #[cfg(feature = "tts")]
-                    if s.tts_enabled != before.tts_enabled
-                        || s.tts_volume != before.tts_volume
-                        || s.tts_rate_neutral != before.tts_rate_neutral
-                        || s.tts_voice != before.tts_voice
-                    {
-                        self.speech.wake();
-                    }
-                    // The focus thread reads while speech or following focus is on, and runs the typing
-                    // gate while typing echo or caret echo is on.
-                    #[cfg(feature = "tts")]
-                    if s.tts_enabled != before.tts_enabled
-                        || s.follow_focus != before.follow_focus
-                        || s.tts_typing_echo != before.tts_typing_echo
-                        || s.tts_caret_echo != before.tts_caret_echo
-                    {
-                        self.key_flags.update(&self.state.read());
-                        self.focus.wake();
-                    }
-                    // The hover thread polls only while mouse echo is on (ADR 0022). The delay is
-                    // read on every poll, so it needs no wake.
-                    #[cfg(feature = "tts")]
-                    if s.tts_enabled != before.tts_enabled || s.tts_mouse_echo != before.tts_mouse_echo {
-                        self.hover.wake();
-                    }
-                    // Turning speech off ends reading a document (ADR 0028). Turning following off gives
-                    // the view back to the caret (ADR 0033); with the highlight off too, no word is
-                    // looked up.
-                    #[cfg(feature = "tts")]
-                    if s.tts_enabled != before.tts_enabled
-                        || s.tts_read_follow != before.tts_read_follow
-                        || s.tts_read_highlight != before.tts_read_highlight
-                    {
-                        self.reader.wake();
-                    }
-                }
-            });
+        let mut asked = Vec::new();
+        let shown = egui::CentralPanel::default().show(ui, |ui| {
+            // When the window can't be tall enough it scrolls instead of cutting controls off.
+            egui::ScrollArea::vertical()
+                .auto_shrink([false, false])
+                .show(ui, |ui| asked = self.toolbar.show(ui, &mut s, &around))
+                .content_size
+                .y
         });
+        self.fit_window(ui.ctx(), shown.inner);
+
+        self.write_back(&before, &s);
+        for request in asked {
+            self.answer(ui.ctx(), request);
+        }
     }
+}
+
+impl ClearViewApp {
+    /// Makes the window as tall as what it shows, when that changes: a settings area opened or
+    /// closed. Between changes the size is the user's. A window that would go below the screen moves
+    /// up.
+    fn fit_window(&mut self, ctx: &egui::Context, content: f32) {
+        let (width, info, scale) =
+            ctx.input(|i| (i.content_rect().width(), i.viewport().clone(), i.pixels_per_point()));
+        if info.minimized == Some(true) || info.maximized == Some(true) {
+            return;
+        }
+        let margins = ctx.global_style().spacing.window_margin.sum().y.max(16.0) + 2.0;
+        let wanted = content + margins;
+        if self.fitted.is_some_and(|f| (f - wanted).abs() <= 1.0) {
+            return;
+        }
+        self.fitted = Some(wanted);
+        let place = info.outer_rect.zip(info.inner_rect).and_then(|(outer, inner)| {
+            let at = outer.center() * scale;
+            let free = crate::platform::free_area_at(at.x as i32, at.y as i32)?;
+            let min = egui::pos2(free.left as f32, free.top as f32) / scale;
+            let free = egui::Rect::from_min_size(min, egui::vec2(free.width as f32, free.height as f32) / scale);
+            Some(fitted(outer, outer.height() - inner.height(), wanted, free))
+        });
+        // The first frame may not know yet where the window is.
+        let (height, top) = place.unwrap_or((wanted.max(look::MIN_SIZE.y), None));
+        ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(egui::vec2(width, height)));
+        if let Some(top) = top {
+            ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(top));
+        }
+    }
+
+    /// Writes the changed fields back and wakes the threads that read them.
+    fn write_back(&mut self, before: &AppState, s: &AppState) {
+        if s == before {
+            return;
+        }
+        apply_changes(&mut self.state.write(), before, s);
+        // After the lock is released: the thread reads the fields again.
+        #[cfg(feature = "tts")]
+        if s.tts_enabled != before.tts_enabled
+            || s.tts_volume != before.tts_volume
+            || s.tts_rate_neutral != before.tts_rate_neutral
+            || s.tts_voice != before.tts_voice
+        {
+            self.speech.wake();
+        }
+        // The focus thread reads while speech or following focus is on, and runs the typing
+        // gate while typing echo or caret echo is on.
+        #[cfg(feature = "tts")]
+        if s.tts_enabled != before.tts_enabled
+            || s.follow_focus != before.follow_focus
+            || s.tts_typing_echo != before.tts_typing_echo
+            || s.tts_caret_echo != before.tts_caret_echo
+        {
+            self.key_flags.update(&self.state.read());
+            self.focus.wake();
+        }
+        // The hover thread polls only while mouse echo is on (ADR 0022). The delay is
+        // read on every poll, so it needs no wake.
+        #[cfg(feature = "tts")]
+        if s.tts_enabled != before.tts_enabled || s.tts_mouse_echo != before.tts_mouse_echo {
+            self.hover.wake();
+        }
+        // Turning speech off ends reading a document (ADR 0028). Turning following off gives
+        // the view back to the caret (ADR 0033); with the highlight off too, no word is
+        // looked up.
+        #[cfg(feature = "tts")]
+        if s.tts_enabled != before.tts_enabled
+            || s.tts_read_follow != before.tts_read_follow
+            || s.tts_read_highlight != before.tts_read_highlight
+        {
+            self.reader.wake();
+        }
+    }
+
+    /// What the toolbar asked for, besides settings.
+    fn answer(&mut self, ctx: &egui::Context, request: Request) {
+        match request {
+            Request::Minimise => ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true)),
+            Request::Exit => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
+            #[cfg(feature = "tts")]
+            Request::TestVoice => self.speech.say(cv_core::Utterance::new(cv_core::Kind::Test, TEST_SENTENCE)),
+            #[cfg(feature = "tts")]
+            Request::StopSpeech => {
+                // The reader before speech (ADR 0028).
+                self.reader.command(crate::platform::ReaderCommand::Silence, std::time::Instant::now());
+                self.speech.silence();
+            }
+            #[cfg(feature = "tts")]
+            Request::RefreshVoices => self.speech.refresh_voices(),
+            #[cfg(not(feature = "tts"))]
+            Request::TestVoice | Request::StopSpeech | Request::RefreshVoices => {}
+        }
+    }
+}
+
+/// The height inside a window at `outer` that shows `wanted` points of content, and where its corner
+/// has to go if it would not end inside `free`, the part of the screen the taskbar leaves free.
+/// `frame`: the height of its title bar and borders.
+fn fitted(outer: egui::Rect, frame: f32, wanted: f32, free: egui::Rect) -> (f32, Option<egui::Pos2>) {
+    let height = wanted.min(free.height() - frame).max(look::MIN_SIZE.y).round();
+    let over = outer.top() + frame + height - free.bottom();
+    let top = (outer.top() - over).max(free.top());
+    (height, (over > 0.0 && top < outer.top()).then(|| egui::pos2(outer.left(), top)))
 }
 
 /// Copies into `live` every field where `after` differs from `before`; other fields keep
@@ -573,6 +312,23 @@ fn apply_changes(live: &mut AppState, before: &AppState, after: &AppState) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use cv_core::{ColorFilter, DisplayMode, Edge, Interpolation};
+    use egui::{Rect, pos2};
+
+    #[test]
+    fn the_window_grows_downward_and_moves_up_only_when_it_must() {
+        let free = Rect::from_min_max(pos2(0.0, 0.0), pos2(1920.0, 1040.0));
+        let at = |top: f32| Rect::from_min_max(pos2(100.0, top), pos2(1060.0, top + 270.0));
+        assert_eq!(fitted(at(200.0), 30.0, 500.0, free), (500.0, None));
+        assert_eq!(fitted(at(700.0), 30.0, 500.0, free), (500.0, Some(pos2(100.0, 510.0))));
+        // Too tall for the screen: all of it, and the content scrolls.
+        assert_eq!(fitted(at(200.0), 30.0, 3000.0, free), (1010.0, Some(pos2(100.0, 0.0))));
+        // Never smaller than the smallest, and closing an area moves nothing.
+        assert_eq!(fitted(at(200.0), 30.0, 50.0, free), (look::MIN_SIZE.y, None));
+        // A monitor above the first one.
+        let above = free.translate(egui::vec2(0.0, -1080.0));
+        assert_eq!(fitted(at(-300.0), 30.0, 500.0, above), (500.0, Some(pos2(100.0, -570.0))));
+    }
 
     #[test]
     fn changed_field_is_copied() {

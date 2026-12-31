@@ -6,10 +6,10 @@ A screen magnifier. This is an early test version: fullscreen magnification, fol
 
 Double-click `clear-view.exe`. Two windows open:
 
-- the **settings window** ("clear-view settings"), which stays on top
+- the **toolbar** ("Clearview"), which stays on top
 - a black **console window** with text in it. Leave it open. Closing it quits clear-view.
 
-The magnifier always starts **off**. Turn it on with the hotkey below or the On/Off button.
+The magnifier always starts **off**. Turn it on with the hotkey below or the Magnifier button.
 
 ## Hotkeys
 
@@ -33,7 +33,11 @@ Speech is **on** the first time you start clear-view. It says: "Clearview speech
 - Pressing **Ctrl** on its own stops what is being spoken.
 - If you used an earlier test version, speech stays as you left it. If it was never switched on, press Ctrl + Alt + Shift + S once.
 
-## Settings window
+## Toolbar
+
+The Magnifier button and the zoom are on it. **1x** goes to normal size, and back to your last zoom when you press it again. All other settings are in **Menu**, then **All settings**. Tab and Shift+Tab move between the controls, Space or Enter presses one, and Esc closes what is open and then minimises the window.
+
+Under All settings:
 
 - **Zoom** and **Follow speed** sliders
 - **Display mode**: use **Fullscreen**. The docked modes (Top, Bottom, Left, Right) are old and being replaced; in them the mouse cannot reach the taskbar.
@@ -46,7 +50,7 @@ Settings are saved automatically and come back next time.
 
 ## Quitting
 
-Close the settings window. The console window closes with it, and the mouse pointer and taskbar go back to normal.
+Close the toolbar, or choose **Menu**, then **Exit**. The console window closes with it, and the mouse pointer and taskbar go back to normal.
 
 If it ever stops responding: Ctrl + Shift + Esc opens Task Manager; end **clear-view.exe**.
 

@@ -372,16 +372,17 @@ fn main() -> eframe::Result {
     let settings_shutdown = Arc::new(AtomicBool::new(false));
     let settings_handle = settings::spawn_saver(shared.clone(), settings_shutdown.clone());
 
-    // egui settings panel on main thread
+    // The toolbar on the main thread (ADR 0073).
     let state_for_egui = shared.clone();
     #[cfg(feature = "tts")]
     let speech_for_panel = speech.clone();
     let result = eframe::run_native(
-        "clear-view settings",
+        "Clearview",
         eframe::NativeOptions {
             viewport: egui::ViewportBuilder::default()
-                .with_inner_size([340.0, 560.0])
-                .with_min_inner_size([300.0, 240.0])
+                // Its height follows what it shows (`ClearViewApp::fit_window`).
+                .with_inner_size([toolbar::look::WIDTH, 240.0])
+                .with_min_inner_size(toolbar::look::MIN_SIZE)
                 .with_always_on_top(),
             ..Default::default()
         },
