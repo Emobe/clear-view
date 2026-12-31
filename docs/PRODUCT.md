@@ -79,6 +79,22 @@ v1 is done when the tester uses Clearview instead of ZoomText for a full week of
 
 - **M7 Redrawn text**: the steps in "Redrawn text (M7)". Done when the tester has used it for a week and decided whether it is on by default.
 
+- **M8 Toolbar**: the toolbar with the Magnifier tab. Done when you have used it for a few days.
+- **M9 Reader tab**: every setting is on the toolbar and the old panel is gone.
+- **M10 Toolbar spoken and checked**: Clearview speaks its own toolbar, and it is checked in Narrator and NVDA. Done when the tester has used it for a week.
+
+## Toolbar (M8 to M10)
+
+A toolbar replaces the settings panel. It is laid out like ZoomText's, without copying its icons, branding or artwork. It is built before the tester's week (your decision, 2026-12-31). The numbered plan is Phases 15, 17 and 18 in docs/ROADMAP.md.
+
+- A Menu button on the left, then tabs: Magnifier, Reader, Tools.
+- Split buttons: a click toggles, the arrow opens the settings.
+- Big icons with text labels, readable with low vision, and a high contrast option.
+- Everything can be done by keyboard, and every control has a name, a role and a state for screen readers.
+- Esc minimises it, and a hotkey brings it back.
+- Only features that work have a control: no dead buttons, and an empty tab is hidden.
+- No setting that works today is lost.
+
 ## Redrawn text (M7)
 
 Text is drawn again from its own font at the zoomed size, instead of enlarging its pixels. The numbered plan is Phase 14 in docs/ROADMAP.md.
@@ -134,7 +150,6 @@ Speech is no longer here: it is "Speech (v1.1)" above.
 2. Lens and other window types if testers ask for them.
 3. Linux: X11, then Wayland.
 4. Scripting: per-app scripts in the spirit of JAWS. Likely a separate project; the core's event API should not rule it out.
-5. A remake of the settings UI (ROADMAP Phase 15, not planned yet).
 
 ## Open questions
 
