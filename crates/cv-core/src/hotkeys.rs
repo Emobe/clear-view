@@ -59,7 +59,7 @@ const fn letter(c: char) -> Chord {
 
 // The Win key is avoided: the shell owns those combinations (Win+= is Windows Magnifier).
 // Silence is not here: it is a lone Ctrl, not a chord (`SilenceKey`).
-pub const DEFAULT_BINDINGS: [Binding; 13] = [
+pub const DEFAULT_BINDINGS: [Binding; 14] = [
     Binding { chord: letter('Z'), action: Action::Toggle, label: "Ctrl+Alt+Shift+Z", speech: false },
     Binding {
         chord: Chord { key: Key::Up },
@@ -73,6 +73,8 @@ pub const DEFAULT_BINDINGS: [Binding; 13] = [
         label: "Ctrl+Alt+Shift+Down",
         speech: false,
     },
+    // Bring the toolbar back (roadmap 15.5, ADR 0074). Not a speech key: it works with speech off.
+    Binding { chord: letter('C'), action: Action::ShowToolbar, label: "Ctrl+Alt+Shift+C", speech: false },
     Binding { chord: letter('S'), action: Action::ToggleSpeech, label: "Ctrl+Alt+Shift+S", speech: true },
     // The reading commands (roadmap 9.8a). The chords are ADR 0014's table: T for the title, F for
     // the focused item. W (read the active window, roadmap 9.8b2) goes to the focus thread, which
@@ -229,7 +231,7 @@ mod tests {
     }
 
     #[test]
-    fn magnifier_bindings_are_unchanged() {
+    fn the_magnifier_bindings_are_these() {
         let magnifier: Vec<_> = DEFAULT_BINDINGS.iter().filter(|b| !b.speech).map(|b| (b.label, b.action)).collect();
         assert_eq!(
             magnifier,
@@ -237,6 +239,7 @@ mod tests {
                 ("Ctrl+Alt+Shift+Z", Action::Toggle),
                 ("Ctrl+Alt+Shift+Up", Action::ZoomIn),
                 ("Ctrl+Alt+Shift+Down", Action::ZoomOut),
+                ("Ctrl+Alt+Shift+C", Action::ShowToolbar),
             ]
         );
     }
@@ -331,6 +334,7 @@ mod tests {
             Action::Toggle,
             Action::ZoomIn,
             Action::ZoomOut,
+            Action::ShowToolbar,
             Action::Silence,
             Action::ToggleSpeech,
             Action::ReadWindow,

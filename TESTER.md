@@ -20,6 +20,7 @@ Hold **Ctrl + Alt + Shift** and press:
 | **Z** | Magnifier on / off |
 | **Up arrow** | Zoom in |
 | **Down arrow** | Zoom out |
+| **C** | Bring the toolbar back to the front, also when it is minimised |
 
 Zoom goes from 1x to 20x. Below 4x each press changes it by 0.5, from 4x up by 1.
 
@@ -35,7 +36,7 @@ Speech is **on** the first time you start clear-view. It says: "Clearview speech
 
 ## Toolbar
 
-The Magnifier button and the zoom are on it. **1x** goes to normal size, and back to your last zoom when you press it again. All other settings are in **Menu**, then **All settings**. Tab and Shift+Tab move between the controls, Space or Enter presses one, and Esc closes what is open and then minimises the window.
+The Magnifier button and the zoom are on it. **1x** goes to normal size, and back to your last zoom when you press it again. All other settings are in **Menu**, then **All settings**. Tab and Shift+Tab move between the controls, Space or Enter presses one, and Esc closes what is open and then minimises the window. Ctrl + Alt + Shift + C brings it back.
 
 Under All settings:
 

@@ -2,7 +2,8 @@
 //! startup system log, the overlay window (its thread and loop, fullscreen and docked
 //! placement, cursor hiding, clean exit), the caret thread (ADR 0008), the focus thread
 //! (ADR 0015), the hover thread (mouse echo, ADR 0022), the reader thread (reading a document,
-//! ADR 0028) and the text thread (redrawn text, ADR 0061 to 0069).
+//! ADR 0028), the text thread (redrawn text, ADR 0061 to 0069) and bringing the panel window to the
+//! front (ADR 0074).
 //! Empty on other targets, so a `--workspace` build elsewhere still resolves.
 #![cfg(windows)]
 
@@ -16,6 +17,7 @@ mod hotkey;
 mod hover;
 mod keys;
 mod overlay;
+mod panel;
 mod perf;
 mod pointer;
 mod pointer_shape;
@@ -33,6 +35,7 @@ pub use hotkey::{TOGGLE_LABEL, spawn_hotkey_thread};
 pub use hover::{HoverHandle, HoverWaker, spawn_hover_source};
 pub use keys::WantedKeys;
 pub use overlay::{OverlayHandle, spawn_overlay};
+pub use panel::{PanelWindow, bring_to_front};
 pub use reading::{ReaderCommand, ReaderHandle, ReaderWaker, spawn_reader};
 pub use sysinfo::log_system_info;
 pub use text::{TextHandle, spawn_text_source};
