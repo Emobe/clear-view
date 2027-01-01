@@ -31,7 +31,7 @@ B-019 was built on 2026-12-25 from ADR 0048 and approved the same day (docs/BUGS
 - 15.6: built, step/15.6-view-follows
 - 15.7: built, step/15.7-window-button
 - 15.8: built, step/15.8-colour-pointer-focus
-- 15.9: pending
+- 15.9: built, step/15.9-size-contrast
 - 15.10 (you): use it for a few days. M8 is done when this passes. 17 and 18 do not wait for it.
 
 ## Toolbar plan (2026-12-31)
