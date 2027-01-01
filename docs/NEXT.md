@@ -23,7 +23,7 @@ B-019 was built on 2026-12-25 from ADR 0048 and approved the same day (docs/BUGS
 
 ## Milestone 18
 
-- 18.1: pending
+- 18.1: built, step/18.1-toolbar-speech
 - 18.2: pending
 - 18.3 (you): the tester's week with the toolbar, together with 6.8. M10 is done when this passes.
 
