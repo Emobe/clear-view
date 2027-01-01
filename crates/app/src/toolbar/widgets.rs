@@ -312,6 +312,16 @@ fn choices_with<T: PartialEq + Copy>(ui: &mut Ui, name: &str, value: &mut T, all
     .inner
 }
 
+/// For a control with the focus that takes the arrow keys itself: egui does not move the focus with them in
+/// this frame. Its own filter for that works only from the second frame with the focus on, which is too
+/// late when a key is held down.
+pub fn keep_arrows(ctx: &egui::Context) {
+    let arrows = [Key::ArrowUp, Key::ArrowDown, Key::ArrowLeft, Key::ArrowRight];
+    if ctx.input(|i| arrows.iter().any(|key| i.key_pressed(*key))) {
+        ctx.memory_mut(|m| m.move_focus(egui::FocusDirection::None));
+    }
+}
+
 /// What the arrow keys do in a group of choices.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Arrows {
@@ -346,6 +356,7 @@ fn pick_with<T: PartialEq + Copy>(ui: &mut Ui, value: &mut T, all: &[(T, &str, O
         }
     }
     if ui.memory(|m| m.has_focus(id(stop))) {
+        keep_arrows(ui.ctx());
         let steps = ui.input_mut(|i| {
             let mut count = |key| i.count_and_consume_key(Modifiers::NONE, key) as isize;
             count(Key::ArrowRight) + count(Key::ArrowDown) - count(Key::ArrowLeft) - count(Key::ArrowUp)
@@ -429,6 +440,7 @@ pub fn lines(ui: &mut Ui, name: &str, all: &[Line]) {
         let id = |at: usize| group.with(all[at].keys);
         let mut stop = 0;
         if let Some(at) = (0..all.len()).find(|at| ui.memory(|m| m.has_focus(id(*at)))) {
+            keep_arrows(ui.ctx());
             let last = all.len() - 1;
             stop = ui.input_mut(|i| {
                 let mut count = |key| i.count_and_consume_key(Modifiers::NONE, key);
@@ -561,8 +573,12 @@ fn slider_with_bar<N: emath::Numeric>(ui: &mut Ui, value: &mut N, range: RangeIn
             *value = held(emath::round_to_decimals(round, decimals(number)));
         }
         let steps = steps(ui, id, number);
+        let mut asked = value.to_f64() + steps;
         if steps != 0.0 {
-            *value = held(value.to_f64() + steps);
+            *value = held(asked);
+            if (from..=to).contains(&asked) {
+                asked = value.to_f64();
+            }
         }
         paint_bar(ui, rail, &r, emath::lerp(track, emath::remap_clamp(value.to_f64(), from..=to, 0.0..=1.0) as f32));
 
@@ -579,8 +595,10 @@ fn slider_with_bar<N: emath::Numeric>(ui: &mut Ui, value: &mut N, range: RangeIn
         }
         let before = *value;
         let r = ui.add(
-            egui::DragValue::new(value)
-                .range(range)
+            // At the end of the range it is given more than that, and holds it there. A number that stays the
+            // same would leave what was typed before the step in the box, to count later.
+            egui::DragValue::new(&mut asked)
+                .range(from..=to)
                 // For a drag with the mouse only.
                 .speed(0.1_f64.powi(decimals(number) as i32))
                 .max_decimals(decimals(number))
@@ -589,9 +607,7 @@ fn slider_with_bar<N: emath::Numeric>(ui: &mut Ui, value: &mut N, range: RangeIn
                 .update_while_editing(false),
         );
         // The box takes its own text when the focus leaves, which may show less than what is saved.
-        if as_text(before.to_f64()) == as_text(value.to_f64()) {
-            *value = before;
-        }
+        *value = if as_text(before.to_f64()) == as_text(asked) { before } else { held(asked) };
         ui.ctx().accesskit_node_builder(r.id, |n| {
             n.set_label(number.name);
             n.set_numeric_value(tidy(value.to_f64()));
@@ -604,10 +620,19 @@ fn slider_with_bar<N: emath::Numeric>(ui: &mut Ui, value: &mut N, range: RangeIn
     });
 }
 
+/// Whether `id` is a number box in which Page Up and Page Down take a step.
+pub fn takes_pages(ctx: &egui::Context, id: Id) -> bool {
+    ctx.data(|d| d.get_temp(id.with("pages"))).unwrap_or(false)
+}
+
 /// What the keys and a screen reader add to the number in the box `id`. egui's box would round it, so
 /// they are taken before it sees them.
 fn steps(ui: &Ui, id: Id, number: &Number) -> f64 {
+    ui.data_mut(|d| d.insert_temp(id.with("pages"), true));
     let focused = ui.memory(|m| m.has_focus(id));
+    if focused {
+        keep_arrows(ui.ctx());
+    }
     let (small, large) = ui.input_mut(|i| {
         use accesskit::Action::{Decrement, Increment};
         let asked = |action| i.num_accesskit_action_requests(id, action) as f64;

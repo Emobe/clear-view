@@ -145,7 +145,7 @@ fn role_and_name(h: &Harness<Rig>) -> (Role, String) {
 /// What one way round found.
 #[derive(Default)]
 pub struct Walk {
-    /// The controls that were reached, as "Role name".
+    /// The controls that were reached: see [`named`].
     pub reached: BTreeSet<String>,
     /// What the view did not show.
     pub cut: Vec<String>,
@@ -153,8 +153,8 @@ pub struct Walk {
 
 impl Walk {
     fn look(&mut self, h: &Harness<Rig>) -> Id {
-        let (role, name) = role_and_name(h);
-        if self.reached.insert(format!("{role:?} {name}")) {
+        let node = h.root().children_recursive().find(|n| n.is_focused()).expect("a control with the focus");
+        if self.reached.insert(named(&node)) {
             self.cut.extend(not_in_view(h));
         }
         h.state().bar.focused(&h.ctx).expect("a control with the focus").0
@@ -298,13 +298,24 @@ fn the_words_of_every_control_are_in_view_at_14x() {
     assert!(cut.is_empty(), "{} are cut off:\n{}", cut.len(), cut.join("\n"));
 }
 
-/// Every control and every line of a list, greyed ones too, as "Role name".
+/// "Role name in group": two colours have choices of the same names.
+fn named(node: &egui_kittest::Node) -> String {
+    let node = node.accesskit_node();
+    let mut group = node.parent();
+    while let Some(around) = group.filter(|g| g.label().is_none_or(|l| l.is_empty())) {
+        group = around.parent();
+    }
+    let group = group.and_then(|g| g.label()).unwrap_or_default();
+    format!("{:?} {} in {group}", node.role(), node.label().unwrap_or_default())
+}
+
+/// Every control and every line of a list, greyed ones too: see [`named`].
 fn everything(h: &Harness<Rig>) -> Vec<String> {
     let all = h.root().children_recursive().filter(|n| {
         let n = n.accesskit_node();
         !n.is_hidden() && (CONTROLS.contains(&n.role()) || n.role() == Role::ListItem)
     });
-    all.map(|n| format!("{:?} {}", n.accesskit_node().role(), n.accesskit_node().label().unwrap_or_default())).collect()
+    all.map(|n| named(&n)).collect()
 }
 
 /// The hotkeys list: what each does, its keys under it and then what is wrong, all from the same left edge.

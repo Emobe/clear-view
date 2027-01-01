@@ -250,6 +250,81 @@ fn what_is_typed_after_a_step_takes_the_place_of_the_whole_number() {
     assert_eq!((h.state().bar.open, focused(&h).as_str()), (None, "Speech settings, closed"));
 }
 
+/// Also where the number is at the end of its range, and stays what it was.
+#[test]
+fn a_step_that_changes_nothing_drops_what_was_typed() {
+    for (volume, key) in [(100, Key::ArrowUp), (100, Key::PageUp), (0, Key::ArrowDown), (0, Key::PageDown)] {
+        let mut h = opened(AppState { tts_volume: volume, ..start() }, "Speech");
+        go_to(&mut h, "Volume");
+        type_text(&mut h, "9");
+        press(&mut h, key);
+        assert_eq!(shown(&h, "Volume"), volume.to_string(), "{key:?}");
+        press(&mut h, Key::Tab);
+        assert_eq!(h.state().s.tts_volume, volume, "{key:?}: 9 does not count later");
+    }
+    for (zoom, key) in [(20.0, Key::ArrowUp), (1.0, Key::ArrowDown)] {
+        let mut h = opened(AppState { zoom, ..start() }, "Pointer");
+        go_to(&mut h, "Zoom");
+        type_text(&mut h, "9");
+        press(&mut h, key);
+        press(&mut h, Key::Tab);
+        assert_eq!(h.state().s.zoom, zoom, "{key:?}");
+    }
+}
+
+/// The zoom has no large step, so Page Up leaves there what was typed, and Esc drops only that.
+#[test]
+fn page_up_in_the_zoom_takes_nothing() {
+    let mut h = opened(AppState { zoom: 2.0, ..start() }, "Pointer");
+    go_to(&mut h, "Zoom");
+    type_text(&mut h, "12");
+    press(&mut h, Key::PageUp);
+    press(&mut h, Key::Escape);
+    assert_eq!((h.state().s.zoom, shown(&h, "Zoom").as_str()), (2.0, "2x"));
+    assert!(h.state().bar.open.is_some(), "Esc dropped the number and nothing else");
+}
+
+/// Presses `key` in each of the next frames, as when it is held down.
+fn in_a_row(h: &mut Harness<Rig>, key: Key, times: usize) {
+    for _ in 0..times {
+        h.event(Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE });
+    }
+    // One frame for each event.
+    h.run();
+}
+
+/// The arrow keys stay in the group, the list or the box also when one comes in every frame.
+#[test]
+fn a_held_arrow_key_skips_nothing_and_leaves_nothing() {
+    for (times, want) in [(2, "Greyscale"), (3, "Greyscale inverted"), (4, "None")] {
+        let mut h = opened(start(), "Colour");
+        h.get_by_role_and_label(Role::RadioButton, "None").focus();
+        h.run();
+        in_a_row(&mut h, Key::ArrowRight, times);
+        assert_eq!(focused(&h), want, "{times}");
+    }
+    let mut h = opened(start(), "Speech");
+    h.get_by_role_and_label(Role::RadioButton, "Normal").focus();
+    h.run();
+    let volume = h.state().s.tts_volume;
+    in_a_row(&mut h, Key::ArrowDown, 7);
+    assert_eq!((focused(&h).as_str(), h.state().s.tts_volume), ("Full", volume));
+    // The box gets the focus and the keys one after the other.
+    number(&h, "Volume").focus();
+    in_a_row(&mut h, Key::ArrowDown, 3);
+    assert_eq!((focused(&h).as_str(), h.state().s.tts_volume), ("Volume", volume - 15));
+    let mut h = opened(start(), "Speech");
+    h.get_by_label("Menu, closed").focus();
+    h.run();
+    press(&mut h, Key::Enter);
+    enter(&mut h, "Hotkeys");
+    let lines: Vec<String> =
+        h.query_all_by_role(Role::ListItem).map(|n| n.accesskit_node().label().unwrap_or_default()).collect();
+    assert_eq!(focused(&h), lines[0]);
+    in_a_row(&mut h, Key::ArrowDown, 5);
+    assert_eq!(focused(&h), lines[5]);
+}
+
 #[test]
 fn the_bar_is_for_the_mouse_and_gives_the_number_the_focus() {
     let mut h = opened(start(), "Speech");
@@ -364,19 +439,6 @@ fn nothing_moves_when_the_number_gets_the_focus() {
     }
 }
 
-/// The owner's own view: 14x, docked over 75% of a 2560 by 1440 screen.
-const VIEW: Vec2 = vec2(2560.0 / 14.0, 1080.0 / 14.0);
-
-/// Where `Tracker` puts a view to show `part` (ADR 0008): what fits in the middle 60% in the middle, and
-/// else the left and top edge at 20%.
-fn view_on(part: Rect) -> Rect {
-    let to = |start: f32, len: f32, size: f32| {
-        if len <= 0.6 * size { start + len / 2.0 - size / 2.0 } else { start - 0.2 * size }
-    };
-    let at = pos2(to(part.left(), part.width(), VIEW.x), to(part.top(), part.height(), VIEW.y));
-    Rect::from_min_size(at, VIEW)
-}
-
 /// Also in a window where the area scrolls.
 #[test]
 fn the_name_and_the_number_are_in_view_at_14x() {
@@ -392,7 +454,7 @@ fn the_name_and_the_number_are_in_view_at_14x() {
                     press(&mut h, Key::Tab);
                 }
                 let (_, part) = h.state().bar.focused(&h.ctx).unwrap();
-                let view = view_on(part);
+                let view = super::high_zoom::view(&h);
                 let number = number(&h, name).rect();
                 // "Red" stands over "Fill colour, red".
                 let of_the_name = |text: String| name.to_lowercase().ends_with(&text.to_lowercase());

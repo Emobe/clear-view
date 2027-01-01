@@ -159,6 +159,7 @@ impl Toolbar {
                 ui.colored_label(look::palette(&ctx).error, format!("Hotkey {line}"));
             }
             // Also with the speech settings closed: the Speech button says On, and nothing is heard.
+            #[cfg(feature = "tts")]
             if let Some(why) = areas::speech::failure(&frame).filter(|_| self.tab == Tab::Reader) {
                 ui.colored_label(look::palette(&ctx).error, why);
             }
@@ -306,6 +307,7 @@ impl Toolbar {
             // Else egui moves the focus with the arrows as well.
             let filter = egui::EventFilter { horizontal_arrows: true, ..Default::default() };
             ctx.memory_mut(|m| m.set_focus_lock_filter(self.focus, filter));
+            widgets::keep_arrows(ctx);
         }
         let steps = ctx.input_mut(|i| {
             let mut count = |modifiers, key| i.count_and_consume_key(modifiers, key) as isize;
@@ -377,14 +379,16 @@ impl Toolbar {
 
     /// Notes whether a number box holds something typed that does not count yet.
     fn typing(&mut self, ctx: &egui::Context) {
+        // The zoom has no large step.
+        let pages = widgets::takes_pages(ctx, self.focus);
         let (typed, taken) = ctx.input(|i| {
             let typed = i.events.iter().any(|e| {
                 use egui::Event::{Cut, Key as Pressed, Paste, Text};
                 matches!(e, Text(_) | Paste(_) | Cut | Pressed { key: Key::Backspace | Key::Delete, pressed: true, .. })
             });
             // A step in the box takes the place of what was typed there.
-            let taken = [Key::Enter, Key::ArrowUp, Key::ArrowDown, Key::PageUp, Key::PageDown];
-            (typed, taken.iter().any(|key| i.key_pressed(*key)))
+            let taken = [Key::Enter, Key::ArrowUp, Key::ArrowDown].iter().any(|key| i.key_pressed(*key));
+            (typed, taken || pages && (i.key_pressed(Key::PageUp) || i.key_pressed(Key::PageDown)))
         });
         self.typed = !taken && (self.typed || typed && ctx.text_edit_focused());
     }
