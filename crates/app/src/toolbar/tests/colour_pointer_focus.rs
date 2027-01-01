@@ -125,24 +125,26 @@ fn every_pointer_setting_works_by_keyboard() {
 
     let d = AppState::default();
     tab_to(&mut h, "Pointer size");
-    press(&mut h, Key::ArrowRight);
+    press(&mut h, Key::ArrowUp);
     assert_eq!(h.state().s.pointer_size, d.pointer_size + 0.5);
     tab_to(&mut h, "Outline width");
-    press(&mut h, Key::ArrowLeft);
+    press(&mut h, Key::ArrowDown);
     assert_eq!(h.state().s.pointer_outline, d.pointer_outline - 0.5);
 
     // The fill's, from its first setting on.
     tab_to(&mut h, "Blue");
     arrow_to(&mut h, "Yellow");
     assert_eq!(h.state().s.pointer_fill, [255, 255, 0]);
+    arrow_to(&mut h, "Custom colour");
+    assert_eq!(h.state().s.pointer_fill, [0, 255, 0], "it keeps the last one on the way, Green");
     tab_to(&mut h, "Fill colour, blue");
-    press(&mut h, Key::ArrowRight);
-    assert_eq!(h.state().s.pointer_fill, [255, 255, 1]);
+    press(&mut h, Key::ArrowUp);
+    assert_eq!(h.state().s.pointer_fill, [0, 255, 5]);
     tab_to(&mut h, "White");
     arrow_to(&mut h, "Black");
     assert_eq!(h.state().s.pointer_outline_colour, [0, 0, 0]);
-    // The slider, then its box.
-    tab_to(&mut h, "Outline colour, red");
+    press(&mut h, Key::ArrowLeft);
+    assert_eq!(focused(&h), "Custom colour");
     press(&mut h, Key::Tab);
     assert_eq!(focused(&h), "Outline colour, red");
     h.event(egui::Event::Text("200".into()));
@@ -161,44 +163,163 @@ fn every_pointer_setting_works_by_keyboard() {
 fn a_colour_says_whose_it_is_and_what_it_is() {
     let mut h = tall(AppState { pointer_fill: [12, 34, 56], ..AppState::default() });
     click(&mut h, "Pointer settings, closed");
-    for (group, rest) in [("Fill colour", "red"), ("Outline colour", "red")] {
-        assert_eq!(in_group(&h, group, Role::RadioButton).len(), 11);
-        for role in [Role::Slider, Role::SpinButton] {
-            let names = in_group(&h, group, role);
-            assert_eq!(names.len(), 3);
-            assert_eq!(names[0], format!("{group}, {rest}"));
-        }
+    for group in ["Fill colour", "Outline colour"] {
+        let names = in_group(&h, group, Role::RadioButton);
+        assert_eq!((names.len(), names[11].as_str()), (12, "Custom colour"));
     }
-    let chosen = |h: &Harness<Rig>, group: &str| -> Vec<String> {
-        let group = h.get_by_role_and_label(Role::Group, group);
-        let radios = group.children_recursive().filter(|n| n.accesskit_node().toggled() == Some(Toggled::True));
-        radios.map(|n| n.accesskit_node().label().unwrap_or_default()).collect()
-    };
-    assert_eq!((described(&h, "Outline colour").as_deref(), chosen(&h, "Outline colour")), (Some("White"), vec!["White".into()]));
-    assert_eq!((described(&h, "Fill colour").as_deref(), chosen(&h, "Fill colour")), (Some("Custom colour"), vec![]));
-    h.get_by_label("Custom colour");
+    let parts = ["Fill colour, red", "Fill colour, green", "Fill colour, blue"];
+    assert_eq!(in_group(&h, "Fill colour", Role::SpinButton), parts);
+    assert_eq!(in_group(&h, "Outline colour", Role::SpinButton), [""; 0], "it has a name");
+    assert_eq!(colour(&h, "Outline colour"), ("White".into(), vec!["White".into()]));
+    assert_eq!(colour(&h, "Fill colour"), (CUSTOM.into(), vec![CUSTOM.into()]));
     assert_eq!(h.state().s.pointer_fill, [12, 34, 56], "drawing it changes nothing");
 }
 
-/// Else a slider that is being dragged would move away from under the pointer.
+const CUSTOM: &str = "Custom colour";
+
+/// What the group says the colour is, and which of its choices are chosen.
+fn colour(h: &Harness<Rig>, group: &str) -> (String, Vec<String>) {
+    let radios = h.get_by_role_and_label(Role::Group, group);
+    let radios = radios.children_recursive().filter(|n| n.accesskit_node().toggled() == Some(Toggled::True));
+    (described(h, group).unwrap_or_default(), radios.map(|n| n.accesskit_node().label().unwrap_or_default()).collect())
+}
+
+/// Pointer settings open, with the focus on the fill's chosen colour.
+fn on_the_fill(fill: [u8; 3]) -> Harness<'static, Rig> {
+    let mut h = tall(AppState { pointer_fill: fill, ..AppState::default() });
+    tab_to(&mut h, "Pointer settings, closed");
+    press(&mut h, Key::Enter);
+    tab_to(&mut h, "Outline width");
+    press(&mut h, Key::Tab);
+    h
+}
+
+fn parts(h: &Harness<Rig>) -> usize {
+    in_group(h, "Fill colour", Role::SpinButton).len()
+}
+
 #[test]
-fn nothing_moves_when_a_colour_becomes_a_custom_one() {
-    let mut h = tall(AppState::default());
+fn custom_colour_keeps_the_colour_and_brings_its_numbers() {
+    let mut h = on_the_fill([0, 255, 0]);
+    assert_eq!((focused(&h).as_str(), parts(&h)), ("Green", 0));
+    press(&mut h, Key::ArrowRight);
+    assert_eq!((focused(&h).as_str(), parts(&h)), (CUSTOM, 3));
+    assert_eq!(h.state().s.pointer_fill, [0, 255, 0]);
+    assert_eq!(colour(&h, "Fill colour"), (CUSTOM.into(), vec![CUSTOM.into()]));
+    // Back to the one before it, which is picked as ever.
+    press(&mut h, Key::ArrowLeft);
+    assert_eq!((focused(&h).as_str(), parts(&h), h.state().s.pointer_fill), ("Green", 0, [0, 255, 0]));
+    // And on from it, to the first.
+    press(&mut h, Key::ArrowRight);
+    press(&mut h, Key::ArrowRight);
+    assert_eq!((focused(&h).as_str(), parts(&h), h.state().s.pointer_fill), ("Black", 0, [0, 0, 0]));
+}
+
+#[test]
+fn a_colour_without_a_name_is_custom_from_the_start() {
+    let mut h = on_the_fill([12, 34, 56]);
+    assert_eq!((focused(&h).as_str(), parts(&h)), (CUSTOM, 3));
+    press(&mut h, Key::ArrowLeft);
+    assert_eq!((focused(&h).as_str(), parts(&h), h.state().s.pointer_fill), ("Green", 0, [0, 255, 0]));
+}
+
+/// Else the number being set would go away with the focus.
+#[test]
+fn the_numbers_of_a_named_colour_do_not_close_them() {
+    let mut h = on_the_fill([250, 0, 0]);
+    tab_to(&mut h, "Fill colour, red");
+    press(&mut h, Key::ArrowUp);
+    assert_eq!(h.state().s.pointer_fill, [255, 0, 0], "Red");
+    assert_eq!((focused(&h).as_str(), parts(&h)), ("Fill colour, red", 3));
+    assert_eq!(colour(&h, "Fill colour"), (CUSTOM.into(), vec![CUSTOM.into()]));
+    press(&mut h, Key::Tab);
+    assert_eq!(focused(&h), "Fill colour, green");
+    h.key_press_modifiers(Modifiers::SHIFT, Key::Tab);
+    h.key_press_modifiers(Modifiers::SHIFT, Key::Tab);
+    h.run();
+    assert_eq!((focused(&h).as_str(), parts(&h)), (CUSTOM, 3), "nor when the focus leaves them");
+    // That it was custom is not saved: opened again it has its name.
+    press(&mut h, Key::Escape);
+    press(&mut h, Key::Enter);
+    assert_eq!((h.state().bar.open, parts(&h)), (Some(POINTER), 0));
+    assert_eq!(colour(&h, "Fill colour"), ("Red".into(), vec!["Red".into()]));
+}
+
+/// One colour has nothing to do with the other.
+#[test]
+fn custom_is_chosen_for_one_colour_only() {
+    let mut h = on_the_fill([0, 255, 0]);
+    press(&mut h, Key::ArrowRight);
+    assert_eq!((parts(&h), in_group(&h, "Outline colour", Role::SpinButton).len()), (3, 0));
+    assert_eq!(colour(&h, "Outline colour").0, "White");
+}
+
+/// A bar that is being dragged must not move away from under the pointer.
+#[test]
+fn nothing_moves_while_a_custom_colour_is_set() {
+    let mut h = tall(AppState { pointer_fill: [1, 2, 3], ..AppState::default() });
     click(&mut h, "Pointer settings, closed");
-    let places = |h: &Harness<Rig>| h.query_all_by_role(Role::Slider).map(|n| n.rect()).collect::<Vec<_>>();
+    let places = |h: &Harness<Rig>| h.query_all_by_role(Role::SpinButton).map(|n| n.rect()).collect::<Vec<_>>();
     let before = places(&h);
-    h.state_mut().s.pointer_fill = [1, 2, 3];
+    h.state_mut().s.pointer_fill = [255, 255, 0];
     h.run();
     assert_eq!(places(&h), before);
 }
 
+/// In a line where there is room, and one below the other where there is not.
+#[test]
+fn red_green_and_blue_stand_in_line() {
+    for (width, in_a_row) in [(look::WIDTH, true), (look::MIN_SIZE.x, false)] {
+        let mut h = Rig::new(AppState { pointer_fill: [1, 2, 3], ..AppState::default() }).sized(vec2(width, 2000.0));
+        click(&mut h, "Pointer settings, closed");
+        let [red, green, blue] =
+            ["red", "green", "blue"].map(|part| h.get_by_label(&format!("Fill colour, {part}")).rect());
+        if in_a_row {
+            assert_eq!([green.top(), blue.top()], [red.top(); 2]);
+        } else {
+            assert_eq!([green.left(), blue.left()], [red.left(); 2]);
+            assert_eq!(green.top() - red.top(), blue.top() - green.top());
+        }
+    }
+}
+
+/// A named colour chosen with the mouse takes the numbers away, also the one with the focus.
+#[test]
+fn the_focus_does_not_go_with_the_numbers() {
+    let mut h = on_the_fill([12, 34, 56]);
+    tab_to(&mut h, "Fill colour, green");
+    let yellow = h.get_all_by_label("Yellow").next().unwrap().rect().center();
+    for pressed in [true, false] {
+        h.hover_at(yellow);
+        let button = egui::PointerButton::Primary;
+        h.event(egui::Event::PointerButton { pos: yellow, button, pressed, modifiers: Modifiers::NONE });
+        h.run();
+    }
+    assert_eq!((focused(&h).as_str(), parts(&h), h.state().s.pointer_fill), ("Yellow", 0, [255, 255, 0]));
+}
+
+/// ADR 0078: 19 before.
+#[test]
+fn pointer_settings_have_few_stops_for_tab() {
+    for (fill, want) in [([26, 102, 255], 5), ([12, 34, 56], 8)] {
+        let mut h = tall(AppState { pointer_fill: fill, ..AppState::default() });
+        enter(&mut h, "Pointer settings, closed");
+        let mut stops = Vec::new();
+        while focused(&h) != "Menu, open" && focused(&h) != "Menu, closed" {
+            stops.push(focused(&h));
+            press(&mut h, Key::Tab);
+        }
+        assert_eq!(stops.len(), want, "{stops:?}");
+    }
+}
+
 #[test]
 fn the_circle_has_no_settings_and_keeps_them() {
-    let mut h = tall(AppState { pointer_fill: [255, 255, 0], ..AppState::default() });
+    let mut h = tall(AppState { pointer_fill: [255, 255, 1], ..AppState::default() });
     click(&mut h, "Pointer settings, closed");
     click(&mut h, "Circle");
     assert_eq!(changed(&AppState::default(), &h.state().s), ["pointer_fill", "pointer_shape"]);
-    assert!(h.query_all_by_role(Role::Slider).all(|n| n.accesskit_node().is_disabled()));
+    assert!(h.query_all_by_role(Role::SpinButton).filter(|n| n.accesskit_node().label().as_deref() != Some("Zoom")).all(|n| n.accesskit_node().is_disabled()));
     for name in ["Real shape", "Circle"] {
         assert!(!h.get_by_role_and_label(Role::RadioButton, name).accesskit_node().is_disabled());
     }

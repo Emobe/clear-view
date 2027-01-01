@@ -13,7 +13,7 @@ use egui::{
 
 use super::icons::{Colours, Icon};
 use super::look::{self, ARROW_WIDTH, BUTTON, GAP, ICON, LABEL, ROUND, SPLIT_GAP, STATE, TAB};
-pub use colour::colour;
+pub use colour::{colour, forget_custom};
 
 /// What a big button shows and tells a screen reader.
 #[derive(Debug, Clone, PartialEq)]
@@ -478,66 +478,167 @@ pub fn lines(ui: &mut Ui, name: &str, all: &[Line]) {
 /// The side of a colour's square.
 const SWATCH: f32 = 24.0;
 
-/// A slider with its name and a box for typing the number, which counts on Enter or when the focus
-/// leaves.
-pub fn slider<N: emath::Numeric>(ui: &mut Ui, name: &str, value: &mut N, range: RangeInclusive<N>, step: f64, unit: &str) {
-    // In a narrow window the rail gets shorter, else the name behind it would be cut off.
-    let wide = |t: String| ui.painter().layout_no_wrap(t, FontId::proportional(LABEL), Color32::WHITE).size().x;
-    let number = wide(format!("{}{unit}", range.end().to_f64())) + 2.0 * ui.spacing().button_padding.x;
-    let rest = number.max(ui.spacing().interact_size.x) + wide(name.to_owned()) + 2.0 * ui.spacing().item_spacing.x;
-    let width = (ui.available_width() - rest).clamp(100.0, ui.spacing().slider_width);
-    ui.horizontal(|ui| {
-        rail_and_number(ui, name, value, range, step, unit, width);
-        beside(ui, name);
-    });
+/// How a number is set by [`slider`].
+pub struct Number<'a> {
+    /// Its name for a screen reader.
+    pub name: &'a str,
+    /// What stands over the number: the name, or a part of it.
+    pub shown: &'a str,
+    /// What Up and Down, and a screen reader's own "increase" and "decrease", add or take.
+    pub step: f64,
+    /// The same for Page Up and Page Down.
+    pub large: f64,
+    /// Stands after the number, with its space: " ms".
+    pub unit: &'a str,
 }
 
-/// A rail `width` points long and the box with the number, both called `name`.
-fn rail_and_number<N: emath::Numeric>(
-    ui: &mut Ui,
-    name: &str,
-    value: &mut N,
-    range: RangeInclusive<N>,
-    step: f64,
-    unit: &str,
-    width: f32,
-) {
-    ui.spacing_mut().slider_width = width;
-    // egui's rail has no edge, and its empty part is hardly there on the window's colour.
-    let edge = ui.painter().add(egui::Shape::Noop);
-    let rail = ui.add(egui::Slider::new(value, range.clone()).step_by(step).show_value(false));
-    let p = look::palette(ui.ctx());
-    let size = vec2(rail.rect.width(), ui.spacing().slider_rail_height);
-    let line = Stroke::new(1.5, p.line);
-    let around = Rect::from_center_size(rail.rect.center(), size);
-    ui.painter().set(edge, egui::epaint::RectShape::stroke(around, ROUND, line, StrokeKind::Outside));
-    if rail.drag_started() {
-        rail.request_focus();
+impl<'a> Number<'a> {
+    pub fn new(name: &'a str, step: f64, large: f64, unit: &'a str) -> Self {
+        Self { name, shown: name, step, large, unit }
     }
+}
+
+/// From a slider's name to its number. The focus ring around the number fits between them.
+const NAME_GAP: f32 = 5.0;
+/// Lower than other controls: the name and the number fit in the part of the view that shows them, at
+/// 14x in a docked view (ADR 0078).
+const NUMBER_HEIGHT: f32 = 32.0;
+
+/// A number to set (ADR 0078): its name, under it the box with the number, and beside that a bar for the
+/// mouse. The box is the one stop for Tab: type a number, which counts on Enter or when the focus
+/// leaves, or press Up, Down, Page Up and Page Down.
+pub fn slider<N: emath::Numeric>(ui: &mut Ui, value: &mut N, range: RangeInclusive<N>, number: &Number) {
+    let room = ui.available_width() - number_width(ui, &range, number) - ui.spacing().item_spacing.x;
+    let bar = room.clamp(100.0, ui.spacing().slider_width);
+    slider_with_bar(ui, value, range, number, bar);
+}
+
+/// As many as the step has: 0.5 gives one.
+fn decimals(number: &Number) -> usize {
+    (-number.step.log10()).ceil().max(0.0) as usize
+}
+
+/// The box is as wide as the longest number in it, so that the bar beside it stays where it is.
+fn number_width<N: emath::Numeric>(ui: &Ui, range: &RangeInclusive<N>, number: &Number) -> f32 {
+    let longest = format!("{:.*}{}", decimals(number), range.end().to_f64(), number.unit);
+    let text = ui.painter().layout_no_wrap(longest, FontId::proportional(LABEL), Color32::PLACEHOLDER);
+    (text.size().x + 2.0 * ui.spacing().button_padding.x + 4.0).ceil().max(ui.spacing().interact_size.x)
+}
+
+/// A slider with a bar that is `bar` points long.
+fn slider_with_bar<N: emath::Numeric>(ui: &mut Ui, value: &mut N, range: RangeInclusive<N>, number: &Number, bar: f32) {
     let (from, to) = (range.start().to_f64(), range.end().to_f64());
-    // As many as the step has: 0.5 gives one.
-    let decimals = (-step.log10()).ceil().max(0.0) as usize;
-    let number = ui.add(
-        egui::DragValue::new(value)
-            .range(range)
-            .speed(step)
-            .max_decimals(decimals)
-            .suffix(unit)
-            .update_while_editing(false),
-    );
-    // A saved 0.1 is 0.10000000149 in egui's hands, and a screen reader would read all of it.
-    let tidy = |v: f64| (v * 1e4).round() / 1e4;
-    let shown = format!("{:.decimals$}{unit}", value.to_f64());
-    ui.ctx().accesskit_node_builder(rail.id, |n| n.set_value(shown));
-    for r in [rail, number] {
+    let width = number_width(ui, &range, number);
+    // A saved 0.1 is 0.10000000149 in an f64. This takes that away, and nothing that was saved.
+    let tidy = |v: f64| (v * 1e6).round() / 1e6;
+    let held = |v: f64| N::from_f64(tidy(v.clamp(from, to)));
+    ui.vertical(|ui| {
+        let gap = ui.spacing().item_spacing.x;
+        ui.spacing_mut().item_spacing.y = NAME_GAP;
+        beside(ui, number.shown);
+        let over = ui.min_rect();
+        let (_, row) = ui.allocate_space(vec2(width + gap + bar, NUMBER_HEIGHT));
+        let place = Rect::from_min_size(row.min, vec2(width, NUMBER_HEIGHT));
+        let centred = egui::Layout::left_to_right(egui::Align::Center);
+        let mut ui = ui.new_child(egui::UiBuilder::new().max_rect(place).layout(centred));
+        let ui = &mut ui;
+        let id = ui.next_auto_id();
+
+        // The bar comes first, so that the box shows at once what it sets.
+        let rail = Rect::from_min_max(pos2(place.right() + gap, row.top()), row.max);
+        let handle = NUMBER_HEIGHT / 2.5;
+        let track = rail.x_range().shrink(handle);
+        // No stop for Tab, and nothing for a screen reader: the box is both.
+        let r = ui.interact(rail, id.with("bar"), Sense::DRAG);
+        if r.drag_started() {
+            ui.memory_mut(|m| m.request_focus(id));
+        }
+        if let Some(at) = r.interact_pointer_pos() {
+            // The roundest number that is under the pointer.
+            let half = (to - from) / f64::from(track.span()) / 2.0;
+            let exact = emath::remap_clamp(f64::from(at.x), f64::from(track.min)..=f64::from(track.max), from..=to);
+            let round = emath::smart_aim::best_in_range_f64(exact - half, exact + half);
+            *value = held(emath::round_to_decimals(round, decimals(number)));
+        }
+        let steps = steps(ui, id, number);
+        if steps != 0.0 {
+            *value = held(value.to_f64() + steps);
+        }
+        paint_bar(ui, rail, &r, emath::lerp(track, emath::remap_clamp(value.to_f64(), from..=to, 0.0..=1.0) as f32));
+
+        ui.spacing_mut().interact_size = place.size();
+        ui.spacing_mut().button_padding.y = 0.0;
+        let as_text = |v: f64| format!("{}{}", emath::round_to_decimals(v, decimals(number)), number.unit);
+        if steps != 0.0 {
+            // What is typed next takes the place of this number, which may be longer than the last one.
+            let mut edit = egui::TextEdit::load_state(ui.ctx(), id).unwrap_or_default();
+            let end = as_text(value.to_f64()).chars().count();
+            let all = egui::text::CCursorRange::two(egui::text::CCursor::default(), egui::text::CCursor::new(end));
+            edit.cursor.set_char_range(Some(all));
+            edit.store(ui.ctx(), id);
+        }
+        let before = *value;
+        let r = ui.add(
+            egui::DragValue::new(value)
+                .range(range)
+                // For a drag with the mouse only.
+                .speed(0.1_f64.powi(decimals(number) as i32))
+                .max_decimals(decimals(number))
+                .custom_formatter(|v, _| as_text(v))
+                .custom_parser(parse)
+                .update_while_editing(false),
+        );
+        // The box takes its own text when the focus leaves, which may show less than what is saved.
+        if as_text(before.to_f64()) == as_text(value.to_f64()) {
+            *value = before;
+        }
         ui.ctx().accesskit_node_builder(r.id, |n| {
-            n.set_label(name);
+            n.set_label(number.name);
             n.set_numeric_value(tidy(value.to_f64()));
             n.set_min_numeric_value(tidy(from));
             n.set_max_numeric_value(tidy(to));
+            n.set_numeric_value_step(number.step);
         });
+        words(&r, over.union(r.rect));
         first(r);
-    }
+    });
+}
+
+/// What the keys and a screen reader add to the number in the box `id`. egui's box would round it, so
+/// they are taken before it sees them.
+fn steps(ui: &Ui, id: Id, number: &Number) -> f64 {
+    let focused = ui.memory(|m| m.has_focus(id));
+    let (small, large) = ui.input_mut(|i| {
+        use accesskit::Action::{Decrement, Increment};
+        let asked = |action| i.num_accesskit_action_requests(id, action) as f64;
+        let mut small = asked(Increment) - asked(Decrement);
+        i.consume_accesskit_action_requests(id, |r| matches!(r.action, Increment | Decrement));
+        if !focused {
+            return (small, 0.0);
+        }
+        let mut count = |key| i.count_and_consume_key(Modifiers::NONE, key) as f64;
+        small += count(Key::ArrowUp) - count(Key::ArrowDown);
+        (small, count(Key::PageUp) - count(Key::PageDown))
+    });
+    if ui.is_enabled() { small * number.step + large * number.large } else { 0.0 }
+}
+
+/// A slider's bar, filled up to `x`, where its handle is. The empty part is hardly there on the window's
+/// colour, so it has an edge.
+fn paint_bar(ui: &Ui, rect: Rect, r: &Response, x: f32) {
+    let p = look::palette(ui.ctx());
+    let rail = Rect::from_center_size(rect.center(), vec2(rect.width(), ui.spacing().slider_rail_height));
+    ui.painter().rect_filled(rail, ROUND, p.button);
+    ui.painter().rect_filled(rail.with_max_x(x), ROUND, p.on);
+    ui.painter().rect_stroke(rail, ROUND, Stroke::new(1.5, p.line), StrokeKind::Outside);
+    let fill = if r.hovered() || r.dragged() { p.hover } else { p.button };
+    ui.painter().circle(pos2(x, rail.center().y), rect.height() / 2.5, fill, Stroke::new(2.0, p.text));
+}
+
+/// A number as it is shown, with or without its unit, or with a comma.
+fn parse(text: &str) -> Option<f64> {
+    let number = text.trim().trim_end_matches(|c: char| c.is_alphabetic() || c == '%' || c.is_whitespace());
+    number.replace(',', ".").parse().ok().filter(|v: &f64| v.is_finite())
 }
 
 /// A box to tick.

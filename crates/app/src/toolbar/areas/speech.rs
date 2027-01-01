@@ -5,6 +5,7 @@ use cv_core::voice::{SpeechState, VoiceId, voice_list_label, voice_note};
 use egui::{Ui, vec2};
 
 use crate::toolbar::{Frame, Request, look, widgets};
+use crate::toolbar::widgets::Number;
 
 /// The button that shows the other voices, and then their group.
 const MORE: &str = "More voices";
@@ -13,8 +14,9 @@ pub fn show(ui: &mut Ui, frame: &mut Frame) {
     voices(ui, frame);
     ui.add_enabled_ui(frame.s.tts_enabled, |ui| {
         let s = &mut *frame.s;
-        widgets::slider(ui, "Volume", &mut s.tts_volume, 0..=100, 1.0, "");
-        widgets::slider(ui, "Rate", &mut s.tts_rate_neutral, 0..=100, 1.0, "");
+        for (name, value) in [("Volume", &mut s.tts_volume), ("Rate", &mut s.tts_rate_neutral)] {
+            widgets::slider(ui, value, 0..=100, &Number::new(name, 5.0, 20.0, ""));
+        }
         widgets::choices(ui, "Detail", &mut s.tts_verbosity, &Verbosity::ALL.map(|v| (v, v.label())));
         ui.horizontal_wrapped(|ui| {
             for (name, request) in [("Test voice", Request::TestVoice), ("Stop", Request::StopSpeech)] {

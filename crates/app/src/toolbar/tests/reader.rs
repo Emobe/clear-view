@@ -46,7 +46,7 @@ fn every_speech_setting_works_by_keyboard() {
     assert_eq!(h.state().asked, [Request::RefreshVoices]);
     assert_eq!(focused(&h), "Hazel", "the voice that speaks");
     press(&mut h, Key::ArrowRight);
-    for (name, key) in [("Volume", Key::ArrowLeft), ("Rate", Key::ArrowRight), ("Normal", Key::ArrowRight)] {
+    for (name, key) in [("Volume", Key::ArrowDown), ("Rate", Key::ArrowUp), ("Normal", Key::ArrowRight)] {
         while focused(&h) != name {
             press(&mut h, Key::Tab);
         }
@@ -54,8 +54,8 @@ fn every_speech_setting_works_by_keyboard() {
     }
     let want = AppState {
         tts_voice: Some(voices().voices[1].id.clone()),
-        tts_volume: d.tts_volume - 1,
-        tts_rate_neutral: d.tts_rate_neutral + 1,
+        tts_volume: d.tts_volume - 5,
+        tts_rate_neutral: d.tts_rate_neutral + 5,
         tts_verbosity: cv_core::Verbosity::Full,
         ..d
     };
@@ -261,9 +261,9 @@ fn every_echo_setting_works_by_keyboard() {
     press(&mut h, Key::ArrowRight);
     assert_eq!(h.state().s.tts_mouse_echo, Mouse::Line);
     press(&mut h, Key::Tab);
-    press(&mut h, Key::ArrowRight);
+    press(&mut h, Key::ArrowUp);
     let d = AppState::default();
-    assert_eq!(h.state().s.tts_mouse_echo_delay_ms, d.tts_mouse_echo_delay_ms + 1);
+    assert_eq!(h.state().s.tts_mouse_echo_delay_ms, d.tts_mouse_echo_delay_ms + 50);
     // With mouse echo off the delay is greyed.
     press(&mut h, Key::Escape);
     click(&mut h, "Mouse echo");
@@ -317,9 +317,7 @@ fn every_reading_setting_works_by_keyboard() {
     press(&mut h, Key::Tab);
     press(&mut h, Key::ArrowRight);
     press(&mut h, Key::Tab);
-    press(&mut h, Key::ArrowRight);
-    // Past the box with the number.
-    press(&mut h, Key::Tab);
+    press(&mut h, Key::ArrowUp);
     press(&mut h, Key::Tab);
     press(&mut h, Key::ArrowRight);
     let want = AppState {
@@ -340,9 +338,10 @@ fn every_reading_setting_works_by_keyboard() {
 fn what_the_highlight_does_not_use_is_greyed() {
     use cv_core::HighlightStyle::*;
     for (style, thickness, colour) in [(Off, true, true), (Frame, false, false), (Underline, false, false), (Block, true, false)] {
-        let mut h = reader(AppState { tts_read_highlight: style, ..AppState::default() });
+        let custom = [1, 2, 3];
+        let mut h = reader(AppState { tts_read_highlight: style, tts_read_highlight_colour: custom, ..AppState::default() });
         click(&mut h, "Reading settings, closed");
-        let greyed = |name| h.get_by_role_and_label(Role::Slider, name).accesskit_node().is_disabled();
+        let greyed = |name| h.get_by_role_and_label(Role::SpinButton, name).accesskit_node().is_disabled();
         assert_eq!((greyed("Highlight thickness"), greyed("Highlight colour, red")), (thickness, colour), "{style:?}");
     }
 }

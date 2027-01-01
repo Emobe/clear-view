@@ -80,9 +80,6 @@ fn name_beside(h: &Harness<Rig>, name: &str, control: Rect) -> Option<Text> {
 pub fn not_in_view(h: &Harness<Rig>) -> Option<String> {
     let (id, _) = h.state().bar.focused(&h.ctx).expect("a control with the focus");
     let (role, name) = role_and_name(h);
-    if until_19_3(role, &name) {
-        return None;
-    }
     let control = h.ctx.read_response(id).expect("drawn").rect;
     let view = view(h);
     let (mut texts, icon) = drawn(h, control);
@@ -138,12 +135,6 @@ pub fn not_in_view(h: &Harness<Rig>) -> Option<String> {
         })
         .collect();
     (!cut.is_empty()).then(|| format!("{role:?} {name}: {}", cut.join("; ")))
-}
-
-/// EXCEPTIONS UNTIL 19.3, to be removed then, and its one call in `not_in_view`: the sliders and the
-/// number boxes beside them are being rebuilt.
-fn until_19_3(role: Role, name: &str) -> bool {
-    role == Role::Slider || role == Role::SpinButton && name != "Zoom"
 }
 
 fn role_and_name(h: &Harness<Rig>) -> (Role, String) {
