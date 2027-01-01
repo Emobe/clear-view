@@ -1997,6 +1997,25 @@ mod tests {
         assert!(m.utterances(ReadCommand::Item, &off).is_empty());
     }
 
+    /// ADR 0077: it is spoken like another program's control, and the reading keys answer for it.
+    #[test]
+    fn the_toolbars_control_is_said_and_remembered() {
+        let event = |before| CoreEvent::ToolbarControl {
+            at: t0(),
+            title: "Clearview".into(),
+            arrived: true,
+            entered: Vec::new(),
+            control: Control::new("Magnifier", Role::Button, FocusSource::Toolbar),
+            before,
+        };
+        let on = on(Verbosity::Normal);
+        assert_eq!(utterances_for(&event(None), &on), vec![u(Kind::Focus, "Clearview"), u(Kind::Focus, "Magnifier, button")]);
+        assert!(utterances_for(&event(None), &SpeechSettings { enabled: false, ..on }).is_empty());
+        let m = remembering(&event(None));
+        assert_eq!(m.utterances(ReadCommand::Title, &on), vec![u(Kind::Command, "Clearview")]);
+        assert_eq!(m.utterances(ReadCommand::Item, &on), vec![u(Kind::Command, "Magnifier, button")]);
+    }
+
     #[test]
     fn clear_forgets_the_window() {
         let mut m = remembering(&focus_event(Some(save_button())));
