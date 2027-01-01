@@ -24,7 +24,7 @@ B-019 was built on 2026-12-25 from ADR 0048 and approved the same day (docs/BUGS
 ## Milestone 17
 
 - 17.1: built, step/17.1-speech-button
-- 17.2: pending
+- 17.2: built, step/17.2-echo-buttons
 - 17.3: pending
 - 17.4: pending
 
