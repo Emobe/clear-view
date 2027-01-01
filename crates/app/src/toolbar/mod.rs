@@ -19,6 +19,7 @@ mod tests;
 mod widgets;
 
 use cv_core::toolbar::{Button, Tab};
+use cv_core::voice::VoiceList;
 use cv_core::{AppState, SpeechStatus};
 use egui::{Id, Key, Modifiers, Ui, accesskit};
 
@@ -78,6 +79,9 @@ struct Frame<'a> {
     #[cfg_attr(not(feature = "tts"), allow(dead_code))]
     around: &'a Around<'a>,
     asked: Vec<Request>,
+    /// Which voices the speech settings show first.
+    #[cfg_attr(not(feature = "tts"), allow(dead_code))]
+    voice_list: VoiceList,
 }
 
 /// What stays between two frames.
@@ -106,6 +110,8 @@ pub struct Toolbar {
     next: Option<(Tab, Option<Area>)>,
     /// How many voices there were in the last frame.
     voices: usize,
+    /// Kept while one area is open, and "More voices" with it.
+    voice_list: VoiceList,
 }
 
 impl Default for Toolbar {
@@ -124,6 +130,7 @@ impl Default for Toolbar {
             refocus: false,
             next: None,
             voices: 0,
+            voice_list: VoiceList::default(),
         }
     }
 }
@@ -140,7 +147,7 @@ impl Toolbar {
         let esc = ctx.input(|i| i.key_pressed(Key::Escape));
         self.tab_keys(&ctx);
 
-        let mut frame = Frame { s, around, asked: Vec::new() };
+        let mut frame = Frame { s, around, asked: Vec::new(), voice_list: std::mem::take(&mut self.voice_list) };
         // A hotkey may switch off what an open area belongs to, and then its arrow is greyed too.
         self.open = self.open.filter(|area| !matches!(area, Area::Settings(b) if !buttons::usable(*b, frame.s)));
         self.top_row(ui);
@@ -183,6 +190,7 @@ impl Toolbar {
         }
         let clip = if self.in_top_row() { ui.clip_rect() } else { rest.inner_rect };
         look::focus_ring(ui, clip);
+        self.voice_list = frame.voice_list;
         frame.asked
     }
 
@@ -338,6 +346,7 @@ impl Toolbar {
         if opened {
             // Something with the focus may be gone, which shows in the next frame.
             ui.ctx().request_repaint();
+            frame.voice_list = VoiceList::default();
         }
         if opened && self.open == Some(Area::Settings(Button::Speech)) {
             // Read when it is opened, not polled.

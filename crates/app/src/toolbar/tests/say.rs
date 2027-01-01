@@ -104,8 +104,8 @@ fn a_settings_area_says_its_name_and_its_groups() {
     t.said();
     t.h.get_by_label("Speech settings, closed").focus();
     t.said();
-    assert_eq!(t.press(Key::Enter), ["Speech settings, Voice, Hazel (OneCore), radio button, checked, 1 of 2"]);
-    assert_eq!(t.press(Key::ArrowRight), ["George (OneCore), radio button, checked, 2 of 2"]);
+    assert_eq!(t.press(Key::Enter), ["Speech settings, Voice, Hazel, radio button, checked, 1 of 2"]);
+    assert_eq!(t.press(Key::ArrowRight), ["George, radio button, checked, 2 of 2"]);
     assert_eq!(t.press(Key::Tab), ["Volume, slider, 80"]);
     assert_eq!(t.press(Key::ArrowRight), ["81"]);
     assert_eq!(t.press(Key::Tab), ["Volume, edit, 81"]);
@@ -114,6 +114,19 @@ fn a_settings_area_says_its_name_and_its_groups() {
     let esc = t.press(Key::Escape);
     assert_eq!(esc, ["81"], "dropped");
     assert_eq!(t.press(Key::Escape), ["Speech settings, closed, button"]);
+}
+
+#[test]
+fn more_voices_says_the_first_new_one() {
+    let mut t = spoken();
+    t.h.state_mut().speech = super::reader::sixteen();
+    click(&mut t.h, "Reader");
+    t.h.get_by_label("Speech settings, closed").focus();
+    t.said();
+    assert_eq!(t.press(Key::Enter), ["Speech settings, Voice, George, radio button, checked, 1 of 10"]);
+    assert_eq!(t.press(Key::Tab), ["More voices, 6, button"]);
+    assert_eq!(t.press(Key::Enter), ["More voices, Ayumi, Japanese, radio button, not checked, 1 of 6"]);
+    assert_eq!(t.press(Key::ArrowRight), ["Haruka, Japanese, radio button, checked, 2 of 6"]);
 }
 
 /// ADR 0078: the arrows only move there, which is heard, and choosing says only what changed.

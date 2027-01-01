@@ -442,7 +442,7 @@ fn every_setting_of_the_old_panel_has_a_place() {
         ("Pointer", "Real shape|Circle|Pointer size|Outline width|Fill colour, red|Outline colour, red"),
         ("Picture and text", "Follow speed|Bilinear|Bicubic|Sharp|Smooth edges|Edge threshold|Sharpen text edges|\
                               Strength|Remove colour fringes from text|Redraw text from its font (Brave, Chrome, Edge)"),
-        ("Speech", "Hazel (OneCore)|Volume|Rate|Brief|Normal|Full|Test voice|Stop"),
+        ("Speech", "Hazel|Volume|Rate|Brief|Normal|Full|Test voice|Stop"),
         ("Typing echo", "Off|Characters|Words|Characters and words"),
         ("Mouse echo", "Off|Word|Line|Hover delay"),
         ("Reading", "Word|Line|Sentence|Paragraph|Off|Frame|Underline|Block|\
@@ -704,8 +704,8 @@ fn a_screen_reader_gets_tidy_numbers_and_each_name_once() {
     }
 }
 
-/// What the SAPI voices of Windows are called.
-const LONG: &str = "Microsoft Hazel Desktop - English (Great Britain)";
+/// As long as the names of other makers' voices can be.
+const LONG: &str = "Vocalizer Expressive Serena Premium - 22 kilohertz";
 
 #[test]
 fn a_voice_that_stands_in_for_a_missing_one_can_be_chosen() {
@@ -720,11 +720,11 @@ fn a_voice_that_stands_in_for_a_missing_one_can_be_chosen() {
         h.state_mut().speech = one.clone();
         open(&mut h, "Speech");
         if press_it {
-            h.get_by_label("Hazel (OneCore)").focus();
+            h.get_by_label("Hazel").focus();
             h.run();
             press(&mut h, Key::Space);
         } else {
-            click(&mut h, "Hazel (OneCore)");
+            click(&mut h, "Hazel");
         }
         assert_eq!(h.state().s.tts_voice, one.speaking_with);
     }
