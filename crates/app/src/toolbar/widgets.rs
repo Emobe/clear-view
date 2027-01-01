@@ -364,6 +364,7 @@ fn round(ui: &mut Ui, id: Id, stop: bool, chosen: bool, label: &str, swatch: Opt
         ui.painter().rect(at, 3, Color32::from_rgb(red, green, blue), line, StrokeKind::Outside);
     }
     ui.painter().galley(pos2(rect.left() + before, centre.y - text.size().y / 2.0), text, c.ink);
+    words(&r, without_mark(ui, rect));
     r
 }
 
@@ -502,5 +503,14 @@ fn rail_and_number<N: emath::Numeric>(
 
 /// A box to tick.
 pub fn check(ui: &mut Ui, name: &str, value: &mut bool) -> Response {
-    first(ui.checkbox(value, name))
+    let r = ui.checkbox(value, name);
+    words(&r, without_mark(ui, r.rect));
+    first(r)
+}
+
+/// `rect` without the round button or the box at its left. The view leaves room before what it goes to,
+/// where that shows too, so more of a long name is in view.
+fn without_mark(ui: &Ui, mut rect: Rect) -> Rect {
+    rect.min.x += ui.spacing().icon_width + ui.spacing().icon_spacing;
+    rect
 }
