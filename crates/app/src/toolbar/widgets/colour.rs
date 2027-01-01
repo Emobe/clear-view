@@ -51,7 +51,7 @@ pub fn colour(ui: &mut Ui, name: &str, value: &mut [u8; 3]) {
         });
         ui.horizontal_wrapped(|ui| {
             named(ui, accesskit::Role::RadioGroup, name);
-            pick(ui, value, &NAMED.map(|(label, rgb)| (rgb, label, Some(rgb))));
+            pick(ui, value, &NAMED.map(|(label, rgb)| (rgb, label, Some(rgb))))
         });
         ui.horizontal_wrapped(|ui| {
             for (part, shown) in value.iter_mut().zip(["Red", "Green", "Blue"]) {

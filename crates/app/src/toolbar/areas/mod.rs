@@ -11,7 +11,7 @@ mod pointer;
 mod reading;
 pub mod size_contrast;
 #[cfg(feature = "tts")]
-mod speech;
+pub mod speech;
 mod window;
 
 use cv_core::toolbar::Button;

@@ -72,7 +72,7 @@ pub fn what(action: Action) -> &'static str {
         Action::CycleMouseEcho => "Mouse echo: off, word, line",
         Action::ReadToggle => "Read the document aloud, pause and go on",
         Action::ReadNext => "Read the next word, line, sentence or paragraph",
-        Action::ReadPrevious => "Read the one before",
+        Action::ReadPrevious => "Read the previous word, line, sentence or paragraph",
         Action::CycleReadUnit => "Reading step: word, line, sentence, paragraph",
     }
 }
@@ -188,7 +188,6 @@ impl SilenceKey {
 mod tests {
     use super::*;
 
-    /// The first-launch line names this key in words (ADR 0039), so it must not go stale.
     #[test]
     fn every_hotkey_says_what_it_does_and_no_two_say_the_same() {
         let mut all: Vec<&str> = DEFAULT_BINDINGS.iter().map(|b| what(b.action)).collect();
@@ -200,6 +199,7 @@ mod tests {
         assert_eq!(all.len(), count);
     }
 
+    /// The first-launch line names this key in words (ADR 0039), so it must not go stale.
     #[test]
     fn the_speech_key_label_matches_the_first_launch_line() {
         let speech: Vec<_> = DEFAULT_BINDINGS.iter().filter(|b| b.action == Action::ToggleSpeech).collect();

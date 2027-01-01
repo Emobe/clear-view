@@ -36,7 +36,7 @@ pub fn show(ui: &mut Ui, frame: &mut Frame) {
             "From 2x zoom, text in these browsers is drawn again at the zoomed size, so it stays sharp. \
              Text that does not match the picture stays as it is.",
         );
+        ui.label("Follow speed is how fast the view goes after the pointer. At 1 it is there at once.");
         widgets::slider(ui, "Follow speed", &mut s.smooth_speed, 0.01..=1.0, 0.01, "");
-        ui.label("How fast the view goes after the pointer. At 1 it is there at once.");
     });
 }

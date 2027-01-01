@@ -23,10 +23,10 @@ pub fn show(ui: &mut Ui, frame: &mut Frame) {
         lines.push(Line { head: SILENCE_LABEL, text: what(Action::Silence), problem: problem("Silence key (Ctrl)") });
     }
     widgets::area(ui, "Hotkeys", |ui| {
-        widgets::lines(ui, "Hotkeys", &lines);
         if lines.iter().any(|l| l.problem.is_some()) {
             let p = look::palette(ui.ctx());
             ui.colored_label(p.error, "If another program uses a key, close it and start Clearview again.");
         }
+        widgets::lines(ui, "Hotkeys", &lines);
     });
 }

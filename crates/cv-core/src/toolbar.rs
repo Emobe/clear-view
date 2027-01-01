@@ -2,7 +2,7 @@
 //! `AppState`, what each button says, and the values a second click goes back to.
 //!
 //! Pure: the toolbar draws a [`Button`] and calls [`Button::click`] on the copy of the state it
-//! drew, as the settings panel does with its own controls. Menu, the zoom box and the settings
+//! drew. Menu, the zoom box and the settings
 //! areas are the toolbar's own; they change `AppState` fields directly.
 
 use crate::{

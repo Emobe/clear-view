@@ -37,14 +37,23 @@ fn voices(ui: &mut Ui, frame: &mut Frame) {
     if !all.is_empty() {
         ui.add_enabled_ui(frame.s.tts_enabled && status.state == SpeechState::On, |ui| {
             let mut voice = now;
-            widgets::choices(ui, "Voice", &mut voice, &all);
-            if let Some(at) = voice.filter(|_| voice != now) {
+            let picked = widgets::choices(ui, "Voice", &mut voice, &all);
+            // Also the one that is used already: it may stand in for a saved voice that is gone.
+            if let (true, Some(at)) = (picked, voice) {
                 frame.s.tts_voice = Some(status.voices[at].id.clone());
             }
         });
     }
     // With speech switched off the thread publishes Off, whose note says to turn it on.
-    if let Some(note) = voice_note(status) {
+    if let Some(note) = voice_note(status).filter(|_| failure(frame).is_none()) {
         ui.label(note);
     }
+}
+
+/// Why nothing is heard although speech is on. It shows with the settings closed too.
+pub fn failure(frame: &Frame) -> Option<String> {
+    use SpeechState::{Failed, NoUsableVoice, NoVoices};
+    let status = frame.around.speech;
+    let failed = frame.s.tts_enabled && matches!(status.state, NoVoices | NoUsableVoice | Failed);
+    voice_note(status).filter(|_| failed)
 }

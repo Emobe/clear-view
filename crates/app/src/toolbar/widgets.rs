@@ -253,23 +253,26 @@ pub fn forget_first(ctx: &egui::Context) {
 /// Between two choices: more than between a circle and its text, so it shows which belong together.
 const CHOICE_GAP: f32 = 22.0;
 
-/// One choice out of a few, side by side: `name` in front, then a round button for each.
-pub fn choices<T: PartialEq + Copy>(ui: &mut Ui, name: &str, value: &mut T, all: &[(T, &str)]) {
+/// One choice out of a few, side by side: `name` in front, then a round button for each. Returns
+/// whether the user chose, also when it was the same one again.
+pub fn choices<T: PartialEq + Copy>(ui: &mut Ui, name: &str, value: &mut T, all: &[(T, &str)]) -> bool {
     ui.horizontal_wrapped(|ui| {
         named(ui, accesskit::Role::RadioGroup, name);
         ui.label(name);
         let all: Vec<_> = all.iter().map(|(choice, label)| (*choice, *label, None)).collect();
-        pick(ui, value, &all);
-    });
+        pick(ui, value, &all)
+    })
+    .inner
 }
 
 /// The round buttons of a group, each with its text and, for a colour, a swatch. As in Windows the
 /// group is one stop for Tab, at the chosen one or, when there is none, the first; and the arrow
 /// keys choose the one before or after it (ADR 0074).
-fn pick<T: PartialEq + Copy>(ui: &mut Ui, value: &mut T, all: &[(T, &str, Option<[u8; 3]>)]) {
+fn pick<T: PartialEq + Copy>(ui: &mut Ui, value: &mut T, all: &[(T, &str, Option<[u8; 3]>)]) -> bool {
     ui.spacing_mut().item_spacing.x = CHOICE_GAP;
     let group = ui.unique_id();
-    let id = |at: usize| group.with(all[at].1);
+    let id = |at: usize| group.with(at);
+    let mut picked = false;
     let chosen = |value: &T| all.iter().position(|c| c.0 == *value);
     let mut stop = chosen(value).unwrap_or(0);
     // A hotkey chose another one while this group had the focus.
@@ -284,6 +287,7 @@ fn pick<T: PartialEq + Copy>(ui: &mut Ui, value: &mut T, all: &[(T, &str, Option
         if steps != 0 {
             stop = (stop as isize + steps).rem_euclid(all.len() as isize) as usize;
             *value = all[stop].0;
+            picked = true;
             ui.memory_mut(|m| m.request_focus(id(stop)));
         }
         // Else egui moves the focus with the arrows too.
@@ -295,6 +299,7 @@ fn pick<T: PartialEq + Copy>(ui: &mut Ui, value: &mut T, all: &[(T, &str, Option
         let r = round(ui, id(at), at == stop, drawn == Some(at), label, *swatch);
         if r.clicked() {
             *value = *choice;
+            picked = true;
             // It is a stop for Tab from the next frame on, and may have the focus now.
             ui.memory_mut(|m| m.interested_in_focus(r.id, r.layer_id));
         }
@@ -302,13 +307,17 @@ fn pick<T: PartialEq + Copy>(ui: &mut Ui, value: &mut T, all: &[(T, &str, Option
             first(r);
         }
     }
+    picked
 }
 
 /// One round button, with a little room after its text for the focus ring. Only the `stop` of its group can have the keyboard focus.
 fn round(ui: &mut Ui, id: Id, stop: bool, chosen: bool, label: &str, swatch: Option<[u8; 3]>) -> Response {
-    let text = ui.painter().layout_no_wrap(label.to_owned(), FontId::proportional(LABEL), Color32::PLACEHOLDER);
-    let (circle, gap, height) = (ui.spacing().icon_width, ui.spacing().icon_spacing, ui.spacing().interact_size.y);
+    let (circle, gap) = (ui.spacing().icon_width, ui.spacing().icon_spacing);
     let before = circle + gap + swatch.map_or(0.0, |_| SWATCH + gap);
+    // The name of a voice can be longer than a narrow window is wide.
+    let room = ui.max_rect().width() - before - 5.0;
+    let text = ui.painter().layout(label.to_owned(), FontId::proportional(LABEL), Color32::PLACEHOLDER, room);
+    let height = ui.spacing().interact_size.y.max(text.size().y);
     let (_, rect) = ui.allocate_space(vec2(before + text.size().x + 5.0, height));
     let r = ui.interact(rect, id, if stop { Sense::click() } else { Sense::CLICK });
     let enabled = ui.is_enabled();

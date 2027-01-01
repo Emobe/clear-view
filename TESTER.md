@@ -1,6 +1,6 @@
 # clear-view: tester build 0.1.0
 
-A screen magnifier. This is an early test version: fullscreen magnification, following the mouse.
+A screen magnifier. This is an early test version. It magnifies the screen around the mouse, and it can read aloud.
 
 ## Starting it
 
@@ -40,13 +40,13 @@ Speech is **on** the first time you start clear-view. It says: "Clearview speech
 
 Tab and Shift+Tab move between the controls. Space or Enter presses one. In a group of choices the arrow keys choose. Ctrl+Tab goes to the other tab. Esc closes what is open, and then minimises the window. Ctrl + Alt + Shift + C brings it back.
 
-Every button switches one thing with a click. The arrow beside it opens its settings.
+Every button switches one thing with a click. Some have an arrow beside them, which opens their settings.
 
 Tab **Magnifier**:
 
 - **Magnifier**: on and off.
 - **Zoom**: type a number, use Up and Down, or press − and +. **1x** goes to normal size, and back to your last zoom when you press it again.
-- **Window**: full screen, or a magnified panel on one edge of the screen. Settings: which edge, and how big the panel is.
+- **Window**: full screen, or a magnified panel on one edge of the screen. Settings: which edge, how big the panel is, and whether it moves to the monitor being magnified.
 - **Colour**: no filter, or your last one. Settings: inverted, greyscale, greyscale inverted.
 - **Pointer**: the real pointer shape or a circle. Settings: size, outline and colours.
 - **Focus**: when it is on, the view goes to the control you move to with the keyboard.
@@ -55,7 +55,7 @@ Tab **Reader**:
 
 - **Speech**: on and off. Settings: voice, volume, rate, how much detail, and a test.
 - **Typing echo**: says what you type. Settings: characters, words or both.
-- **Mouse echo**: says the word or line under the mouse pointer when it rests. Settings: which, and how long it has to rest.
+- **Mouse echo**: says the word or line under the mouse pointer when it rests, or the button or icon when there is no text. Settings: which, and how long it has to rest.
 - **Caret**: the arrow keys, Home, End, Page Up and Page Down say the character, word or line you come to in a text box. Not in windows run as administrator.
 - **Reading**: when it is on, the view follows the word while a document is read aloud. Settings: what a reading step is, and how the word is marked.
 
