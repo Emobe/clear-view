@@ -62,12 +62,12 @@ B-019 was built on 2026-12-25 from ADR 0048 and approved the same day (docs/BUGS
 Milestone 19, on milestone/19-high-zoom, `cargo run --release`. It holds 15, 17 and 18 too; their lists are below. At 14x, docked, as you use it. The view at 14x was only worked out by a test, with cv-core's own `Tracker`.
 
 1. **The view goes to the words**: Tab through both tabs. On every button you read its name and what it is set to, and on an arrow whose settings it opens. Then Menu, Hotkeys, with the arrow keys: what each does, and under it the keys.
-2. **Numbers**: open the settings of Mouse echo. On Hover delay you see the name and the number. Up and Down go by 50, Page Up and Page Down by 250. Type a number and press Enter. Drag the bar with the mouse. Once more with Pointer size and Volume.
-3. **Colours**: in the settings of Pointer choose a named colour, then Custom colour: Red, Green and Blue come, and the colour stays as it was. Choose a named one: they are gone. Tab from the top to the bottom is 5 stops, 8 with one custom colour.
+2. **Numbers**: open the settings of Mouse echo and choose Word, else Hover delay is greyed. On Hover delay you see the name and the number. Up and Down go by 50, Page Up and Page Down by 250. Type a number and press Enter. Hold an arrow key down: it stays in the box. Drag the bar with the mouse. Once more with Pointer size and Volume.
+3. **Colours**: in the settings of Pointer choose a named colour, then Custom colour: Red, Green and Blue come, and the colour stays as it was. Choose a named one: they are gone. Tab from the top to the bottom is 5 stops, 8 with one custom colour, as your Fill colour is now.
 4. **Space chooses**: in the settings of Colour and of Window the arrow keys only move, and nothing on the screen changes until Space. Tab away and back: you are on the chosen one.
 5. **Voices**: short names, English first. "More voices" shows the others with their language. Choose one, close and open the settings: it is in the first list.
 6. **Menu**: open Hotkeys from the Menu and press Menu: you are back on Hotkeys in the Menu. Press it again: closed.
-7. **With speech on**, 1 to 6 are said as you see them: "Hover delay, edit, 300 ms", then "350 ms".
+7. **With speech on**, 1 to 6 are said as you see them: "Hover delay, edit, 100 ms", then "150 ms".
 8. **Speech switched off**: nothing is said, and the magnifier behaves as before.
 9. 19.7: use it. M11 is done when that passes.
 
