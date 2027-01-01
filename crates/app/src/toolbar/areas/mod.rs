@@ -2,6 +2,7 @@
 
 pub mod all_settings;
 pub mod menu;
+pub mod size_contrast;
 
 use cv_core::toolbar::Button;
 use egui::Ui;

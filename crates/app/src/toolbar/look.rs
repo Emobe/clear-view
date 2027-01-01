@@ -52,8 +52,7 @@ pub const LIGHT: Palette = Palette {
     error: Color32::from_rgb(0x9B, 0x12, 0x12),
 };
 
-// Used from roadmap 15.9 on.
-#[allow(dead_code)]
+/// High contrast: on is yellow and the focus is cyan, which nothing else is.
 pub const CONTRAST: Palette = Palette {
     dark: true,
     window: Color32::BLACK,
@@ -85,6 +84,8 @@ pub const GAP: f32 = 10.0;
 pub const RING: f32 = 3.0;
 pub const LABEL: f32 = 18.0;
 pub const STATE: f32 = 16.0;
+/// How much of a control that can't be used now is drawn. Its text stays readable.
+pub const DISABLED: f32 = 0.72;
 pub const ROUND: CornerRadius = CornerRadius::same(6);
 /// The window's width at the start: one row of the Magnifier tab's buttons.
 pub const WIDTH: f32 = 960.0;
@@ -93,6 +94,11 @@ pub const MIN_SIZE: Vec2 = vec2(420.0, 190.0);
 /// The palette for the Windows app theme. egui says `None` when Windows does not tell.
 pub fn for_theme(theme: Option<Theme>) -> Palette {
     if theme == Some(Theme::Light) { LIGHT } else { DARK }
+}
+
+/// `colours`, or the high contrast ones when those are on (ADR 0075).
+pub fn with_contrast(colours: Palette, on: bool) -> Palette {
+    if on { CONTRAST } else { colours }
 }
 
 fn palette_id() -> egui::Id {
@@ -111,7 +117,8 @@ pub fn apply(ctx: &egui::Context, p: Palette) {
     }
     ctx.data_mut(|d| d.insert_temp(palette_id(), p));
     let mut v = if p.dark { egui::Visuals::dark() } else { egui::Visuals::light() };
-    v.override_text_color = Some(p.text);
+    // No `override_text_color`: it would also colour the text on what is chosen in a list, which stands
+    // on `on`. The text colours below reach everything else.
     v.weak_text_color = Some(p.text);
     v.panel_fill = p.window;
     v.window_fill = p.window;
@@ -123,7 +130,7 @@ pub fn apply(ctx: &egui::Context, p: Palette) {
     v.slider_trailing_fill = true;
     v.warn_fg_color = p.error;
     v.error_fg_color = p.error;
-    v.disabled_alpha = 0.6;
+    v.disabled_alpha = DISABLED;
     for (w, fill) in [
         (&mut v.widgets.noninteractive, p.window),
         (&mut v.widgets.inactive, p.button),
@@ -192,6 +199,12 @@ pub fn focus_ring(ui: &egui::Ui) {
     );
 }
 
+/// `c` on `on` as a control that can't be used shows it.
+#[cfg(test)]
+fn faded(c: Color32, on: Color32) -> Color32 {
+    on.lerp_to_gamma(c, DISABLED)
+}
+
 /// The contrast of two colours as WCAG counts it, 1 to 21.
 #[cfg(test)]
 fn contrast(a: Color32, b: Color32) -> f32 {
@@ -207,6 +220,28 @@ fn contrast(a: Color32, b: Color32) -> f32 {
 mod tests {
     use super::*;
 
+    /// What is chosen in an open list, or in the zoom box, has the text colour that goes with it.
+    #[test]
+    fn egui_draws_chosen_text_in_the_colour_for_it() {
+        for p in [DARK, LIGHT, CONTRAST] {
+            let ctx = egui::Context::default();
+            apply(&ctx, p);
+            let v = ctx.global_style().visuals.clone();
+            assert_eq!((v.selection.bg_fill, v.selection.stroke.color), (p.on, p.on_text));
+            assert_eq!(v.override_text_color, None);
+            let plain = [&v.widgets.noninteractive, &v.widgets.inactive, &v.widgets.hovered, &v.widgets.active, &v.widgets.open];
+            assert!(plain.iter().all(|w| w.fg_stroke.color == p.text));
+        }
+    }
+
+    #[test]
+    fn high_contrast_replaces_both_themes_and_only_while_it_is_on() {
+        for theme in [Some(Theme::Light), Some(Theme::Dark), None] {
+            assert_eq!(with_contrast(for_theme(theme), true), CONTRAST);
+            assert_eq!(with_contrast(for_theme(theme), false), for_theme(theme));
+        }
+    }
+
     /// ADR 0075: text at least 7 to 1, and lines and the focus ring at least 3 to 1.
     #[test]
     fn every_palette_has_the_contrast_the_adr_asks_for() {
@@ -217,6 +252,7 @@ mod tests {
                 ("text on a button under the pointer", p.text, p.hover),
                 ("text on a button that is on", p.on_text, p.on),
                 ("an error", p.error, p.window),
+                ("the zoom number while it is selected, and a list's choice", p.on_text, p.on),
             ] {
                 assert!(contrast(text, on) >= 7.0, "{what}: {} in {p:?}", contrast(text, on));
             }
@@ -225,8 +261,16 @@ mod tests {
                 ("a line on a button", p.line, p.button),
                 ("the focus ring", p.focus, p.window),
                 ("on against off", p.on, p.button),
+                ("a slider's filled part, and the chosen tab", p.on, p.window),
+                ("the line of a disabled button", faded(p.line, p.window), p.window),
+                ("a disabled button that is on", faded(p.on, p.window), p.window),
+                ("text on a disabled button that is on", faded(p.on_text, faded(p.on, p.window)), faded(p.on, p.window)),
             ] {
                 assert!(contrast(line, on) >= 3.0, "{what}: {} in {p:?}", contrast(line, on));
+            }
+            // WCAG asks nothing of it, but it says why the button can't be used.
+            for on in [p.window, faded(p.button, p.window)] {
+                assert!(contrast(faded(p.text, on), on) >= 4.5, "disabled text: {} in {p:?}", contrast(faded(p.text, on), on));
             }
         }
     }

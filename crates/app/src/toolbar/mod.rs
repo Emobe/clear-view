@@ -36,6 +36,8 @@ enum Area {
     Menu,
     /// Menu > All settings: what the old panel had, until roadmap 17.4.
     AllSettings,
+    /// Menu > Toolbar size and contrast.
+    SizeContrast,
     Settings(Button),
 }
 
@@ -48,7 +50,7 @@ impl Area {
     fn opener(self) -> Id {
         match self {
             Self::Settings(button) => widgets::id(&widgets::arrow_key(&buttons::key(button))),
-            Self::Menu | Self::AllSettings => widgets::id(MENU),
+            Self::Menu | Self::AllSettings | Self::SizeContrast => widgets::id(MENU),
         }
     }
 }
@@ -79,6 +81,8 @@ pub struct Toolbar {
     enter: bool,
     /// The control that had the keyboard focus last. egui drops the focus on Esc.
     focus: Id,
+    /// The room in the window, in points. It changes with the toolbar's size too.
+    room: egui::Vec2,
     /// The voice dropdown was open last frame, so opening it reads the voice list again.
     #[cfg_attr(not(feature = "tts"), allow(dead_code))]
     voice_list_open: bool,
@@ -87,7 +91,7 @@ pub struct Toolbar {
 impl Default for Toolbar {
     fn default() -> Self {
         let focus = widgets::id(&buttons::key(buttons::FIRST));
-        Self { tab: Tab::Magnifier, open: None, enter: false, focus, voice_list_open: false }
+        Self { tab: Tab::Magnifier, open: None, enter: false, focus, room: egui::Vec2::ZERO, voice_list_open: false }
     }
 }
 
@@ -111,6 +115,7 @@ impl Toolbar {
             self.escape(&mut frame, list_open);
         }
         self.keep_focus(&ctx);
+        self.keep_focus_in_view(ui);
         look::focus_ring(ui);
         frame.asked
     }
@@ -128,6 +133,17 @@ impl Toolbar {
                 ctx.memory_mut(|m| m.request_focus(self.focus));
                 ctx.request_repaint();
             }
+        }
+    }
+
+    /// In a window that got another size, or shows everything at another one, what has the focus may be
+    /// outside the part that is scrolled to.
+    fn keep_focus_in_view(&mut self, ui: &Ui) {
+        let room = ui.ctx().content_rect().size();
+        if std::mem::replace(&mut self.room, room) != room
+            && let Some(r) = ui.ctx().read_response(self.focus)
+        {
+            ui.scroll_to_rect(r.rect.expand(look::GAP), None);
         }
     }
 
@@ -208,6 +224,7 @@ impl Toolbar {
             None => {}
             Some(Area::Menu) => areas::menu::show(ui, self, frame),
             Some(Area::AllSettings) => areas::all_settings::show(ui, self, frame),
+            Some(Area::SizeContrast) => areas::size_contrast::show(ui, frame),
             Some(Area::Settings(button)) => {
                 widgets::area(ui, &button.settings_title(), |ui| areas::settings(ui, self, button, frame));
             }

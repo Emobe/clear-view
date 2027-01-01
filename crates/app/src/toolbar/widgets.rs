@@ -215,9 +215,10 @@ pub fn focus_the_first(ctx: &egui::Context) {
     ctx.data_mut(|d| d.insert_temp(first_id(), true));
 }
 
-/// Every control of a settings area passes through here, so that the first can take the focus.
+/// Every control of a settings area passes through here, so that the first can take the focus, and
+/// so that one that is clicked does: egui's own don't.
 pub fn first(r: Response) -> Response {
-    if r.ctx.data_mut(|d| d.remove_temp::<bool>(first_id())).is_some() {
+    if r.ctx.data_mut(|d| d.remove_temp::<bool>(first_id())).is_some() || r.clicked() {
         r.request_focus();
     }
     r
@@ -229,8 +230,6 @@ pub fn forget_first(ctx: &egui::Context) {
 }
 
 /// One choice out of a few, side by side: `name` in front, then a round button for each.
-// Used by the settings areas from roadmap 15.7 on.
-#[allow(dead_code)]
 pub fn choices<T: PartialEq + Copy>(ui: &mut Ui, name: &str, value: &mut T, all: &[(T, &str)]) {
     ui.horizontal_wrapped(|ui| {
         named(ui, accesskit::Role::RadioGroup, name);

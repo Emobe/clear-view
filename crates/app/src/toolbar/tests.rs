@@ -9,6 +9,8 @@ use egui_kittest::kittest::{NodeT, Queryable};
 
 use super::{Area, Around, Request, Toolbar, look};
 
+mod size_contrast;
+
 pub struct Rig {
     pub bar: Toolbar,
     pub s: AppState,
@@ -43,7 +45,7 @@ impl Rig {
                     rig.font = true;
                     look::install_font(ui.ctx(), crate::platform::ui_font());
                 }
-                look::apply(ui.ctx(), rig.palette);
+                look::apply(ui.ctx(), look::with_contrast(rig.palette, rig.s.toolbar_contrast.is_on(false)));
                 egui::CentralPanel::default().show(ui, |ui| {
                     egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
                         let around = Around { failures: &rig.failures, speech: &rig.speech };
@@ -51,6 +53,8 @@ impl Rig {
                         rig.asked.extend(asked);
                     });
                 });
+                // As app.rs does.
+                ui.ctx().set_zoom_factor(rig.s.toolbar_size.scale());
             },
             self,
         );
@@ -382,17 +386,22 @@ mod pictures {
 
     /// As tall as the window would be.
     fn fitted(rig: Rig, open: impl FnOnce(&mut Harness<Rig>)) -> Harness<'static, Rig> {
-        let mut h = rig.harness();
+        fitted_in(vec2(look::WIDTH, 860.0), rig, open)
+    }
+
+    /// The same as wide as `room`, and at most as tall.
+    pub fn fitted_in(room: Vec2, rig: Rig, open: impl FnOnce(&mut Harness<Rig>)) -> Harness<'static, Rig> {
+        let mut h = rig.sized(room);
         open(&mut h);
         h.remove_cursor();
         h.run();
         let bottom = h
             .root()
             .children_recursive()
-            .filter(|n| CONTROLS.contains(&n.accesskit_node().role()))
+            .filter(|n| CONTROLS.contains(&n.accesskit_node().role()) || n.accesskit_node().role() == Role::Label)
             .map(|n| n.rect().bottom())
             .fold(0.0, f32::max);
-        h.set_size(vec2(look::WIDTH, (bottom + 34.0).clamp(look::MIN_SIZE.y, 860.0)));
+        h.set_size(vec2(room.x, (bottom + 34.0).max(look::MIN_SIZE.y).min(room.y)));
         h
     }
 
