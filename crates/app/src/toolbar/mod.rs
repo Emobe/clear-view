@@ -286,6 +286,10 @@ impl Toolbar {
             widgets::focus_the_first(ui.ctx());
         }
         let opened = std::mem::replace(&mut self.shown, self.open) != self.open;
+        if opened {
+            // Something with the focus may be gone, which shows in the next frame.
+            ui.ctx().request_repaint();
+        }
         let voices = matches!(self.open, Some(Area::AllSettings | Area::Settings(Button::Speech)));
         if opened && voices && cfg!(feature = "tts") {
             // Read when it is opened, not polled.

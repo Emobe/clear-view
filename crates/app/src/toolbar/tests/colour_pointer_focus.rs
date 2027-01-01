@@ -246,13 +246,16 @@ fn every_state_fits_on_its_button() {
     for f in [ColorFilter::Inverted, ColorFilter::Greyscale, ColorFilter::GreyscaleInverted] {
         states.push(AppState { color_filter: f, ..AppState::default() });
     }
+    for mode in cv_core::TypingEchoMode::ALL {
+        states.push(AppState { tts_typing_echo: mode, ..AppState::default() });
+    }
     let width = |text: &str| {
         let font = egui::FontId::proportional(look::STATE);
         h.ctx.fonts_mut(|f| f.layout_no_wrap(text.into(), font, egui::Color32::WHITE).size().x)
     };
     let room = look::BUTTON.x - 10.0;
     for s in &states {
-        for b in [Button::Colour, Button::Pointer, Button::Focus] {
+        for b in [Button::Colour, Button::Pointer, Button::Focus, Button::TypingEcho, Button::MouseEcho] {
             let text = b.short_setting(s);
             assert!(width(text) <= room, "{text} is {} wide", width(text));
         }

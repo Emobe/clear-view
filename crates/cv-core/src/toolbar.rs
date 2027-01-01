@@ -181,10 +181,11 @@ impl Button {
         }
     }
 
-    /// [`setting`](Self::setting) as it fits on the button. Only Colour's longest one is cut short.
+    /// [`setting`](Self::setting) as it fits on the button. Colour's and Typing echo's longest ones are cut short.
     pub fn short_setting(self, state: &AppState) -> &'static str {
         match self {
             Self::Colour if state.color_filter == ColorFilter::GreyscaleInverted => "Grey inverted",
+            Self::TypingEcho if state.tts_typing_echo == TypingEchoMode::Both => "Both",
             _ => self.setting(state),
         }
     }
@@ -384,7 +385,7 @@ mod tests {
     }
 
     #[test]
-    fn only_the_longest_filter_is_cut_short_on_the_button() {
+    fn only_the_longest_settings_are_cut_short_on_the_button() {
         for (filter, short) in [
             (ColorFilter::None, "None"),
             (ColorFilter::Inverted, "Inverted"),
@@ -394,6 +395,11 @@ mod tests {
             let s = AppState { color_filter: filter, ..AppState::default() };
             assert_eq!(Button::Colour.short_setting(&s), short);
             assert_eq!(Button::Colour.setting(&s), filter.label());
+        }
+        for mode in TypingEchoMode::ALL {
+            let s = AppState { tts_typing_echo: mode, ..AppState::default() };
+            let short = if mode == TypingEchoMode::Both { "Both" } else { mode.label() };
+            assert_eq!(Button::TypingEcho.short_setting(&s), short);
         }
         let s = AppState::default();
         for b in all_buttons() {
