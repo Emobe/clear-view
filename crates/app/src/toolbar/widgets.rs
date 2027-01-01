@@ -369,9 +369,10 @@ fn round(ui: &mut Ui, id: Id, stop: bool, chosen: bool, label: &str, swatch: Opt
 
 /// One line of a list that is only read.
 pub struct Line<'a> {
-    pub head: &'a str,
     pub text: &'a str,
-    /// What is wrong with it, shown below the text.
+    /// Shown below the text, and said before it.
+    pub keys: &'a str,
+    /// What is wrong with it, shown below the keys.
     pub problem: Option<String>,
 }
 
@@ -383,9 +384,9 @@ pub fn lines(ui: &mut Ui, name: &str, all: &[Line]) {
         // Not `List`: AccessKit gives Windows the size of the set only for this one.
         named(ui, accesskit::Role::ListBox, name);
         set_of(ui, all.len());
-        ui.spacing_mut().item_spacing.y = 2.0;
+        ui.spacing_mut().item_spacing.y = 6.0;
         let group = ui.unique_id();
-        let id = |at: usize| group.with(all[at].head);
+        let id = |at: usize| group.with(all[at].keys);
         let mut stop = 0;
         if let Some(at) = (0..all.len()).find(|at| ui.memory(|m| m.has_focus(id(*at)))) {
             let last = all.len() - 1;
@@ -402,34 +403,31 @@ pub fn lines(ui: &mut Ui, name: &str, all: &[Line]) {
             });
         }
         let p = look::palette(ui.ctx());
-        let heads: Vec<_> = all
-            .iter()
-            .map(|l| ui.painter().layout_no_wrap(l.head.into(), FontId::proportional(LABEL), p.text))
-            .collect();
-        let column = heads.iter().map(|h| h.size().x).fold(0.0, f32::max) + 24.0;
-        for (at, (line, head)) in all.iter().zip(heads).enumerate() {
-            let room = (ui.available_width() - column).max(80.0);
-            let font = FontId::proportional(LABEL);
-            let text = ui.painter().layout(line.text.to_owned(), font.clone(), p.text, room);
-            let problem = line.problem.as_ref().map(|t| ui.painter().layout(t.clone(), font, p.error, room));
+        let room = (ui.available_width() - 8.0).max(80.0);
+        for (at, line) in all.iter().enumerate() {
+            let lay = |text: &str, size, ink| ui.painter().layout(text.to_owned(), FontId::proportional(size), ink, room);
+            let text = lay(line.text, LABEL, p.text);
+            let keys = lay(line.keys, STATE, p.text);
+            let problem = line.problem.as_ref().map(|t| lay(t, LABEL, p.error));
             let below = problem.as_ref().map_or(0.0, |t| t.size().y);
-            let (_, rect) = ui.allocate_space(vec2(ui.available_width(), text.size().y + below + 6.0));
+            let (_, rect) = ui.allocate_space(vec2(ui.available_width(), text.size().y + keys.size().y + below + 6.0));
             let sense = if at == stop { Sense::focusable_noninteractive() } else { Sense::hover() };
             let r = ui.interact(rect, id(at), sense);
             r.widget_info(|| WidgetInfo::new(WidgetType::Other));
             ui.ctx().accesskit_node_builder(r.id, |n| {
                 n.set_role(accesskit::Role::ListItem);
                 let problem = line.problem.as_ref().map(|t| format!(". {t}")).unwrap_or_default();
-                n.set_label(format!("{}: {}{problem}", line.head, line.text));
+                n.set_label(format!("{}: {}{problem}", line.keys, line.text));
                 n.set_position_in_set(at);
             });
-            let top = rect.min + vec2(4.0, 3.0);
-            let under = top + vec2(column, text.size().y);
-            ui.painter().galley(top, head, p.text);
-            ui.painter().galley(top + vec2(column, 0.0), text, p.text);
+            let first_line = Rect::from_min_size(rect.min + vec2(4.0, 3.0), text.size());
+            let second_line = Rect::from_min_size(first_line.left_bottom(), keys.size());
+            ui.painter().galley(first_line.min, text, p.text);
+            ui.painter().galley(second_line.min, keys, p.text);
             if let Some(problem) = problem {
-                ui.painter().galley(under, problem, p.error);
+                ui.painter().galley(second_line.left_bottom(), problem, p.error);
             }
+            words(&r, first_line.union(second_line));
             if at == stop {
                 first(r);
             }
