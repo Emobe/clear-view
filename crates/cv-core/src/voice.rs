@@ -597,7 +597,7 @@ mod tests {
         assert_eq!(voice_label(&two[0], &two[..1]), "Hazel");
     }
 
-    /// The sixteen voices of the PC that ADR 0078 was written on.
+    /// Sixteen voices, much like those of the PC that ADR 0078 was written on.
     fn sixteen() -> SpeechStatus {
         let onecore = [
             ("George", "en-GB"),

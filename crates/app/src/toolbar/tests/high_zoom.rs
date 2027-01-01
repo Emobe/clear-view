@@ -358,6 +358,8 @@ fn pictures_of_19_2() {
         ("box-to-tick", "Magnifier", "Window", "Move the panel to the monitor being magnified"),
         ("button-long-state", "Reader", "", "Typing echo"),
         ("reader-button", "Reader", "", "Reading, follow the word"),
+        ("slider", "Reader", "Mouse echo", "Hover delay"),
+        ("slider-colour", "Magnifier", "Pointer", "Fill colour, green"),
     ] {
         let [mut s, _] = busy();
         s.pointer_outline_colour = [255, 255, 255];
