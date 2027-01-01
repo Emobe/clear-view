@@ -26,7 +26,7 @@ Option 2.
 
 ### Layout
 
-- Top row: Menu, then the tabs that have something in them. Second row: the tab's buttons. They wrap when the window is narrow. Under them at most one settings area. If the window can't be tall enough, its content scrolls.
+- Top row: Menu, then the tabs that have something in them. Second row: the tab's buttons. They wrap when the window is narrow. Under them at most one settings area. If the window can't be tall enough, everything under the tabs scrolls; Menu and the tabs stay in place.
 - Menu opens the same way, as an area with its entries. A Menu entry that has settings shows them in the area's place.
 - The tabs come from one list in cv-core, in PRODUCT.md's order: Magnifier, Reader, and later Tools. The chosen tab is marked by its shape too: it is joined to the line under the tabs and has a bar.
 - The window keeps its title bar and stays on top. Its title is "Clearview". Closing it ends Clearview, as closing the panel does; so does Menu > Exit. It starts shown, as the panel does.

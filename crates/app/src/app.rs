@@ -184,15 +184,8 @@ impl eframe::App for ClearViewApp {
         let around = Around { failures: &failures, speech: &speech };
 
         let mut asked = Vec::new();
-        let shown = egui::CentralPanel::default().show(ui, |ui| {
-            // When the window can't be tall enough it scrolls instead of cutting controls off.
-            egui::ScrollArea::vertical()
-                .auto_shrink([false, false])
-                .show(ui, |ui| asked = self.toolbar.show(ui, &mut s, &around))
-                .content_size
-                .y
-        });
-        self.fit_window(ui.ctx(), shown.inner);
+        egui::CentralPanel::default().show(ui, |ui| asked = self.toolbar.show(ui, &mut s, &around));
+        self.fit_window(ui.ctx(), self.toolbar.height());
         if in_front {
             let seen = self.seen(ui.ctx());
             self.show_focus(seen);

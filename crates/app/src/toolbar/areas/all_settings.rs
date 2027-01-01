@@ -27,20 +27,12 @@ pub fn show(ui: &mut Ui, #[cfg_attr(not(feature = "tts"), allow(unused_variables
     ui.add_space(8.0);
 
     // Zoom slider
-    ui.add(
-        egui::Slider::new(&mut frame.s.zoom, ZOOM_MIN..=ZOOM_MAX)
-            .step_by(0.1)
-            .text("Zoom"),
-    );
+    widgets::slider(ui, "Zoom", &mut frame.s.zoom, ZOOM_MIN..=ZOOM_MAX, 0.1, "");
 
     ui.add_space(4.0);
 
     // Smooth follow speed
-    ui.add(
-        egui::Slider::new(&mut frame.s.smooth_speed, 0.01..=1.0)
-            .step_by(0.01)
-            .text("Follow speed"),
-    );
+    widgets::slider(ui, "Follow speed", &mut frame.s.smooth_speed, 0.01..=1.0, 0.01, "");
 
     ui.add_space(8.0);
 
@@ -57,10 +49,7 @@ pub fn show(ui: &mut Ui, #[cfg_attr(not(feature = "tts"), allow(unused_variables
     // Panel size — only shown when docked
     if frame.s.display_mode != DisplayMode::Fullscreen {
         ui.add_space(4.0);
-        ui.add(
-            egui::Slider::new(&mut frame.s.panel_size, PANEL_SIZE_MIN..=PANEL_SIZE_MAX)
-                .text("Panel size (%)"),
-        );
+        widgets::slider(ui, "Panel size (%)", &mut frame.s.panel_size, PANEL_SIZE_MIN..=PANEL_SIZE_MAX, 1.0, "");
         // Off: the panel stays on the primary monitor (roadmap 5.2).
         ui.checkbox(
             &mut frame.s.panel_follows_monitor,
@@ -93,11 +82,7 @@ pub fn show(ui: &mut Ui, #[cfg_attr(not(feature = "tts"), allow(unused_variables
     // cleanEdge similarity threshold — only shown for that mode
     if frame.s.interpolation == Interpolation::CleanEdge {
         ui.add_space(4.0);
-        ui.add(
-            egui::Slider::new(&mut frame.s.edge_threshold, 0.0..=1.0)
-                .step_by(0.01)
-                .text("Edge threshold"),
-        );
+        widgets::slider(ui, "Edge threshold", &mut frame.s.edge_threshold, 0.0..=1.0, 0.01, "");
     }
 
     // Sharpening (ADR 0058) works on the Bilinear and Bicubic picture only. The saved
@@ -106,11 +91,7 @@ pub fn show(ui: &mut Ui, #[cfg_attr(not(feature = "tts"), allow(unused_variables
     ui.add_enabled_ui(frame.s.interpolation.can_sharpen(), |ui| {
         ui.checkbox(&mut frame.s.sharpen_text, "Sharpen text edges");
         ui.add_enabled_ui(frame.s.sharpen_text, |ui| {
-            ui.add(
-                egui::Slider::new(&mut frame.s.sharpen_strength, 0.0..=1.0)
-                    .step_by(0.05)
-                    .text("Strength"),
-            );
+            widgets::slider(ui, "Strength", &mut frame.s.sharpen_strength, 0.0..=1.0, 0.05, "");
         });
     });
     // Works in every interpolation mode, so it is never greyed out (ADR 0059).
@@ -128,16 +109,8 @@ pub fn show(ui: &mut Ui, #[cfg_attr(not(feature = "tts"), allow(unused_variables
     ui.label("Pointer");
     ui.checkbox(&mut frame.s.pointer_shape, "Draw the real pointer shape (off: circle)");
     ui.add_enabled_ui(frame.s.pointer_shape, |ui| {
-        ui.add(
-            egui::Slider::new(&mut frame.s.pointer_size, POINTER_SIZE_MIN..=POINTER_SIZE_MAX)
-                .step_by(0.5)
-                .text("Pointer size"),
-        );
-        ui.add(
-            egui::Slider::new(&mut frame.s.pointer_outline, 0.0..=POINTER_OUTLINE_MAX)
-                .step_by(0.5)
-                .text("Outline width (px)"),
-        );
+        widgets::slider(ui, "Pointer size", &mut frame.s.pointer_size, POINTER_SIZE_MIN..=POINTER_SIZE_MAX, 0.5, "");
+        widgets::slider(ui, "Outline width (px)", &mut frame.s.pointer_outline, 0.0..=POINTER_OUTLINE_MAX, 0.5, "");
         ui.horizontal(|ui| {
             ui.color_edit_button_srgb(&mut frame.s.pointer_fill);
             ui.label("Fill colour");
@@ -179,14 +152,12 @@ pub fn show(ui: &mut Ui, #[cfg_attr(not(feature = "tts"), allow(unused_variables
 
         ui.add_space(4.0);
 
-        ui.add_enabled(
-            frame.s.tts_enabled,
-            egui::Slider::new(&mut frame.s.tts_volume, 0..=100).text("Volume"),
-        );
-        ui.add_enabled(
-            frame.s.tts_enabled,
-            egui::Slider::new(&mut frame.s.tts_rate_neutral, 0..=100).text("Rate"),
-        );
+        ui.add_enabled_ui(frame.s.tts_enabled, |ui| {
+            widgets::slider(ui, "Volume", &mut frame.s.tts_volume, 0..=100, 1.0, "");
+        });
+        ui.add_enabled_ui(frame.s.tts_enabled, |ui| {
+            widgets::slider(ui, "Rate", &mut frame.s.tts_rate_neutral, 0..=100, 1.0, "");
+        });
         ui.add_enabled_ui(frame.s.tts_enabled, |ui| {
             ui.horizontal(|ui| {
                 ui.label("Detail");
@@ -232,16 +203,9 @@ pub fn show(ui: &mut Ui, #[cfg_attr(not(feature = "tts"), allow(unused_variables
                          Ctrl+Alt+Shift+M cycles it: off, word, line.",
                     );
             });
-            ui.add_enabled(
-                frame.s.tts_mouse_echo != cv_core::MouseEchoMode::Off,
-                egui::Slider::new(
-                    &mut frame.s.tts_mouse_echo_delay_ms,
-                    cv_core::MOUSE_ECHO_DELAY_MIN..=cv_core::MOUSE_ECHO_DELAY_MAX,
-                )
-                .text("Hover delay")
-                .suffix(" ms"),
-            )
-            .on_hover_text("How long the pointer rests before mouse echo speaks.");
+            ui.add_enabled_ui(frame.s.tts_mouse_echo != cv_core::MouseEchoMode::Off, |ui| {
+                widgets::slider(ui, "Hover delay", &mut frame.s.tts_mouse_echo_delay_ms, cv_core::MOUSE_ECHO_DELAY_MIN..=cv_core::MOUSE_ECHO_DELAY_MAX, 1.0, " ms");
+            });
             // What the step keys move by (ADR 0029). Ctrl+Alt+Shift+U cycles it too.
             ui.horizontal(|ui| {
                 ui.label("Reading step");
@@ -284,14 +248,9 @@ pub fn show(ui: &mut Ui, #[cfg_attr(not(feature = "tts"), allow(unused_variables
                     ui.label("Highlight colour");
                 });
             });
-            ui.add_enabled(
-                frame.s.tts_read_highlight.has_thickness(),
-                egui::Slider::new(
-                    &mut frame.s.tts_read_highlight_thickness,
-                    cv_core::HIGHLIGHT_THICKNESS_MIN..=cv_core::HIGHLIGHT_THICKNESS_MAX,
-                )
-                .text("Highlight thickness (px)"),
-            );
+            ui.add_enabled_ui(frame.s.tts_read_highlight.has_thickness(), |ui| {
+                widgets::slider(ui, "Highlight thickness (px)", &mut frame.s.tts_read_highlight_thickness, cv_core::HIGHLIGHT_THICKNESS_MIN..=cv_core::HIGHLIGHT_THICKNESS_MAX, 1.0, "");
+            });
         });
 
         ui.add_space(4.0);

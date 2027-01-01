@@ -84,6 +84,7 @@ pub struct Toolbar {
     focus: Id,
     /// The room in the window, in points. It changes with the toolbar's size too.
     room: egui::Vec2,
+    height: f32,
     /// The voice dropdown was open last frame, so opening it reads the voice list again.
     #[cfg_attr(not(feature = "tts"), allow(dead_code))]
     voice_list_open: bool,
@@ -92,7 +93,7 @@ pub struct Toolbar {
 impl Default for Toolbar {
     fn default() -> Self {
         let focus = widgets::id(&buttons::key(buttons::FIRST));
-        Self { tab: Tab::Magnifier, open: None, enter: false, focus, room: egui::Vec2::ZERO, voice_list_open: false }
+        Self { tab: Tab::Magnifier, open: None, enter: false, focus, room: egui::Vec2::ZERO, height: 0.0, voice_list_open: false }
     }
 }
 
@@ -107,18 +108,38 @@ impl Toolbar {
 
         let mut frame = Frame { s, around, asked: Vec::new() };
         self.top_row(ui);
-        self.button_row(ui, &mut frame);
-        for line in around.failures {
-            ui.colored_label(look::palette(&ctx).error, format!("Hotkey {line}"));
-        }
-        self.area(ui, &mut frame);
-        if esc {
-            self.escape(&mut frame, list_open);
-        }
-        self.keep_focus(ui);
-        self.keep_focus_in_view(ui);
-        look::focus_ring(ui);
+        let above = ui.cursor().top() - ui.max_rect().top();
+        // When the window can't be tall enough the rest scrolls, and Menu and the tabs stay.
+        let rest = egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+            self.button_row(ui, &mut frame);
+            for line in around.failures {
+                ui.colored_label(look::palette(&ctx).error, format!("Hotkey {line}"));
+            }
+            self.area(ui, &mut frame);
+            if esc {
+                self.escape(&mut frame, list_open);
+            }
+            self.keep_focus(ui);
+            self.keep_focus_in_view(ui);
+        });
+        self.height = above + rest.content_size.y;
+        let clip = if self.in_top_row() { ui.clip_rect() } else { rest.inner_rect };
+        look::focus_ring(ui, clip);
         frame.asked
+    }
+
+    /// How tall everything is, also what is scrolled out of view.
+    pub fn height(&self) -> f32 {
+        self.height
+    }
+
+    /// The focus is on Menu or a tab, which don't scroll.
+    fn in_top_row(&self) -> bool {
+        self.focus == widgets::id(MENU) || self.on_a_tab()
+    }
+
+    fn on_a_tab(&self) -> bool {
+        buttons::tabs().any(|t| widgets::id(&widgets::tab_key(t.label())) == self.focus)
     }
 
     /// Something always has the keyboard focus: at the start the first button; after egui took it on
@@ -127,13 +148,11 @@ impl Toolbar {
         let ctx = ui.ctx();
         match ctx.memory(|m| m.focused()) {
             Some(id) => {
-                // egui does not scroll to what Tab reaches.
-                if self.focus != id
-                    && let Some(r) = ctx.read_response(id)
-                {
-                    ui.scroll_to_rect(r.rect.expand(look::GAP), None);
+                let moved = std::mem::replace(&mut self.focus, id) != id;
+                if moved {
+                    // egui does not scroll to what Tab reaches.
+                    self.scroll_to_focus(ui);
                 }
-                self.focus = id;
             }
             None => {
                 if ctx.read_response(self.focus).is_none() {
@@ -155,7 +174,13 @@ impl Toolbar {
     /// outside the part that is scrolled to.
     fn keep_focus_in_view(&mut self, ui: &Ui) {
         let room = ui.ctx().content_rect().size();
-        if std::mem::replace(&mut self.room, room) != room
+        if std::mem::replace(&mut self.room, room) != room {
+            self.scroll_to_focus(ui);
+        }
+    }
+
+    fn scroll_to_focus(&self, ui: &Ui) {
+        if !self.in_top_row()
             && let Some(r) = ui.ctx().read_response(self.focus)
         {
             ui.scroll_to_rect(r.rect.expand(look::GAP), None);
@@ -197,7 +222,7 @@ impl Toolbar {
 
     /// Ctrl+Tab and Ctrl+Shift+Tab from anywhere, Left and Right on a tab.
     fn tab_keys(&mut self, ctx: &egui::Context) {
-        let on_a_tab = buttons::tabs().any(|t| widgets::id(&widgets::tab_key(t.label())) == self.focus);
+        let on_a_tab = self.on_a_tab();
         if on_a_tab {
             // Else egui moves the focus with the arrows as well.
             let filter = egui::EventFilter { horizontal_arrows: true, ..Default::default() };

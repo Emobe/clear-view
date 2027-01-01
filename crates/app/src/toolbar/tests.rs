@@ -50,15 +50,13 @@ impl Rig {
                 }
                 look::apply(ui.ctx(), look::with_contrast(rig.palette, rig.s.toolbar_contrast.is_on(false)));
                 egui::CentralPanel::default().show(ui, |ui| {
-                    egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-                        let around = Around { failures: &rig.failures, speech: &rig.speech };
-                        // On a copy that is written back, as app does it.
-                        let before = rig.s.clone();
-                        let mut s = before.clone();
-                        let asked = rig.bar.show(ui, &mut s, &around);
-                        crate::app::apply_changes(&mut rig.s, &before, &s);
-                        rig.asked.extend(asked);
-                    });
+                    let around = Around { failures: &rig.failures, speech: &rig.speech };
+                    // On a copy that is written back, as app does it.
+                    let before = rig.s.clone();
+                    let mut s = before.clone();
+                    let asked = rig.bar.show(ui, &mut s, &around);
+                    crate::app::apply_changes(&mut rig.s, &before, &s);
+                    rig.asked.extend(asked);
                 });
                 // As app.rs does.
                 ui.ctx().set_zoom_factor(rig.s.toolbar_size.scale());
@@ -435,6 +433,50 @@ fn tab_scrolls_to_what_it_reaches() {
 }
 
 #[test]
+fn menu_and_the_tabs_stay_when_the_rest_scrolls() {
+    let mut h = Rig::new(AppState::default()).sized(vec2(look::WIDTH, 300.0));
+    click(&mut h, "Menu, closed");
+    click(&mut h, "All settings");
+    h.get_by_label("Stop").focus();
+    h.run();
+    let menu = h.get_by_label("Menu, open").rect();
+    assert!(menu.top() >= 0.0 && menu.bottom() <= 70.0, "{menu:?}");
+    let stop = h.get_by_label("Stop").rect();
+    assert!(stop.top() >= menu.bottom() && stop.bottom() <= 300.0, "{stop:?}");
+}
+
+/// ADR 0075: the empty part of a slider has an edge of the line's colour, in every palette and every
+/// area.
+#[test]
+fn every_slider_has_an_edge() {
+    for palette in [look::DARK, look::LIGHT, look::CONTRAST] {
+        for area in ["All settings", "Pointer settings, closed", "Window settings, closed"] {
+            let mut h = Rig { palette, ..Rig::new(AppState::default()) }.sized(vec2(look::WIDTH, 2600.0));
+            if area == "All settings" {
+                click(&mut h, "Menu, closed");
+            }
+            click(&mut h, area);
+            let sliders: Vec<_> = h.query_all_by_role(Role::Slider).map(|n| n.rect()).collect();
+            assert!(!sliders.is_empty());
+            let edges: Vec<_> = h
+                .output()
+                .shapes
+                .iter()
+                .filter_map(|s| match &s.shape {
+                    // Of a greyed slider it is fainter, as everything on it.
+                    egui::Shape::Rect(r) if r.fill == egui::Color32::TRANSPARENT && r.stroke.width == 1.5 => Some(r.rect),
+                    _ => None,
+                })
+                .collect();
+            for slider in sliders {
+                let edge = edges.iter().find(|e| (e.center() - slider.center()).length() < 1.0);
+                assert!(edge.is_some_and(|e| e.width() == slider.width()), "{area}: {slider:?}");
+            }
+        }
+    }
+}
+
+#[test]
 fn a_failed_hotkey_is_always_shown() {
     let mut rig = Rig::new(AppState::default());
     rig.failures = vec!["Ctrl+Alt+Shift+Z: in use by another program".into()];
@@ -484,13 +526,9 @@ mod pictures {
         open(&mut h);
         h.remove_cursor();
         h.run();
-        let bottom = h
-            .root()
-            .children_recursive()
-            .filter(|n| CONTROLS.contains(&n.accesskit_node().role()) || n.accesskit_node().role() == Role::Label)
-            .map(|n| n.rect().bottom())
-            .fold(0.0, f32::max);
-        h.set_size(vec2(room.x, (bottom + 34.0).max(look::MIN_SIZE.y).min(room.y)));
+        // `fit_window`'s sum.
+        let height = h.state().bar.height() + 18.0;
+        h.set_size(vec2(room.x, height.max(look::MIN_SIZE.y).min(room.y)));
         h
     }
 

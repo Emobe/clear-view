@@ -168,6 +168,8 @@ pub fn apply(ctx: &egui::Context, p: Palette) {
         s.spacing.slider_rail_height = 10.0;
         s.spacing.scroll = egui::style::ScrollStyle::solid();
         s.spacing.scroll.bar_width = 16.0;
+        // Else the handle has the colour of the bar.
+        s.spacing.scroll.foreground_color = true;
         // A label is not a control: no selecting, no extra stop for a screen reader.
         s.interaction.selectable_labels = false;
     });
@@ -186,11 +188,14 @@ pub fn install_font(ctx: &egui::Context, font: Option<Vec<u8>>) {
 }
 
 /// Draws the ring around whatever has the keyboard focus. Called last, so every control gets the same
-/// ring, egui's own ones too.
-pub fn focus_ring(ui: &egui::Ui) {
+/// ring, egui's own ones too. `clip`: where the controls of `ui` can be seen, so that the ring of one
+/// that is scrolled away is not drawn over others. A list that is open is not cut off.
+pub fn focus_ring(ui: &egui::Ui, clip: egui::Rect) {
     let ctx = ui.ctx();
     let Some(r) = ctx.memory(|m| m.focused()).and_then(|id| ctx.read_response(id)) else { return };
     let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::new("focus-ring")));
+    let clip = if r.layer_id == ui.layer_id() { clip.expand(2.0 * RING) } else { ctx.content_rect() };
+    let painter = painter.with_clip_rect(clip);
     painter.rect_stroke(
         r.rect.expand(RING),
         CornerRadius::same(8),
