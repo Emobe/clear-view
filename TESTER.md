@@ -57,7 +57,7 @@ Tab **Reader**:
 - **Typing echo**: says what you type. Settings: characters, words or both.
 - **Mouse echo**: says the word or line under the mouse pointer when it rests, or the button or icon when there is no text. Settings: which, and how long it has to rest.
 - **Caret**: the arrow keys, Home, End, Page Up and Page Down say the character, word or line you come to in a text box. Not in windows run as administrator.
-- **Reading**: when it is on, the view follows the word while a document is read aloud. Settings: what a reading step is, and how the word is marked.
+- **Reading**: when it says Follow on, the view follows the word while a document is read aloud. Ctrl + Alt + Shift + R reads aloud either way. Settings: what a reading step is, and how the word is marked.
 
 **Menu**:
 

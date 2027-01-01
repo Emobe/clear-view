@@ -30,12 +30,12 @@ pub fn show(ui: &mut Ui, frame: &mut Frame) {
         });
         // Works in every interpolation mode, so it is never greyed out (ADR 0059).
         widgets::check(ui, "Remove colour fringes from text", &mut s.remove_fringes);
-        // Off by default (ADR 0061). Which programs: cv-core's `screen_text::is_asked`.
-        widgets::check(ui, "Redraw text from its font (Brave, Chrome, Edge)", &mut s.redraw_text);
         ui.label(
-            "From 2x zoom, text in these browsers is drawn again at the zoomed size, so it stays sharp. \
+            "Redrawn text: from 2x zoom, text in Brave, Chrome and Edge is drawn again at the zoomed size, so it stays sharp. \
              Text that does not match the picture stays as it is.",
         );
+        // Off by default (ADR 0061). Which programs: cv-core's `screen_text::is_asked`.
+        widgets::check(ui, "Redraw text from its font (Brave, Chrome, Edge)", &mut s.redraw_text);
         ui.label("Follow speed is how fast the view goes after the pointer. At 1 it is there at once.");
         widgets::slider(ui, "Follow speed", &mut s.smooth_speed, 0.01..=1.0, 0.01, "");
     });

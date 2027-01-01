@@ -186,6 +186,9 @@ impl Button {
         match self {
             Self::Colour if state.color_filter == ColorFilter::GreyscaleInverted => "Grey inverted",
             Self::TypingEcho if state.tts_typing_echo == TypingEchoMode::Both => "Both",
+            // "Off" alone would look as if reading aloud were off, and its hotkey works either way.
+            Self::Reading if state.tts_read_follow => "Follow on",
+            Self::Reading => "Follow off",
             _ => self.setting(state),
         }
     }
@@ -385,7 +388,7 @@ mod tests {
     }
 
     #[test]
-    fn only_the_longest_settings_are_cut_short_on_the_button() {
+    fn the_button_says_the_setting_except_where_it_is_too_long_or_unclear() {
         for (filter, short) in [
             (ColorFilter::None, "None"),
             (ColorFilter::Inverted, "Inverted"),
@@ -403,7 +406,8 @@ mod tests {
         }
         let s = AppState::default();
         for b in all_buttons() {
-            assert_eq!(b.short_setting(&s), b.setting(&s), "{b:?}");
+            let short = if b == Button::Reading { "Follow on" } else { b.setting(&s) };
+            assert_eq!(b.short_setting(&s), short, "{b:?}");
         }
     }
 
