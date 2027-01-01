@@ -14,6 +14,9 @@ pub(crate) const FIRST_EDGE: Edge = Edge::Top;
 pub(crate) const FIRST_FILTER: ColorFilter = ColorFilter::Inverted;
 pub(crate) const FIRST_ZOOM: f32 = 2.0;
 
+/// What a button that [can't be used](Button::usable) says under its name.
+pub const NEEDS_SPEECH: &str = "Speech off";
+
 /// A tab of the toolbar. There is no Tools tab until there is a tool to put in it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Tab {
@@ -125,7 +128,7 @@ impl Button {
     /// Whether the button is on, to draw it pressed and to tell a screen reader. `None` for Window
     /// and Pointer, which switch between two things of which neither is "off": their
     /// [`name`](Self::name) says which one it is. The Reader buttons give their own setting, also
-    /// while speech is off.
+    /// while speech is off: the toolbar shows them as off then, see [`usable`](Self::usable).
     pub fn is_on(self, state: &AppState) -> Option<bool> {
         match self {
             Self::Magnifier => Some(state.enabled),
@@ -138,6 +141,15 @@ impl Button {
             Self::MouseEcho => Some(state.tts_mouse_echo != MouseEchoMode::Off),
             Self::Caret => Some(state.tts_caret_echo),
             Self::Reading => Some(state.tts_read_follow),
+        }
+    }
+
+    /// Whether the button can be used now: with speech off, the other Reader buttons do nothing (ADR
+    /// 0074). They show [`NEEDS_SPEECH`] in place of their own setting then, which is kept (ADR 0079).
+    pub fn usable(self, state: &AppState) -> bool {
+        match self {
+            Self::TypingEcho | Self::MouseEcho | Self::Caret | Self::Reading => state.tts_enabled,
+            _ => true,
         }
     }
 
@@ -162,8 +174,8 @@ impl Button {
             Self::Speech => "Speech",
             Self::TypingEcho => "Typing echo",
             Self::MouseEcho => "Mouse echo",
-            Self::Caret => "Caret",
-            Self::Reading => "Reading",
+            Self::Caret => "Text cursor",
+            Self::Reading => "Follow word",
         }
     }
 
@@ -186,9 +198,6 @@ impl Button {
         match self {
             Self::Colour if state.color_filter == ColorFilter::GreyscaleInverted => "Grey inverted",
             Self::TypingEcho if state.tts_typing_echo == TypingEchoMode::Both => "Both",
-            // "Off" alone would look as if reading aloud were off, and its hotkey works either way.
-            Self::Reading if state.tts_read_follow => "Follow on",
-            Self::Reading => "Follow off",
             _ => self.setting(state),
         }
     }
@@ -203,9 +212,8 @@ impl Button {
                 format!("{}, {}", self.label(), self.setting(state).to_lowercase())
             }
             Self::Focus => "Follow keyboard focus".into(),
-            Self::Caret => "Speak caret moves".into(),
-            Self::Reading => "Reading, follow the word".into(),
-            Self::Magnifier | Self::Colour | Self::Speech | Self::TypingEcho | Self::MouseEcho => {
+            Self::Caret => "Speak text cursor moves".into(),
+            Self::Magnifier | Self::Colour | Self::Speech | Self::TypingEcho | Self::MouseEcho | Self::Reading => {
                 self.label().into()
             }
         }
@@ -224,6 +232,23 @@ impl Button {
 }
 
 impl AppState {
+    /// Every setting as it is in `other`, except what a person needs to go on seeing the screen: the
+    /// magnifier on or off, the zoom, the colour filter, and the toolbar's size and contrast (ADR 0079).
+    /// With the default state it is a reset, and with the state from before that it undoes it.
+    pub fn take_settings_of(&mut self, other: AppState) {
+        *self = AppState {
+            enabled: self.enabled,
+            zoom: self.zoom,
+            last_zoom: self.last_zoom,
+            color_filter: self.color_filter,
+            last_filter: self.last_filter,
+            toolbar_size: self.toolbar_size,
+            toolbar_contrast: self.toolbar_contrast,
+            ..other
+        };
+        self.note_last_used();
+    }
+
     /// Notes the docked edge, colour filter and echo modes in use as the ones the toolbar goes back
     /// to, and repairs a remembered value there is no going back to, such as Off.
     ///
@@ -406,9 +431,84 @@ mod tests {
         }
         let s = AppState::default();
         for b in all_buttons() {
-            let short = if b == Button::Reading { "Follow on" } else { b.setting(&s) };
-            assert_eq!(b.short_setting(&s), short, "{b:?}");
+            assert_eq!(b.short_setting(&s), b.setting(&s), "{b:?}");
         }
+    }
+
+    #[test]
+    fn only_the_other_reader_buttons_need_speech() {
+        let off = AppState { tts_enabled: false, ..AppState::default() };
+        for b in all_buttons() {
+            assert!(b.usable(&AppState::default()), "{b:?}");
+            let needs = Tab::Reader.buttons(true).contains(&b) && b != Button::Speech;
+            assert_eq!(b.usable(&off), !needs, "{b:?}");
+        }
+    }
+
+    /// Every setting is another one than the default, so that one that is forgotten shows.
+    #[test]
+    fn a_reset_keeps_only_what_the_screen_is_seen_with_and_can_be_undone() {
+        use crate::{HighlightStyle, Interpolation, ReadUnit, ToolbarContrast, ToolbarSize, Verbosity};
+        let mut mine = AppState {
+            enabled: true,
+            zoom: 14.0,
+            smooth_speed: 0.5,
+            interpolation: Interpolation::Sharp,
+            edge_threshold: 0.9,
+            sharpen_text: true,
+            sharpen_strength: 0.9,
+            remove_fringes: true,
+            redraw_text: true,
+            display_mode: DisplayMode::Docked(Edge::Left),
+            panel_size: 75,
+            panel_follows_monitor: true,
+            color_filter: ColorFilter::Greyscale,
+            pointer_shape: false,
+            pointer_size: 6.0,
+            pointer_outline: 8.0,
+            pointer_fill: [1, 2, 3],
+            pointer_outline_colour: [4, 5, 6],
+            tts_enabled: false,
+            tts_volume: 7,
+            tts_rate_neutral: 93,
+            tts_voice: Some(crate::VoiceId { engine: crate::Engine::Sapi, id: "v".into() }),
+            tts_verbosity: Verbosity::Full,
+            follow_focus: true,
+            tts_typing_echo: TypingEchoMode::Both,
+            tts_caret_echo: false,
+            tts_mouse_echo: MouseEchoMode::Line,
+            tts_mouse_echo_delay_ms: 900,
+            tts_read_unit: ReadUnit::Paragraph,
+            tts_read_follow: false,
+            tts_read_highlight: HighlightStyle::Block,
+            tts_read_highlight_colour: [7, 8, 9],
+            tts_read_highlight_thickness: 9,
+            last_zoom: 5.0,
+            toolbar_size: ToolbarSize::Largest,
+            toolbar_contrast: ToolbarContrast::On,
+            ..AppState::default()
+        };
+        mine.note_last_used();
+        let fields = |s: &AppState| serde_json::to_value(s).unwrap().as_object().unwrap().clone();
+        let d = fields(&AppState::default());
+        for (name, value) in fields(&mine) {
+            assert_ne!(Some(&value), d.get(&name), "{name}: the test needs another value than the default");
+        }
+
+        let mut s = mine.clone();
+        s.take_settings_of(AppState::default());
+        assert!(s.enabled, "the magnifier stays on");
+        let kept: Vec<_> = fields(&s).into_iter().filter(|(name, v)| d.get(name) != Some(v)).map(|(name, _)| name).collect();
+        let mut want = ["zoom", "last_zoom", "color_filter", "last_filter", "toolbar_size", "toolbar_contrast"];
+        want.sort_unstable();
+        let mut kept: Vec<_> = kept.iter().map(String::as_str).collect();
+        kept.sort_unstable();
+        assert_eq!(kept, want);
+
+        // The zoom that was changed since stays as it is now.
+        s.zoom = 3.0;
+        s.take_settings_of(mine.clone());
+        assert_eq!(s, AppState { zoom: 3.0, ..mine });
     }
 
     #[test]

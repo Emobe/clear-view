@@ -4,7 +4,7 @@ use super::super::picture;
 use super::*;
 
 /// Every icon, with its name in the pictures.
-const ALL: [(&str, Icon); 20] = [
+const ALL: [(&str, Icon); 21] = [
     ("Menu", Icon::Menu),
     ("Magnifier on", Icon::Magnifier { on: true }),
     ("Magnifier off", Icon::Magnifier { on: false }),
@@ -14,13 +14,14 @@ const ALL: [(&str, Icon); 20] = [
     ("Window, docked left", Icon::Window(DisplayMode::Docked(Edge::Left))),
     ("Window, docked right", Icon::Window(DisplayMode::Docked(Edge::Right))),
     ("Colour", Icon::Colour),
+    ("Picture", Icon::Picture),
     ("Pointer", Icon::Pointer),
     ("Focus", Icon::Focus),
     ("Speech", Icon::Speech),
     ("Typing echo", Icon::TypingEcho),
     ("Mouse echo", Icon::MouseEcho),
-    ("Caret", Icon::Caret),
-    ("Reading", Icon::Reading),
+    ("Text cursor", Icon::Caret),
+    ("Follow word", Icon::Reading),
     ("Arrow, closed", Icon::Arrow { open: false }),
     ("Arrow, open", Icon::Arrow { open: true }),
     ("Minimise", Icon::Minimise),

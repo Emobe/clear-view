@@ -30,6 +30,8 @@ pub struct Face<'a> {
     /// `Some` for a button that is on or off, `None` for one that switches between two things and
     /// says which in its name.
     pub on: Option<bool>,
+    /// It is drawn as on because what it opens is showing, which its name says.
+    pub open: bool,
 }
 
 /// The id of a toolbar control. Not egui's own numbering, which shifts when a button is added: the
@@ -108,10 +110,10 @@ fn button_and_name(ui: &mut Ui, key: &str, face: &Face) -> (Response, Rect) {
         None => WidgetInfo::labeled(WidgetType::Button, enabled, face.name),
     });
     // Only when it says more than the pressed state or the name.
-    if !matches!(face.state, "On" | "Off") && !face.name.to_lowercase().ends_with(&face.state.to_lowercase()) {
+    if !matches!(face.state, "" | "On" | "Off") && !face.name.to_lowercase().ends_with(&face.state.to_lowercase()) {
         ui.ctx().accesskit_node_builder(r.id, |n| n.set_description(face.state));
     }
-    let c = colours(ui, &r, face.on == Some(true));
+    let c = colours(ui, &r, face.open || face.on == Some(true));
     frame(ui, rect, ROUND, c.ground);
     let x = rect.center().x;
     let icon = Rect::from_center_size(pos2(x, rect.top() + 9.0 + ICON / 2.0), Vec2::splat(ICON));

@@ -4,7 +4,7 @@
 mod zoom;
 
 use cv_core::AppState;
-use cv_core::toolbar::{Button, Tab};
+use cv_core::toolbar::{Button, NEEDS_SPEECH, Tab};
 use egui::Ui;
 
 use super::icons::Icon;
@@ -48,11 +48,26 @@ pub fn icon(button: Button, s: &AppState) -> Icon {
     }
 }
 
-/// Whether `button` can be used now: with speech off, the other Reader buttons do nothing (ADR 0074).
-pub fn usable(button: Button, s: &AppState) -> bool {
-    match button {
-        Button::TypingEcho | Button::MouseEcho | Button::Caret | Button::Reading => s.tts_enabled,
-        _ => true,
+/// The key of the button that opens Picture and text.
+pub const PICTURE: &str = "picture";
+
+/// Picture and text. It switches nothing, so it is no [`Button`], has no arrow, and opens its settings with
+/// a click on any part of it (ADR 0079).
+pub fn picture(ui: &mut Ui, bar: &mut Toolbar) {
+    let open = bar.open == Some(Area::Picture);
+    let face = Face {
+        icon: Icon::Picture,
+        label: "Picture",
+        shown: "and text",
+        state: "",
+        name: if open { "Picture and text, open" } else { "Picture and text, closed" },
+        on: None,
+        open,
+    };
+    widgets::wrap_block(ui, look::BUTTON.x);
+    let r = widgets::button(ui, PICTURE, &face);
+    if r.clicked() {
+        bar.turn(Area::Picture, open, &r);
     }
 }
 
@@ -62,16 +77,18 @@ pub fn show(ui: &mut Ui, bar: &mut Toolbar, button: Button, frame: &mut Frame) {
         return zoom::show(ui, frame);
     }
     let name = button.name(frame.s);
+    let usable = button.usable(frame.s);
     let face = Face {
         icon: icon(button, frame.s),
         label: button.label(),
-        shown: button.short_setting(frame.s),
-        state: button.setting(frame.s),
+        // One that can't be used does nothing, whatever it is set to.
+        shown: if usable { button.short_setting(frame.s) } else { NEEDS_SPEECH },
+        state: if usable { button.setting(frame.s) } else { NEEDS_SPEECH },
         name: &name,
-        on: button.is_on(frame.s),
+        on: button.is_on(frame.s).map(|on| on && usable),
+        open: false,
     };
     let key = key(button);
-    let usable = usable(button, frame.s);
     widgets::wrap_block(ui, if button.has_settings() { widgets::SPLIT_WIDTH } else { look::BUTTON.x });
     ui.add_enabled_ui(usable, |ui| {
         if !button.has_settings() {

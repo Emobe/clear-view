@@ -46,7 +46,7 @@ fn every_speech_setting_works_by_keyboard() {
     assert_eq!(h.state().asked, [Request::RefreshVoices]);
     assert_eq!(focused(&h), "Hazel", "the voice that speaks");
     press(&mut h, Key::ArrowRight);
-    for (name, key) in [("Volume", Key::ArrowDown), ("Rate", Key::ArrowUp), ("Normal", Key::ArrowRight)] {
+    for (name, key) in [("Volume", Key::ArrowDown), ("Speed", Key::ArrowUp), ("Normal", Key::ArrowRight)] {
         while focused(&h) != name {
             press(&mut h, Key::Tab);
         }
@@ -224,7 +224,7 @@ fn the_echoes_go_off_and_back_to_the_last_mode() {
     assert_eq!((h.state().s.tts_mouse_echo, button(&h, "Mouse echo").1), (Mouse::Off, None));
     press(&mut h, Key::Space);
     assert_eq!(h.state().s.tts_mouse_echo, Mouse::Line);
-    click(&mut h, "Speak caret moves");
+    click(&mut h, "Speak text cursor moves");
     assert!(!h.state().s.tts_caret_echo);
     press(&mut h, Key::Space);
     let same = AppState { last_typing_echo: Typing::Both, last_mouse_echo: Mouse::Line, ..start };
@@ -272,6 +272,15 @@ fn every_echo_setting_works_by_keyboard() {
     assert_eq!(focused(&h), "Menu, closed");
 }
 
+/// How many big buttons have the colour of one that is on.
+fn drawn_as_on(h: &Harness<Rig>) -> usize {
+    let on = |s: &egui::epaint::ClippedShape| match &s.shape {
+        egui::Shape::Rect(r) => r.fill == look::DARK.on && r.rect.size() == look::BUTTON,
+        _ => false,
+    };
+    h.output().shapes.iter().filter(|s| on(s)).count()
+}
+
 /// ADR 0074: with speech off only Speech can be used.
 #[test]
 fn with_speech_off_the_other_buttons_are_greyed_and_their_settings_close() {
@@ -287,19 +296,31 @@ fn with_speech_off_the_other_buttons_are_greyed_and_their_settings_close() {
         seen.push(focused(&h));
     }
     assert_eq!(seen, ["Speech settings, closed", "Menu, closed", "Magnifier"]);
-    for name in ["Typing echo", "Typing echo settings, closed", "Mouse echo", "Speak caret moves", "Reading, follow the word"] {
+    for name in ["Typing echo", "Typing echo settings, closed", "Mouse echo", "Speak text cursor moves", "Follow word"] {
         assert!(h.get_by_role_and_label(Role::Button, name).accesskit_node().is_disabled(), "{name}");
         click(&mut h, name);
     }
     assert_eq!(h.state().s, off());
+    // Not as if they did something: what they are set to is kept, and shows again with speech on.
+    let greyed = ["Typing echo", "Mouse echo", "Speak text cursor moves", "Follow word"];
+    for name in greyed {
+        assert_eq!(button(&h, name), (Some(Toggled::False), Some("Speech off".into())), "{name}");
+    }
+    assert_eq!(drawn_as_on(&h), 0);
+    h.state_mut().s.tts_enabled = true;
+    h.run();
+    for name in greyed {
+        assert_eq!(button(&h, name).0, Some(Toggled::True), "{name}");
+    }
+    assert_eq!(drawn_as_on(&h), 5, "with Speech");
 }
 
 #[test]
 fn a_click_on_reading_switches_following_the_word_only() {
     let d = AppState::default();
     let mut h = reader(d.clone());
-    assert_eq!(button(&h, "Reading, follow the word"), (Some(Toggled::True), None));
-    click(&mut h, "Reading, follow the word");
+    assert_eq!(button(&h, "Follow word"), (Some(Toggled::True), None));
+    click(&mut h, "Follow word");
     assert_eq!(h.state().s, AppState { tts_read_follow: false, ..d.clone() });
     press(&mut h, Key::Space);
     assert_eq!(h.state().s, d);
@@ -310,7 +331,7 @@ fn every_reading_setting_works_by_keyboard() {
     use cv_core::{HighlightStyle, ReadUnit};
     let d = AppState::default();
     let mut h = reader(d.clone());
-    enter(&mut h, "Reading settings, closed");
+    enter(&mut h, "Follow word settings, closed");
     assert_eq!(focused(&h), d.tts_read_unit.label());
     press(&mut h, Key::ArrowRight);
     assert_eq!(h.state().s.tts_read_unit, ReadUnit::Paragraph);
@@ -330,7 +351,7 @@ fn every_reading_setting_works_by_keyboard() {
     assert_eq!(h.state().s, want);
     assert_ne!(want.tts_read_highlight_colour, d.tts_read_highlight_colour, "the next named colour");
     press(&mut h, Key::Escape);
-    assert_eq!((h.state().bar.open, focused(&h).as_str()), (None, "Reading settings, closed"));
+    assert_eq!((h.state().bar.open, focused(&h).as_str()), (None, "Follow word settings, closed"));
 }
 
 /// A block has no thickness, and no mark has no colour either.
@@ -340,7 +361,7 @@ fn what_the_highlight_does_not_use_is_greyed() {
     for (style, thickness, colour) in [(Off, true, true), (Frame, false, false), (Underline, false, false), (Block, true, false)] {
         let custom = [1, 2, 3];
         let mut h = reader(AppState { tts_read_highlight: style, tts_read_highlight_colour: custom, ..AppState::default() });
-        click(&mut h, "Reading settings, closed");
+        click(&mut h, "Follow word settings, closed");
         let greyed = |name| h.get_by_role_and_label(Role::SpinButton, name).accesskit_node().is_disabled();
         assert_eq!((greyed("Highlight thickness"), greyed("Highlight colour, red")), (thickness, colour), "{style:?}");
     }
@@ -435,9 +456,9 @@ fn pictures_of_17_2() {
 fn pictures_of_17_3() {
     let d = AppState::default;
     shot("17.3-reader-tab", NORMAL, Rig::new(d()), &|_| {});
-    shot("17.3-reading-open", NORMAL, Rig::new(d()), &|h| enter(h, "Reading settings, closed"));
+    shot("17.3-reading-open", NORMAL, Rig::new(d()), &|h| enter(h, "Follow word settings, closed"));
     let light = Rig { palette: look::LIGHT, ..Rig::new(AppState { tts_read_follow: false, ..d() }) };
-    shot("17.3-reading-off-open-light", NORMAL, light, &|h| enter(h, "Reading settings, closed"));
-    shot("17.3-reading-open-high-contrast", NORMAL, Rig::new(contrast()), &|h| enter(h, "Reading settings, closed"));
+    shot("17.3-reading-off-open-light", NORMAL, light, &|h| enter(h, "Follow word settings, closed"));
+    shot("17.3-reading-open-high-contrast", NORMAL, Rig::new(contrast()), &|h| enter(h, "Follow word settings, closed"));
     shot("17.3-reader-tab-largest", LARGEST, Rig::new(largest()), &|_| {});
 }

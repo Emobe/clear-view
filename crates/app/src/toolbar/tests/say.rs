@@ -157,14 +157,13 @@ fn every_kind_of_control_is_said() {
     let mut t = spoken();
     t.h.get_by_label("Menu, closed").focus();
     t.said();
-    assert_eq!(t.press(Key::Enter), ["Menu, Picture and text, button"]);
-    t.press(Key::Tab);
+    assert_eq!(t.press(Key::Enter), ["Menu, Toolbar size and contrast, button"]);
     assert_eq!(t.press(Key::Tab), ["Hotkeys, button"]);
     assert_eq!(t.press(Key::Enter), ["Hotkeys, Ctrl+Alt+Shift+Z: Magnifier on and off, 1 of 15"]);
     t.h.get_by_label("Menu, open").focus();
     assert_eq!(t.said(), ["Menu, open, button"]);
     assert_eq!(t.press(Key::Enter), ["Menu, Hotkeys, button"], "back to where it was opened");
-    click(&mut t.h, "Picture and text");
+    click(&mut t.h, "Picture and text, closed");
     t.said();
     t.h.get_by_label("Remove colour fringes from text").focus();
     assert_eq!(t.said(), ["Picture and text, Remove colour fringes from text, check box, not checked"]);
@@ -292,6 +291,18 @@ fn nothing_that_tab_reaches_is_silent() {
     }
 }
 
+/// What a reset did is said, and where the keyboard went.
+#[test]
+fn a_reset_and_its_undoing_are_said() {
+    let mut t = spoken();
+    click(&mut t.h, "Menu, closed");
+    t.h.get_by_label("Reset settings").focus();
+    t.said();
+    assert_eq!(t.press(Key::Enter), ["Reset settings, Reset now, button, Keeps zoom and colours"]);
+    assert_eq!(t.press(Key::Enter), ["Undo reset, button, The settings were reset"]);
+    assert_eq!(t.press(Key::Enter), ["Reset now, button, Keeps zoom and colours"]);
+}
+
 /// The Menu's pages are drawn in the same place, so egui gives them one id.
 #[test]
 fn another_page_of_the_menu_is_named() {
@@ -299,5 +310,8 @@ fn another_page_of_the_menu_is_named() {
     t.h.get_by_label("Menu, closed").focus();
     t.said();
     t.press(Key::Enter);
-    assert_eq!(t.press(Key::Enter), ["Picture and text, Interpolation, Bicubic, radio button, checked, 2 of 4"]);
+    assert_eq!(t.press(Key::Enter), ["Toolbar size and contrast, Size, Normal, radio button, checked, 1 of 3"]);
+    t.h.get_by_label("Picture and text, closed").focus();
+    assert_eq!(t.said(), ["Picture and text, closed, button"]);
+    assert_eq!(t.press(Key::Enter), ["Picture and text, Sharpness, Medium, radio button, checked, 2 of 4"]);
 }

@@ -38,25 +38,30 @@ pub enum Request {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Area {
     Menu,
-    /// Menu > Picture and text.
+    /// The Picture button of the Magnifier tab.
     Picture,
     /// Menu > Toolbar size and contrast.
     SizeContrast,
     /// Menu > Hotkeys.
     Hotkeys,
+    /// Menu > Reset settings.
+    Reset,
+    /// Menu > About.
+    About,
     Settings(Button),
 }
 
 impl Area {
     fn of_the_menu(self) -> bool {
-        !matches!(self, Self::Settings(_))
+        !matches!(self, Self::Settings(_) | Self::Picture)
     }
 
     /// The control that opens it, which gets the focus back.
     fn opener(self) -> Id {
         match self {
             Self::Settings(button) => widgets::id(&widgets::arrow_key(&buttons::key(button))),
-            Self::Menu | Self::Picture | Self::SizeContrast | Self::Hotkeys => widgets::id(MENU),
+            Self::Picture => widgets::id(buttons::PICTURE),
+            Self::Menu | Self::SizeContrast | Self::Hotkeys | Self::Reset | Self::About => widgets::id(MENU),
         }
     }
 }
@@ -112,6 +117,10 @@ pub struct Toolbar {
     voices: usize,
     /// Kept while one area is open, and "More voices" with it.
     voice_list: VoiceList,
+    /// The settings from before the last reset, until it is undone. Not saved.
+    before_reset: Option<AppState>,
+    /// It was reset in the last frame, so the button that undoes it gets the focus when it is drawn.
+    just_reset: bool,
 }
 
 impl Default for Toolbar {
@@ -131,6 +140,8 @@ impl Default for Toolbar {
             next: None,
             voices: 0,
             voice_list: VoiceList::default(),
+            before_reset: None,
+            just_reset: false,
         }
     }
 }
@@ -149,7 +160,7 @@ impl Toolbar {
 
         let mut frame = Frame { s, around, asked: Vec::new(), voice_list: std::mem::take(&mut self.voice_list) };
         // A hotkey may switch off what an open area belongs to, and then its arrow is greyed too.
-        self.open = self.open.filter(|area| !matches!(area, Area::Settings(b) if !buttons::usable(*b, frame.s)));
+        self.open = self.open.filter(|area| !matches!(area, Area::Settings(b) if !b.usable(frame.s)));
         self.top_row(ui);
         let above = ui.cursor().top() - ui.max_rect().top();
         // When the window can't be tall enough the rest scrolls, and Menu and the tabs stay.
@@ -333,6 +344,10 @@ impl Toolbar {
             widgets::named(ui, accesskit::Role::Toolbar, self.tab.label());
             for button in buttons::on(self.tab) {
                 buttons::show(ui, self, button, frame);
+                // Beside Colour: both change how the picture looks.
+                if button == Button::Colour {
+                    buttons::picture(ui, self);
+                }
             }
         });
     }
@@ -363,6 +378,8 @@ impl Toolbar {
             Some(Area::Picture) => areas::picture::show(ui, frame),
             Some(Area::Hotkeys) => areas::hotkeys::show(ui, frame),
             Some(Area::SizeContrast) => areas::size_contrast::show(ui, frame),
+            Some(Area::Reset) => areas::reset::show(ui, self, frame),
+            Some(Area::About) => areas::about::show(ui),
             Some(Area::Settings(button)) => {
                 widgets::area(ui, &button.settings_title(), |ui| areas::settings(ui, button, frame));
             }

@@ -89,11 +89,11 @@ fn all() -> [(&'static str, AppState, &'static [&'static str]); 7] {
     [
         ("Window", start(), IN_WINDOW),
         ("Pointer", start(), IN_POINTER),
-        ("Picture and text", start(), &["Edge threshold", "Follow speed"]),
+        ("Picture and text", start(), &["Edge smoothing", "Follow speed"]),
         ("Picture and text", sharpened(), &["Strength", "Follow speed"]),
-        ("Speech", start(), &["Volume", "Rate"]),
+        ("Speech", start(), &["Volume", "Speed"]),
         ("Mouse echo", start(), &["Hover delay"]),
-        ("Reading", start(), &["Highlight thickness"]),
+        ("Follow word", start(), &["Highlight thickness"]),
     ]
 }
 
@@ -102,15 +102,15 @@ fn all() -> [(&'static str, AppState, &'static [&'static str]); 7] {
 fn every_slider_takes_its_steps() {
     for (area, name, up, page_up, page_down, down) in [
         ("Speech", "Volume", "85", "100", "80", "75"),
-        ("Speech", "Rate", "55", "75", "55", "50"),
+        ("Speech", "Speed", "55", "75", "55", "50"),
         ("Mouse echo", "Hover delay", "350 ms", "600 ms", "350 ms", "300 ms"),
         ("Window", "Panel size", "40%", "60%", "40%", "35%"),
         ("Picture and text", "Follow speed", "0.2", "0.45", "0.2", "0.15"),
-        ("Picture and text", "Edge threshold", "0.12", "0.22", "0.12", "0.1"),
+        ("Picture and text", "Edge smoothing", "0.12", "0.22", "0.12", "0.1"),
         ("Pointer", "Pointer size", "1.5", "2.5", "1.5", "1"),
         ("Pointer", "Outline width", "2 px", "4 px", "2 px", "1.5 px"),
         ("Pointer", "Fill colour, green", "106", "156", "106", "101"),
-        ("Reading", "Highlight thickness", "4 px", "7 px", "4 px", "3 px"),
+        ("Follow word", "Highlight thickness", "4 px", "7 px", "4 px", "3 px"),
     ] {
         let s = AppState {
             panel_size: 35,
@@ -375,7 +375,7 @@ fn a_greyed_bar_does_nothing() {
 /// A number typed in one box counts when the bar of another one is used, before it or after it.
 #[test]
 fn a_typed_number_counts_when_a_bar_takes_the_focus() {
-    for (typed, used) in [("Volume", "Rate"), ("Rate", "Volume")] {
+    for (typed, used) in [("Volume", "Speed"), ("Speed", "Volume")] {
         let mut h = opened(AppState { tts_volume: 1, tts_rate_neutral: 1, ..start() }, "Speech");
         go_to(&mut h, typed);
         type_text(&mut h, "33");
@@ -401,7 +401,7 @@ fn a_slider_is_one_number_and_nothing_else() {
     let mut h = opened(start(), "Speech");
     go_to(&mut h, "Volume");
     press(&mut h, Key::Tab);
-    assert_eq!(focused(&h), "Rate");
+    assert_eq!(focused(&h), "Speed");
     press(&mut h, Key::Tab);
     assert_eq!(focused(&h), "Normal");
 }
@@ -536,7 +536,7 @@ fn pictures_of_19_3() {
     save(&mut fitted(Rig { palette: look::LIGHT, ..custom() }, to("Pointer", "")), "19.3-pointer-custom-light");
     save(&mut fitted(named(), to("Speech", "Volume")), "19.3-speech");
     let contrast = AppState { toolbar_contrast: cv_core::ToolbarContrast::On, ..AppState::default() };
-    save(&mut fitted(Rig::new(contrast), to("Speech", "Rate")), "19.3-speech-high-contrast");
+    save(&mut fitted(Rig::new(contrast), to("Speech", "Speed")), "19.3-speech-high-contrast");
     save(&mut fitted(named(), to("Picture and text", "Follow speed")), "19.3-picture-and-text");
     save(&mut fitted_in(narrow, custom(), to("Pointer", "Fill colour, blue")), "19.3-pointer-custom-narrow");
     save(&mut fitted_in(narrow, named(), to("Speech", "Volume")), "19.3-speech-narrow");

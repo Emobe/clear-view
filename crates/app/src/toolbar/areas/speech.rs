@@ -14,10 +14,10 @@ pub fn show(ui: &mut Ui, frame: &mut Frame) {
     voices(ui, frame);
     ui.add_enabled_ui(frame.s.tts_enabled, |ui| {
         let s = &mut *frame.s;
-        for (name, value) in [("Volume", &mut s.tts_volume), ("Rate", &mut s.tts_rate_neutral)] {
+        for (name, value) in [("Volume", &mut s.tts_volume), ("Speed", &mut s.tts_rate_neutral)] {
             widgets::slider(ui, value, 0..=100, &Number::new(name, 5.0, 20.0, ""));
         }
-        widgets::choices(ui, "Detail", &mut s.tts_verbosity, &Verbosity::ALL.map(|v| (v, v.label())));
+        widgets::choices(ui, "How much it says", &mut s.tts_verbosity, &Verbosity::ALL.map(|v| (v, v.label())));
         ui.horizontal_wrapped(|ui| {
             for (name, request) in [("Test voice", Request::TestVoice), ("Stop", Request::StopSpeech)] {
                 let size = vec2(150.0, look::STEP.y);
