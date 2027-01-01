@@ -71,6 +71,13 @@ Milestone 19, on milestone/19-high-zoom, `cargo run --release`. It holds 15, 17 
 8. **Speech switched off**: nothing is said, and the magnifier behaves as before.
 9. 19.7: use it. M11 is done when that passes.
 
+### Verify run, 2027-01-01 (by Claude, at your request)
+
+`scripts/verify/t-19.ps1` on the debug build, with your settings (14x, docked top, 75%), muted: 75 passed, 0 failed, 49 s; settings.json restored with the same hash.
+
+- Passed: 1 for every button on both tabs, by where the running magnifier put the view (`[track]` lines); 2 for Hover delay, without the mouse; 3; 4, where of Window only that the arrow keys change nothing; 5; 6. Of the older lists: typing the zoom, Esc, 1x twice, minimise and Ctrl+Alt+Shift+C, K, M and U with the toolbar in front, speech off, what is saved, and closing.
+- Not run: how the picture looks and how the speech sounds; 7 by ear; dragging a bar; Narrator; toolbar sizes and contrast; typing echo, mouse echo and reading in another program; docking left and right; the view at 14x inside the settings (only the test without a window); closing by Exit and by Ctrl+C; starting again with what was saved.
+
 This changes three points in the lists below: in 15 the arrow keys no longer choose a colour filter or an edge, and there are no colour sliders until you choose Custom colour; in 17 Hover delay no longer goes by 1 ms.
 
 Known and left as it is:
