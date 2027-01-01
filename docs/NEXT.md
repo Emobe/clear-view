@@ -1,7 +1,7 @@
 # Next
 
-State: in-progress
-Item: Milestone 17, the Reader tab and the Menu pages (M9, docs/ROADMAP.md Phase 17), stacked on milestone 15, which waits for your test (PR #194, branch milestone/15-toolbar). 6.8, the tester's week, waits for the toolbar (Phases 15, 17 and 18). Yours and open besides: 16.2 (want, later or no for each of the 121 rows under "For 16.2" in docs/prototypes/zoomtext-features.md), and 14.6, a few days of redrawn text in the browser, which decides 14.7 to 14.10. Open bug, does not block: B-025 (minor). The defaults for sharpening (6.9) and fringe removal (6.10) are not picked yet; both are off. Signing and what waits for it (6.5a, 6.5b, 6.6, 6.7, 13.2) are on hold: do not offer them as next.
+State: awaiting-approval
+Item: Milestone 17, the Reader tab and the Menu pages (M9, docs/ROADMAP.md Phase 17), built and waiting for your test ("Verify" below), stacked on milestone 15, which waits for your test (PR #194, branch milestone/15-toolbar). 6.8, the tester's week, waits for the toolbar (Phases 15, 17 and 18). Yours and open besides: 16.2 (want, later or no for each of the 121 rows under "For 16.2" in docs/prototypes/zoomtext-features.md), and 14.6, a few days of redrawn text in the browser, which decides 14.7 to 14.10. Open bug, does not block: B-025 (minor). The defaults for sharpening (6.9) and fringe removal (6.10) are not picked yet; both are off. Signing and what waits for it (6.5a, 6.5b, 6.6, 6.7, 13.2) are on hold: do not offer them as next.
 Branch: milestone/17-reader-tab
 Yolo run: 15, 17, 18
 ADR: none new for 17; it follows 0073, 0074, 0075, 0076 (auto-accepted under your /flow:yolo on 2026-12-31)
@@ -26,7 +26,7 @@ B-019 was built on 2026-12-25 from ADR 0048 and approved the same day (docs/BUGS
 - 17.1: built, step/17.1-speech-button
 - 17.2: built, step/17.2-echo-buttons
 - 17.3: built, step/17.3-reading-button
-- 17.4: built, step/17.4-menu-pages
+- 17.4: built, step/17.4-menu-pages (what the review found: step/17.5-review-fixes)
 
 ## Milestone 15
 
@@ -42,6 +42,24 @@ B-019 was built on 2026-12-25 from ADR 0048 and approved the same day (docs/BUGS
 - 15.10 (you): use it for a few days. M8 is done when this passes. 17 and 18 do not wait for it.
 
 ## Verify
+
+Milestone 17, on milestone/17-reader-tab, `cargo run --release`. Test milestone 15 first (the next list). Nothing of this was run on your desktop, and no speech was played.
+
+1. **Speech by keyboard**: Ctrl+Tab to Reader, open the settings of Speech. Choose another voice with the arrow keys, change the rate, press Test voice and Stop. Restart: the voice and rate are kept.
+2. **Echoes**: switch Typing echo, Mouse echo and Caret off and on again and try each in Notepad: the mode you had comes back. Ctrl+Alt+Shift+K and M: the buttons show the new mode at once.
+3. **Reading**: read a page with Ctrl+Alt+Shift+R after changing the step, the highlight and its colour, and with the Reading button off and on.
+4. **A number you typed** in Hover delay counts when you click a tab or press Ctrl+Tab straight away.
+5. **Hotkeys** (Menu): go through the list with the arrow keys, once at 10x. Start Clearview a second time with the first still open: the keys that do not work are marked.
+6. **Every old setting**: tick off the list in the PR.
+7. **Speech switched off**: only Speech can be used on the Reader tab, nothing is said, and the magnifier behaves as before. Restart: still off.
+8. Close it with each tab open: the system cursor is back.
+
+Known and left as it is:
+
+- The arrow keys move Hover delay by 1 ms, as in the old panel. Typing a number is quicker.
+- The toolbar does not speak itself yet (18.1), and no screen reader was tried (18.2).
+
+## Verify of milestone 15 (PR #194)
 
 Milestone 15, on milestone/15-toolbar, `cargo run --release`. Nothing of it was run on your desktop: the toolbar was only run without a window by its tests, and no screen reader and no speech were tried.
 
