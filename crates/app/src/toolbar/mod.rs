@@ -233,9 +233,9 @@ impl Toolbar {
         }
     }
 
-    /// The control with the keyboard focus and where it was drawn.
+    /// The control with the keyboard focus, and where the part of it was drawn that has to be seen.
     pub fn focused(&self, ctx: &egui::Context) -> Option<(Id, egui::Rect)> {
-        ctx.read_response(self.focus).map(|r| (self.focus, r.rect))
+        ctx.read_response(self.focus).map(|r| (self.focus, widgets::part_to_see(&r)))
     }
 
     /// In a window that got another size, or shows everything at another one, what has the focus may be

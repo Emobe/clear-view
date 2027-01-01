@@ -38,6 +38,17 @@ pub fn id(key: &str) -> Id {
     Id::new(("toolbar", key))
 }
 
+/// Says which part of a control has to be seen when the keyboard comes to it: what it is called and how
+/// it is set. The magnified view goes there (ADR 0078). Without it the whole control is shown.
+pub fn words(r: &Response, part: Rect) {
+    r.ctx.data_mut(|d| d.insert_temp(r.id.with("words"), part));
+}
+
+/// The part of the control that has to be seen, where it was drawn last.
+pub fn part_to_see(r: &Response) -> Rect {
+    r.ctx.data(|d| d.get_temp(r.id.with("words"))).unwrap_or(r.rect)
+}
+
 /// Whether `r` was pressed with the keyboard or by a screen reader, and not with the mouse.
 pub fn by_keyboard(r: &Response) -> bool {
     r.clicked() && !r.clicked_by(PointerButton::Primary)
@@ -101,6 +112,7 @@ pub fn button(ui: &mut Ui, key: &str, face: &Face) -> Response {
     face.icon.paint(ui.painter(), icon, c);
     text(ui, pos2(x, rect.top() + 62.0), face.label, LABEL, c.ink);
     text(ui, pos2(x, rect.top() + 83.0), face.shown, STATE, c.ink);
+    words(&r, Rect::from_min_max(pos2(rect.left() + 6.0, rect.top() + 50.0), pos2(rect.right() - 6.0, rect.top() + 94.0)));
     r
 }
 
