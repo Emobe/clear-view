@@ -96,6 +96,11 @@ fn text(ui: &Ui, at: egui::Pos2, text: &str, size: f32, ink: Color32) -> Rect {
 
 /// A big button without settings. `key` names it for the focus.
 pub fn button(ui: &mut Ui, key: &str, face: &Face) -> Response {
+    button_and_name(ui, key, face).0
+}
+
+/// The button, and where its name is.
+fn button_and_name(ui: &mut Ui, key: &str, face: &Face) -> (Response, Rect) {
     let (rect, r) = press(ui, id(key), BUTTON);
     let enabled = ui.is_enabled();
     r.widget_info(|| match face.on {
@@ -114,7 +119,7 @@ pub fn button(ui: &mut Ui, key: &str, face: &Face) -> Response {
     let name = text(ui, pos2(x, rect.top() + 62.0), face.label, LABEL, c.ink);
     let state = text(ui, pos2(x, rect.top() + 83.0), face.shown, STATE, c.ink);
     words(&r, name.union(state));
-    r
+    (r, name)
 }
 
 /// The arrow half's key.
@@ -140,7 +145,7 @@ pub fn split_button(ui: &mut Ui, key: &str, face: &Face, arrow_name: &str, open:
     let size = vec2(SPLIT_WIDTH, BUTTON.y);
     ui.allocate_ui_with_layout(size, egui::Layout::left_to_right(egui::Align::Min), |ui| {
         ui.spacing_mut().item_spacing.x = SPLIT_GAP;
-        let main = button(ui, key, face);
+        let (main, name) = button_and_name(ui, key, face);
         let (rect, arrow) = press(ui, id(&arrow_key(key)), vec2(ARROW_WIDTH, BUTTON.y));
         let enabled = ui.is_enabled();
         arrow.widget_info(|| WidgetInfo::labeled(WidgetType::Button, enabled, arrow_name));
@@ -148,7 +153,8 @@ pub fn split_button(ui: &mut Ui, key: &str, face: &Face, arrow_name: &str, open:
         frame(ui, rect, ROUND, c.ground);
         let icon = Rect::from_center_size(rect.center(), Vec2::splat(ARROW_WIDTH - 12.0));
         Icon::Arrow { open }.paint(ui.painter(), icon, c);
-        words(&arrow, icon);
+        // With the button's name, else it can't be told whose arrow it is.
+        words(&arrow, name.union(icon));
         Split { main, arrow }
     })
     .inner

@@ -92,6 +92,14 @@ pub fn not_in_view(h: &Harness<Rig>) -> Option<String> {
             None => return Some(format!("{role:?} {name}: no name is drawn beside it")),
         }
     }
+    // Of an arrow also the name of its button, else it can't be told whose arrow it is.
+    let arrow = name.split_once(" settings, ").filter(|_| role == Role::Button);
+    if let Some((button, _)) = arrow {
+        match name_beside(h, button, control) {
+            Some(beside) => texts.push(beside),
+            None => return Some(format!("{role:?} {name}: its button has no name")),
+        }
+    }
     let only_start = matches!(role, Role::RadioButton | Role::CheckBox | Role::ListItem);
     if role == Role::ListItem {
         texts.truncate(2);
@@ -110,8 +118,10 @@ pub fn not_in_view(h: &Harness<Rig>) -> Option<String> {
             parts.push((text, whole, clip));
         }
     }
-    if parts.is_empty() {
-        parts.extend(icon.map(|i| ("its icon".to_owned(), i, Rect::EVERYTHING)));
+    if parts.is_empty() || arrow.is_some() {
+        // Of a triangle after a long name the tip may be cut off.
+        let most = |i: Rect| if arrow.is_some() { i.shrink2(vec2(0.15 * i.width(), 0.0)) } else { i };
+        parts.extend(icon.map(|i| ("its icon".to_owned(), most(i), Rect::EVERYTHING)));
     }
     if parts.is_empty() {
         return Some(format!("{role:?} {name}: nothing is drawn on it"));
@@ -228,8 +238,10 @@ fn busy_rig(s: AppState) -> Rig {
         voice(Engine::Sapi, LONG, "en-GB"),
         voice(Engine::Sapi, "Microsoft Hedda Desktop - German", "de-DE"),
     ];
+    // So that "More voices" is there.
+    let display_language = "en-GB".into();
     let speaking_with = Some(voices[0].id.clone());
-    let speech = SpeechStatus { state: SpeechState::On, voices, speaking_with, ..SpeechStatus::default() };
+    let speech = SpeechStatus { state: SpeechState::On, voices, speaking_with, display_language, ..SpeechStatus::default() };
     let failures = vec!["Ctrl+Alt+Shift+Up: in use by another program".into()];
     Rig { speech, failures, ..Rig::new(s) }
 }
@@ -329,6 +341,7 @@ fn pictures_of_19_2() {
     for (file, tab, area, name) in [
         ("big-button", "Magnifier", "", "Window, docked bottom"),
         ("arrow", "Magnifier", "", "Window settings, closed"),
+        ("arrow-long-name", "Reader", "", "Typing echo settings, closed"),
         ("zoom", "Magnifier", "", "Zoom"),
         ("zoom-1x", "Magnifier", "", "Zoom 1x"),
         ("tab", "Magnifier", "", "Reader"),
