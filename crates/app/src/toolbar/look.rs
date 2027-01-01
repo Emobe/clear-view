@@ -86,8 +86,8 @@ pub const RING: f32 = 3.0;
 pub const LABEL: f32 = 18.0;
 pub const STATE: f32 = 16.0;
 pub const ROUND: CornerRadius = CornerRadius::same(6);
-/// The window's width at the start: one row of the Magnifier tab's buttons.
-pub const WIDTH: f32 = 1020.0;
+/// The window's width at the start: one row of the Magnifier tab's buttons, also beside a scroll bar.
+pub const WIDTH: f32 = 1040.0;
 pub const MIN_SIZE: Vec2 = vec2(420.0, 190.0);
 
 /// The palette for the Windows app theme. egui says `None` when Windows does not tell.
