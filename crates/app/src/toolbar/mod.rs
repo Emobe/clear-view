@@ -167,6 +167,10 @@ impl Toolbar {
             self.keep_focus_in_view(ui);
         });
         self.height = above + rest.content_size.y;
+        if rest.content_size.y > rest.inner_rect.height() {
+            // egui gives its scroll bar no name.
+            ctx.accesskit_node_builder(rest.id.with(1_usize), |n| n.set_label("Scroll bar"));
+        }
         let voices = around.speech.voices.len();
         if std::mem::replace(&mut self.voices, voices) != voices {
             // The one with the focus may be gone, which shows in the next frame.

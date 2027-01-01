@@ -88,8 +88,9 @@ impl Say {
                 Next::Say { arrived: false, entered: Vec::new(), control: heard.control, before: Some(before.control) }
             }
             before => {
-                let was_in = |id| before.as_ref().is_some_and(|b| b.groups.iter().any(|(g, _)| *g == id));
-                let entered = heard.groups.into_iter().filter(|(id, _)| !was_in(*id)).map(|(_, name)| name).collect();
+                // By name too: another area is drawn in the place of the last one and gets its id.
+                let was_in = |group: &(accesskit::NodeId, String)| before.as_ref().is_some_and(|b| b.groups.contains(group));
+                let entered = heard.groups.into_iter().filter(|group| !was_in(group)).map(|(_, name)| name).collect();
                 Next::Say { arrived: before.is_none(), entered, control: heard.control, before: None }
             }
         }
@@ -205,9 +206,15 @@ fn control(node: &accesskit::Node, size: Option<usize>) -> Control {
     c.position = node.position_in_set().zip(size).and_then(|(at, size)| {
         Position::from_raw(i32::try_from(at + 1).ok()?, i32::try_from(size).ok()?)
     });
-    // The line under a big button says in words what its pressed look shows.
-    let described = node.description();
-    if described.is_none() {
+    // A button says in words what its pressed look shows, and is not "checked".
+    let pressed = match node.toggled() {
+        _ if role != Role::Button => None,
+        Some(accesskit::Toggled::True) => Some("On"),
+        Some(_) => Some("Off"),
+        None => None,
+    };
+    let described = node.description().or(pressed);
+    if role != Role::Button {
         c.states.checked = node.toggled().map(|t| match t {
             accesskit::Toggled::True => Checked::On,
             accesskit::Toggled::False => Checked::Off,
@@ -219,9 +226,7 @@ fn control(node: &accesskit::Node, size: Option<usize>) -> Control {
         Value::Withheld
     } else {
         let value = described.or(node.value()).map(str::to_owned).or_else(number);
-        // "Window, full screen" says it already.
-        let in_name = |v: &String| name.to_lowercase().ends_with(&format!(", {}", v.to_lowercase()));
-        value.filter(|v| !in_name(v)).map_or(Value::None, Value::Text)
+        value.map_or(Value::None, Value::Text)
     };
     c
 }

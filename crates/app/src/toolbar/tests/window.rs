@@ -51,12 +51,12 @@ fn a_click_goes_to_the_last_edge_and_back() {
 }
 
 #[test]
-fn the_name_and_the_line_under_it_say_the_place_and_there_is_no_on_or_off() {
+fn the_name_says_the_place_and_there_is_no_on_or_off() {
     for (place, mode) in PLACES {
         let h = Rig::new(AppState { display_mode: mode, ..AppState::default() }).harness();
         let name = format!("Window, {}", place.to_lowercase());
         let n = h.get_by_role_and_label(Role::Button, &name);
-        assert_eq!(n.accesskit_node().description().as_deref(), Some(place));
+        assert_eq!(n.accesskit_node().description(), None, "the name says it");
         assert_eq!(n.accesskit_node().toggled(), None);
     }
 }

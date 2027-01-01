@@ -202,3 +202,13 @@ fn nothing_that_tab_reaches_is_silent() {
         }
     }
 }
+
+/// The Menu's pages are drawn in the same place, so egui gives them one id.
+#[test]
+fn another_page_of_the_menu_is_named() {
+    let mut t = spoken();
+    t.h.get_by_label("Menu, closed").focus();
+    t.said();
+    t.press(Key::Enter);
+    assert_eq!(t.press(Key::Enter), ["Picture and text, Interpolation, Bicubic, radio button, checked, 2 of 4"]);
+}

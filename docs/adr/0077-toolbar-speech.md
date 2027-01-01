@@ -25,7 +25,7 @@ Option 1.
 
 **The event.** `CoreEvent::ToolbarControl { at, title, arrived, entered, control, before }`, plain data.
 
-- `control`: a `focus::Control` made from the tree's focused node. Its value is the node's description when it has one (the line under a big button: "On", "Inverted"), else its value or number. A description that the name already holds is left out.
+- `control`: a `focus::Control` made from the tree's focused node. Its value is the node's description when it has one (the line under a big button: "Inverted"), else On or Off for a button that is pressed or not, else its value or number.
 - `entered`: names of the groups around it that the last control was not in, the outermost first: "Speech", then "Voice". Without them the choice "Off" says nothing.
 - `arrived`: the toolbar came to the front, or the return hotkey was pressed.
 - `before`: the same control as it was last said, when only its name, state or value changed.

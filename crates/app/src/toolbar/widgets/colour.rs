@@ -3,7 +3,7 @@
 
 use egui::{Color32, Rect, Stroke, StrokeKind, Ui, accesskit, vec2};
 
-use super::{SWATCH, named, pick, rail_and_number, wrap_block};
+use super::{beside, SWATCH, named, pick, rail_and_number, wrap_block};
 use crate::toolbar::look;
 
 /// The colours with a name: strong ones that can be told apart. Blue and Amber are the first
@@ -44,7 +44,7 @@ pub fn colour(ui: &mut Ui, name: &str, value: &mut [u8; 3]) {
         named(ui, accesskit::Role::Group, name);
         // Always there, so that nothing moves when a slider leaves a named colour.
         ui.horizontal(|ui| {
-            ui.label(name);
+            beside(ui, name);
             let (rect, _) = ui.allocate_exact_size(vec2(2.0 * SWATCH, SWATCH), egui::Sense::hover());
             swatch(ui, rect, *value);
             ui.label(title(*value));
@@ -72,7 +72,7 @@ fn channel(ui: &mut Ui, shown: &str, name: &str, value: &mut u8) {
     ui.allocate_ui_with_layout(size, egui::Layout::left_to_right(egui::Align::Center), |ui| {
         ui.set_min_width(PART);
         rail_and_number(ui, name, value, 0..=255, 1.0, "", RAIL);
-        ui.label(shown);
+        beside(ui, shown);
     });
 }
 
