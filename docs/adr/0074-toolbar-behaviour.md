@@ -46,7 +46,7 @@ Option 2.
 | Typing echo | off, or the last mode | the mode | the modes |
 | Mouse echo | off, or the last mode | the mode | the modes, hover delay |
 | Caret | `tts_caret_echo` | On, Off | none |
-| Reading | `tts_read_follow` | On, Off | step unit, highlight, its colour and thickness |
+| Reading | `tts_read_follow` | Follow on, Follow off | step unit, highlight, its colour and thickness |
 
 - A click never opens or closes settings, and the arrow never changes one.
 - **Remembered, and saved**: the last filter that is not None (first: Inverted), the last docked edge (first: Top), the last typing echo mode (first: Characters), the last mouse echo mode (first: Word). They follow the setting wherever it is changed: click, settings area, hotkey, or an older settings file.
@@ -57,7 +57,7 @@ Option 2.
 
 ### For screen readers
 
-- On and off is the button's toggle state, and its name does not change. Window and Pointer switch between two things, so they have no on and off, and the name says which: "Window, docked top". What stands under the name is also the button's description.
+- On and off is the button's toggle state, and its name does not change. Window and Pointer switch between two things, so they have no on and off, and the name says which: "Window, docked top". What stands under the name is also the button's description. Reading shows "Follow on" and is called "Reading, follow the word", because reading aloud works with its hotkey either way; its description is On or Off.
 - The tabs are tabs in a tab list, the buttons are in a tool bar with the tab's name, a settings area is a group with its heading as name.
 
 ### Keyboard
