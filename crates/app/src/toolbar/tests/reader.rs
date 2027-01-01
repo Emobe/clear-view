@@ -179,11 +179,67 @@ fn with_speech_off_the_other_buttons_are_greyed_and_their_settings_close() {
         seen.push(focused(&h));
     }
     assert_eq!(seen, ["Speech settings, closed", "Menu, closed", "Magnifier"]);
-    for name in ["Typing echo", "Typing echo settings, closed", "Mouse echo", "Speak caret moves"] {
+    for name in ["Typing echo", "Typing echo settings, closed", "Mouse echo", "Speak caret moves", "Reading, follow the word"] {
         assert!(h.get_by_role_and_label(Role::Button, name).accesskit_node().is_disabled(), "{name}");
         click(&mut h, name);
     }
     assert_eq!(h.state().s, off());
+}
+
+#[test]
+fn a_click_on_reading_switches_following_the_word_only() {
+    let d = AppState::default();
+    let mut h = reader(d.clone());
+    assert_eq!(button(&h, "Reading, follow the word"), (Some(Toggled::True), Some("On".into())));
+    click(&mut h, "Reading, follow the word");
+    assert_eq!(h.state().s, AppState { tts_read_follow: false, ..d.clone() });
+    press(&mut h, Key::Space);
+    assert_eq!(h.state().s, d);
+}
+
+#[test]
+fn every_reading_setting_works_by_keyboard() {
+    use cv_core::{HighlightStyle, ReadUnit};
+    let d = AppState::default();
+    let mut h = reader(d.clone());
+    enter(&mut h, "Reading settings, closed");
+    assert_eq!(focused(&h), d.tts_read_unit.label());
+    press(&mut h, Key::ArrowRight);
+    assert_eq!(h.state().s.tts_read_unit, ReadUnit::Paragraph);
+    press(&mut h, Key::Tab);
+    press(&mut h, Key::Space);
+    press(&mut h, Key::Tab);
+    press(&mut h, Key::ArrowRight);
+    press(&mut h, Key::Tab);
+    press(&mut h, Key::ArrowRight);
+    // Past the box with the number.
+    press(&mut h, Key::Tab);
+    press(&mut h, Key::Tab);
+    press(&mut h, Key::ArrowRight);
+    let want = AppState {
+        tts_read_unit: ReadUnit::Paragraph,
+        tts_read_follow: !d.tts_read_follow,
+        tts_read_highlight: HighlightStyle::Underline,
+        tts_read_highlight_thickness: d.tts_read_highlight_thickness + 1,
+        tts_read_highlight_colour: h.state().s.tts_read_highlight_colour,
+        ..d.clone()
+    };
+    assert_eq!(h.state().s, want);
+    assert_ne!(want.tts_read_highlight_colour, d.tts_read_highlight_colour, "the next named colour");
+    press(&mut h, Key::Escape);
+    assert_eq!((h.state().bar.open, focused(&h).as_str()), (None, "Reading settings, closed"));
+}
+
+/// A block has no thickness, and no mark has no colour either.
+#[test]
+fn what_the_highlight_does_not_use_is_greyed() {
+    use cv_core::HighlightStyle::*;
+    for (style, thickness, colour) in [(Off, true, true), (Frame, false, false), (Underline, false, false), (Block, true, false)] {
+        let mut h = reader(AppState { tts_read_highlight: style, ..AppState::default() });
+        click(&mut h, "Reading settings, closed");
+        let greyed = |name| h.get_by_role_and_label(Role::Slider, name).accesskit_node().is_disabled();
+        assert_eq!((greyed("Highlight thickness"), greyed("Highlight colour, red")), (thickness, colour), "{style:?}");
+    }
 }
 
 const NORMAL: Vec2 = vec2(look::WIDTH, 860.0);
@@ -238,4 +294,17 @@ fn pictures_of_17_2() {
     shot("17.2-mouse-echo-open-light", NORMAL, light, &|h| enter(h, "Mouse echo settings, closed"));
     shot("17.2-mouse-echo-open-high-contrast", NORMAL, Rig::new(contrast()), &|h| enter(h, "Mouse echo settings, closed"));
     shot("17.2-mouse-echo-open-largest", LARGEST, Rig::new(largest()), &|h| enter(h, "Mouse echo settings, closed"));
+}
+
+/// `CV_SHOTS=<folder> cargo test -p app pictures_of_17_3 -- --ignored`
+#[test]
+#[ignore = "writes pictures"]
+fn pictures_of_17_3() {
+    let d = AppState::default;
+    shot("17.3-reader-tab", NORMAL, Rig::new(d()), &|_| {});
+    shot("17.3-reading-open", NORMAL, Rig::new(d()), &|h| enter(h, "Reading settings, closed"));
+    let light = Rig { palette: look::LIGHT, ..Rig::new(AppState { tts_read_follow: false, ..d() }) };
+    shot("17.3-reading-off-open-light", NORMAL, light, &|h| enter(h, "Reading settings, closed"));
+    shot("17.3-reading-open-high-contrast", NORMAL, Rig::new(contrast()), &|h| enter(h, "Reading settings, closed"));
+    shot("17.3-reader-tab-largest", LARGEST, Rig::new(largest()), &|_| {});
 }

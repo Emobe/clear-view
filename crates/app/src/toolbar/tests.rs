@@ -664,10 +664,10 @@ fn a_narrow_window_wraps_the_buttons() {
 /// Text and controls of every area stay inside the smallest window, beside its scroll bar.
 #[test]
 fn no_area_is_cut_off_in_the_smallest_window() {
-    for area in ["Menu", "All settings", "Toolbar size and contrast", "Window", "Colour", "Pointer", "Speech", "Typing echo", "Mouse echo"] {
+    for area in ["Menu", "All settings", "Toolbar size and contrast", "Window", "Colour", "Pointer", "Speech", "Typing echo", "Mouse echo", "Reading"] {
         let mut h = Rig::new(AppState::default()).sized(vec2(look::MIN_SIZE.x, 400.0));
         h.state_mut().speech = voices();
-        if ["Speech", "Typing echo", "Mouse echo"].contains(&area) {
+        if ["Speech", "Typing echo", "Mouse echo", "Reading"].contains(&area) {
             click(&mut h, "Reader");
             click(&mut h, &format!("{area} settings, closed"));
         } else if ["Window", "Colour", "Pointer"].contains(&area) {

@@ -301,7 +301,7 @@ impl Toolbar {
             Some(Area::AllSettings) => areas::all_settings::show(ui, frame),
             Some(Area::SizeContrast) => areas::size_contrast::show(ui, frame),
             Some(Area::Settings(button)) => {
-                widgets::area(ui, &button.settings_title(), |ui| areas::settings(ui, self, button, frame));
+                widgets::area(ui, &button.settings_title(), |ui| areas::settings(ui, button, frame));
             }
         }
         widgets::forget_first(ui.ctx());
