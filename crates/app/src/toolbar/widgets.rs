@@ -89,8 +89,9 @@ fn frame(ui: &Ui, rect: Rect, round: CornerRadius, fill: Color32) {
     ui.painter().rect(rect, round, fill, line, StrokeKind::Inside);
 }
 
-fn text(ui: &Ui, at: egui::Pos2, text: &str, size: f32, ink: Color32) {
-    ui.painter().text(at, Align2::CENTER_CENTER, text, FontId::proportional(size), ink);
+/// Draws `text` around `at`. Returns where it is.
+fn text(ui: &Ui, at: egui::Pos2, text: &str, size: f32, ink: Color32) -> Rect {
+    ui.painter().text(at, Align2::CENTER_CENTER, text, FontId::proportional(size), ink)
 }
 
 /// A big button without settings. `key` names it for the focus.
@@ -110,9 +111,9 @@ pub fn button(ui: &mut Ui, key: &str, face: &Face) -> Response {
     let x = rect.center().x;
     let icon = Rect::from_center_size(pos2(x, rect.top() + 9.0 + ICON / 2.0), Vec2::splat(ICON));
     face.icon.paint(ui.painter(), icon, c);
-    text(ui, pos2(x, rect.top() + 62.0), face.label, LABEL, c.ink);
-    text(ui, pos2(x, rect.top() + 83.0), face.shown, STATE, c.ink);
-    words(&r, Rect::from_min_max(pos2(rect.left() + 6.0, rect.top() + 50.0), pos2(rect.right() - 6.0, rect.top() + 94.0)));
+    let name = text(ui, pos2(x, rect.top() + 62.0), face.label, LABEL, c.ink);
+    let state = text(ui, pos2(x, rect.top() + 83.0), face.shown, STATE, c.ink);
+    words(&r, name.union(state));
     r
 }
 
@@ -147,6 +148,7 @@ pub fn split_button(ui: &mut Ui, key: &str, face: &Face, arrow_name: &str, open:
         frame(ui, rect, ROUND, c.ground);
         let icon = Rect::from_center_size(rect.center(), Vec2::splat(ARROW_WIDTH - 12.0));
         Icon::Arrow { open }.paint(ui.painter(), icon, c);
+        words(&arrow, icon);
         Split { main, arrow }
     })
     .inner
@@ -175,16 +177,17 @@ pub fn icon_button(ui: &mut Ui, key: &str, size: Vec2, icon: Option<Icon>, shown
     r.widget_info(|| WidgetInfo::labeled(WidgetType::Button, enabled, name));
     let c = colours(ui, &r, on);
     frame(ui, rect, ROUND, c.ground);
-    match icon {
+    let text = match icon {
         None => text(ui, rect.center(), shown, LABEL, c.ink),
         Some(icon) => {
             let side = 24.0;
             let square = Rect::from_center_size(pos2(rect.left() + 12.0 + side / 2.0, rect.center().y), Vec2::splat(side));
             icon.paint(ui.painter(), square, c);
             let at = pos2(square.right() + 10.0, rect.center().y);
-            ui.painter().text(at, Align2::LEFT_CENTER, shown, FontId::proportional(LABEL), c.ink);
+            ui.painter().text(at, Align2::LEFT_CENTER, shown, FontId::proportional(LABEL), c.ink)
         }
-    }
+    };
+    words(&r, text);
     r
 }
 
@@ -205,7 +208,7 @@ pub fn tab(ui: &mut Ui, name: &str, at: usize, chosen: bool) -> Response {
     });
     let c = colours(ui, &r, chosen);
     frame(ui, rect, CornerRadius { nw: 8, ne: 8, sw: 0, se: 0 }, c.ground);
-    text(ui, rect.center(), name, LABEL, c.ink);
+    words(&r, text(ui, rect.center(), name, LABEL, c.ink));
     if chosen {
         let bar = Rect::from_min_max(pos2(rect.left() + 12.0, rect.bottom() - 7.0), pos2(rect.right() - 12.0, rect.bottom() - 3.0));
         ui.painter().rect_filled(bar, 0, c.ink);
