@@ -119,9 +119,11 @@ pub fn not_in_view(h: &Harness<Rig>) -> Option<String> {
         }
     }
     if parts.is_empty() || arrow.is_some() {
-        // Of a triangle after a long name the tip may be cut off.
-        let most = |i: Rect| if arrow.is_some() { i.shrink2(vec2(0.15 * i.width(), 0.0)) } else { i };
-        parts.extend(icon.map(|i| ("its icon".to_owned(), most(i), Rect::EVERYTHING)));
+        // Of an arrow all of it, else the ring around the button's half would not be told from its own.
+        let all = if arrow.is_some() { Some(control) } else { icon };
+        // In height it is a whole button, which does not fit.
+        let all = all.zip(icon).map(|(wide, icon)| Rect::from_x_y_ranges(wide.x_range(), icon.y_range()));
+        parts.extend(all.map(|i| ("its icon".to_owned(), i, Rect::EVERYTHING)));
     }
     if parts.is_empty() {
         return Some(format!("{role:?} {name}: nothing is drawn on it"));

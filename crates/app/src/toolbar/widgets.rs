@@ -153,8 +153,10 @@ pub fn split_button(ui: &mut Ui, key: &str, face: &Face, arrow_name: &str, open:
         frame(ui, rect, ROUND, c.ground);
         let icon = Rect::from_center_size(rect.center(), Vec2::splat(ARROW_WIDTH - 12.0));
         Icon::Arrow { open }.paint(ui.painter(), icon, c);
-        // With the button's name, else it can't be told whose arrow it is.
-        words(&arrow, name.union(icon));
+        // With the button's name, else it can't be told whose arrow it is. Only the middle of the two, which
+        // the view is centred on: put at its left, they would be cut off at the arrow at 14x, and the ring
+        // around the arrow with it.
+        words(&arrow, Rect::from_center_size(pos2(name.left().midpoint(rect.right()), name.center().y), Vec2::splat(2.0)));
         Split { main, arrow }
     })
     .inner
