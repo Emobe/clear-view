@@ -376,6 +376,34 @@ fn a_menu_page_opens_by_keyboard_and_esc_goes_back_to_menu() {
     assert_eq!((h.state().bar.open, focused(&h).as_str()), (None, "Menu, closed"));
 }
 
+/// ADR 0078.
+#[test]
+fn menu_goes_from_a_page_back_to_its_entries_and_then_closes() {
+    let pages = [("Picture and text", Area::Picture), ("Toolbar size and contrast", Area::SizeContrast), ("Hotkeys", Area::Hotkeys)];
+    for (entry, page) in pages {
+        let mut h = Rig::new(AppState::default()).sized(vec2(look::WIDTH, 1000.0));
+        enter(&mut h, "Menu, closed");
+        enter(&mut h, entry);
+        assert_eq!(h.state().bar.open, Some(page));
+        enter(&mut h, "Menu, open");
+        assert_eq!((h.state().bar.open, focused(&h).as_str()), (Some(Area::Menu), entry), "where it was left");
+        // And by mouse, which leaves the focus on Menu.
+        click(&mut h, entry);
+        click(&mut h, "Menu, open");
+        assert_eq!((h.state().bar.open, focused(&h).as_str()), (Some(Area::Menu), "Menu, open"));
+        press(&mut h, Key::Space);
+        assert_eq!((h.state().bar.open, focused(&h).as_str()), (None, "Menu, closed"));
+        // Opened anew it starts at the first again, also after the settings of a button.
+        click(&mut h, "Colour settings, closed");
+        enter(&mut h, "Menu, closed");
+        assert_eq!((h.state().bar.open, focused(&h).as_str()), (Some(Area::Menu), "Picture and text"));
+        // Esc on a page still closes all of it.
+        enter(&mut h, entry);
+        press(&mut h, Key::Escape);
+        assert_eq!((h.state().bar.open, focused(&h).as_str()), (None, "Menu, closed"));
+    }
+}
+
 #[test]
 fn a_menu_page_opened_by_mouse_gives_the_focus_to_menu() {
     let mut h = rig();

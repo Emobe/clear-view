@@ -142,8 +142,9 @@ fn every_kind_of_control_is_said() {
     t.press(Key::Tab);
     assert_eq!(t.press(Key::Tab), ["Hotkeys, button"]);
     assert_eq!(t.press(Key::Enter), ["Hotkeys, Ctrl+Alt+Shift+Z: Magnifier on and off, 1 of 15"]);
-    click(&mut t.h, "Menu, open");
-    click(&mut t.h, "Menu, closed");
+    t.h.get_by_label("Menu, open").focus();
+    assert_eq!(t.said(), ["Menu, open, button"]);
+    assert_eq!(t.press(Key::Enter), ["Menu, Hotkeys, button"], "back to where it was opened");
     click(&mut t.h, "Picture and text");
     t.said();
     t.h.get_by_label("Remove colour fringes from text").focus();

@@ -263,7 +263,8 @@ impl Toolbar {
             let name = if open { "Menu, open" } else { "Menu, closed" };
             let menu = widgets::icon_button(ui, MENU, look::MENU, Some(icons::Icon::Menu), "Menu", name, open);
             if menu.clicked() {
-                self.turn(Area::Menu, open, &menu);
+                // From one of its pages back to its entries, and only from those to closed (ADR 0078).
+                self.turn(Area::Menu, self.open == Some(Area::Menu), &menu);
             }
             ui.add_space(look::GAP);
             ui.horizontal(|ui| {
@@ -326,7 +327,12 @@ impl Toolbar {
 
     fn area(&mut self, ui: &mut Ui, frame: &mut Frame) {
         if self.next.is_none() && std::mem::take(&mut self.enter) {
-            widgets::focus_the_first(ui.ctx());
+            // Back from a page of the Menu: the entry of the page that is still on show here.
+            let left = self.shown.filter(|_| self.open == Some(Area::Menu)).and_then(areas::menu::entry);
+            match left {
+                Some(entry) => ui.memory_mut(|m| m.request_focus(entry)),
+                None => widgets::focus_the_first(ui.ctx()),
+            }
         }
         let opened = std::mem::replace(&mut self.shown, self.open) != self.open;
         if opened {
