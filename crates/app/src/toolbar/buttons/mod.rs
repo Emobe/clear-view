@@ -3,8 +3,8 @@
 
 mod zoom;
 
-use cv_core::AppState;
 use cv_core::toolbar::{Button, Tab};
+use cv_core::{AppState, DisplayMode, Edge};
 use egui::Ui;
 
 use super::icons::Icon;
@@ -12,7 +12,7 @@ use super::widgets::{self, Face};
 use super::{Area, Frame, Toolbar};
 
 /// The buttons that are finished. A tab without any stays hidden (PRODUCT.md: no dead buttons).
-const BUILT: &[Button] = &[Button::Magnifier, Button::Zoom1x];
+const BUILT: &[Button] = &[Button::Magnifier, Button::Zoom1x, Button::Window];
 
 /// The control that has the focus at the start.
 pub const FIRST: Button = Button::Magnifier;
@@ -59,6 +59,14 @@ fn usable(button: Button, s: &AppState) -> bool {
     }
 }
 
+/// The longest line `button` can have under its label, if it is too long for the usual width.
+fn longest(button: Button) -> &'static str {
+    match button {
+        Button::Window => DisplayMode::Docked(Edge::Bottom).label(),
+        _ => "",
+    }
+}
+
 /// Draws `button` and does what was clicked.
 pub fn show(ui: &mut Ui, bar: &mut Toolbar, button: Button, frame: &mut Frame) {
     if button == Button::Zoom1x {
@@ -69,12 +77,18 @@ pub fn show(ui: &mut Ui, bar: &mut Toolbar, button: Button, frame: &mut Frame) {
         icon: icon(button, frame.s),
         label: button.label(),
         state: button.setting(frame.s),
+        longest: longest(button),
         name: &name,
         on: button.is_on(frame.s),
     };
     let key = key(button);
     let usable = usable(button, frame.s);
-    ui.add_enabled_ui(usable, |ui| {
+    // Its room is taken first: what is drawn in a `Ui` of its own does not go to the next line.
+    let size = widgets::size(ui, &face, button.has_settings());
+    ui.allocate_ui_with_layout(size, egui::Layout::left_to_right(egui::Align::Min), |ui| {
+        if !usable {
+            ui.disable();
+        }
         if !button.has_settings() {
             if widgets::button(ui, &key, &face).clicked() {
                 button.click(frame.s);

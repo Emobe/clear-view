@@ -4,8 +4,10 @@
 
 use std::ops::RangeInclusive;
 
+use egui::text::{CCursor, CCursorRange};
+use egui::text_edit::TextEditState;
 use egui::{
-    Align2, Color32, CornerRadius, FontId, Id, PointerButton, Rect, Response, Sense, Stroke, StrokeKind, Ui, Vec2,
+    Align2, Color32, CornerRadius, FontId, Id, Key, PointerButton, Rect, Response, Sense, Stroke, StrokeKind, Ui, Vec2,
     WidgetInfo, WidgetType, accesskit, emath, pos2, vec2,
 };
 
@@ -20,6 +22,8 @@ pub struct Face<'a> {
     pub label: &'a str,
     /// The line under it: "On", "Inverted", "Docked top". Also the button's description.
     pub state: &'a str,
+    /// The longest `state` there is. The button is wide enough for it, so its width never changes.
+    pub longest: &'a str,
     /// Its name for a screen reader. It holds the label.
     pub name: &'a str,
     /// `Some` for a button that is on or off, `None` for one that switches between two things and
@@ -68,9 +72,17 @@ fn text(ui: &Ui, at: egui::Pos2, text: &str, size: f32, ink: Color32) {
     ui.painter().text(at, Align2::CENTER_CENTER, text, FontId::proportional(size), ink);
 }
 
+/// The room a big button takes, with its arrow if it has one. Wider than [`BUTTON`] only when the
+/// longest state asks for it: that text is never made smaller (ADR 0075).
+pub fn size(ui: &Ui, face: &Face, arrow: bool) -> Vec2 {
+    let longest = ui.painter().layout_no_wrap(face.longest.to_owned(), FontId::proportional(STATE), Color32::WHITE);
+    let width = BUTTON.x.max((longest.size().x + 12.0).ceil());
+    vec2(if arrow { width + SPLIT_GAP + ARROW_WIDTH } else { width }, BUTTON.y)
+}
+
 /// A big button without settings. `key` names it for the focus.
 pub fn button(ui: &mut Ui, key: &str, face: &Face) -> Response {
-    let (rect, r) = press(ui, id(key), BUTTON);
+    let (rect, r) = press(ui, id(key), size(ui, face, false));
     let enabled = ui.is_enabled();
     r.widget_info(|| match face.on {
         Some(on) => WidgetInfo::selected(WidgetType::Button, enabled, on, face.name),
@@ -104,8 +116,7 @@ pub struct Split {
 /// too, because our AccessKit reports no expanded state (ADR 0073).
 pub fn split_button(ui: &mut Ui, key: &str, face: &Face, arrow_name: &str, open: bool) -> Split {
     // One block, so the halves wrap to the next line together.
-    let size = vec2(BUTTON.x + SPLIT_GAP + ARROW_WIDTH, BUTTON.y);
-    ui.allocate_ui_with_layout(size, egui::Layout::left_to_right(egui::Align::Min), |ui| {
+    ui.allocate_ui_with_layout(size(ui, face, true), egui::Layout::left_to_right(egui::Align::Min), |ui| {
         ui.spacing_mut().item_spacing.x = SPLIT_GAP;
         let main = button(ui, key, face);
         let (rect, arrow) = press(ui, id(&arrow_key(key)), vec2(ARROW_WIDTH, BUTTON.y));
@@ -229,8 +240,6 @@ pub fn forget_first(ctx: &egui::Context) {
 }
 
 /// One choice out of a few, side by side: `name` in front, then a round button for each.
-// Used by the settings areas from roadmap 15.7 on.
-#[allow(dead_code)]
 pub fn choices<T: PartialEq + Copy>(ui: &mut Ui, name: &str, value: &mut T, all: &[(T, &str)]) {
     ui.horizontal_wrapped(|ui| {
         named(ui, accesskit::Role::RadioGroup, name);
@@ -241,14 +250,33 @@ pub fn choices<T: PartialEq + Copy>(ui: &mut Ui, name: &str, value: &mut T, all:
     });
 }
 
-/// A slider with its name and a box for typing the number.
-#[allow(dead_code)]
+/// A slider with its name and a box for typing the number, which counts on Enter or when the focus
+/// leaves.
 pub fn slider<N: emath::Numeric>(ui: &mut Ui, name: &str, value: &mut N, range: RangeInclusive<N>, step: f64, unit: &str) -> Response {
-    first(ui.add(egui::Slider::new(value, range).step_by(step).suffix(unit).text(name).update_while_editing(false)))
+    // In a narrow window the rail gets shorter, else the name behind it would be cut off.
+    let wide = |t: String| ui.painter().layout_no_wrap(t, FontId::proportional(LABEL), Color32::WHITE).size().x;
+    let number = wide(format!("{}{unit}", range.end().to_f64())) + 2.0 * ui.spacing().button_padding.x;
+    let rest = number.max(ui.spacing().interact_size.x) + wide(name.to_owned()) + 2.0 * ui.spacing().item_spacing.x;
+    let rail = (ui.available_width() - rest).clamp(100.0, ui.spacing().slider_width);
+    let slider = egui::Slider::new(value, range).step_by(step).suffix(unit).text(name).update_while_editing(false);
+    let r = ui
+        .scope(|ui| {
+            ui.spacing_mut().slider_width = rail;
+            ui.add(slider)
+        })
+        .inner;
+    // After Enter in the box the focus stays there: egui marks the text only when the focus comes from
+    // somewhere else, and the next number typed would go behind this one. `r` has the box's id then.
+    if r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
+        let mut edit = TextEditState::load(ui.ctx(), r.id).unwrap_or_default();
+        edit.cursor.set_char_range(Some(CCursorRange::two(CCursor::default(), CCursor::new(usize::MAX))));
+        edit.store(ui.ctx(), r.id);
+        r.request_focus();
+    }
+    first(r)
 }
 
 /// A box to tick.
-#[allow(dead_code)]
 pub fn check(ui: &mut Ui, name: &str, value: &mut bool) -> Response {
     first(ui.checkbox(value, name))
 }

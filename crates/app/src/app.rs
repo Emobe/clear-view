@@ -330,7 +330,7 @@ fn fitted(outer: egui::Rect, frame: f32, wanted: f32, free: egui::Rect) -> (f32,
 /// Copies into `live` every field where `after` differs from `before`; other fields keep
 /// whatever other threads wrote since `before` was taken. Then notes what is in use now as what the
 /// toolbar's buttons go back to, because the panel's own controls don't (roadmap 15.3).
-fn apply_changes(live: &mut AppState, before: &AppState, after: &AppState) {
+pub(crate) fn apply_changes(live: &mut AppState, before: &AppState, after: &AppState) {
     macro_rules! merge {
         ($($field:ident),+ $(,)?) => {
             $(if after.$field != before.$field { live.$field = after.$field; })+
