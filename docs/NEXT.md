@@ -1,7 +1,7 @@
 # Next
 
-State: in-progress
-Item: Milestone 15, the toolbar and the Magnifier tab (M8, docs/ROADMAP.md Phase 15). 6.8, the tester's week, waits for the toolbar (Phases 15, 17 and 18). Yours and open besides: 16.2 (want, later or no for each of the 121 rows under "For 16.2" in docs/prototypes/zoomtext-features.md), and 14.6, a few days of redrawn text in the browser, which decides 14.7 to 14.10. Open bug, does not block: B-025 (minor). The defaults for sharpening (6.9) and fringe removal (6.10) are not picked yet; both are off. Signing and what waits for it (6.5a, 6.5b, 6.6, 6.7, 13.2) are on hold: do not offer them as next.
+State: awaiting-approval
+Item: Milestone 15, the toolbar and the Magnifier tab (M8, docs/ROADMAP.md Phase 15), built and waiting for your test ("Verify" below). 6.8, the tester's week, waits for the toolbar (Phases 15, 17 and 18). Yours and open besides: 16.2 (want, later or no for each of the 121 rows under "For 16.2" in docs/prototypes/zoomtext-features.md), and 14.6, a few days of redrawn text in the browser, which decides 14.7 to 14.10. Open bug, does not block: B-025 (minor). The defaults for sharpening (6.9) and fringe removal (6.10) are not picked yet; both are off. Signing and what waits for it (6.5a, 6.5b, 6.6, 6.7, 13.2) are on hold: do not offer them as next.
 Branch: milestone/15-toolbar
 Yolo run: 15, 17, 18
 ADR: 0073, 0074, 0075, 0076 (auto-accepted under your /flow:yolo on 2026-12-31)
@@ -33,6 +33,31 @@ B-019 was built on 2026-12-25 from ADR 0048 and approved the same day (docs/BUGS
 - 15.8: built, step/15.8-colour-pointer-focus
 - 15.9: built, step/15.9-size-contrast
 - 15.10 (you): use it for a few days. M8 is done when this passes. 17 and 18 do not wait for it.
+
+## Verify
+
+Milestone 15, on milestone/15-toolbar, `cargo run --release`. Nothing of it was run on your desktop: the toolbar was only run without a window by its tests, and no screen reader and no speech were tried.
+
+1. **Zoom**: type a number and press Enter, then Up and Down, then − and + with the mouse. 1x, and 1x again: back to the last zoom. Esc while typing drops only the number.
+2. **Keyboard only**: put the mouse aside. Tab through everything; you always see where the focus is. In a group of choices the arrow keys choose, and Tab goes on to the next control. Ctrl+Alt+Shift+S while the focus is on Volume: Tab still works.
+3. **Hold Enter on Magnifier**: it switches once and does not flash.
+4. **Esc and the return hotkey**: Esc closes the settings, then minimises. Click another program and press Ctrl+Alt+Shift+C: the toolbar is back and Tab moves in it without a click. Again with the toolbar open behind another program (it does not move or change size), again at 10x, and once with speech switched off. With a menu open in the other program Windows may refuse; afterwards it works again.
+5. **At 10x, full screen**: reach every button with the keyboard. The view follows, and goes back to where you were when you leave the toolbar.
+6. **Window**: a click docks at the last edge and a click goes back. In its settings all four edges, and the panel size by arrows and by typing. Dock left, go to full screen, restart, click: left again.
+7. **Colour, Pointer, Focus**: Colour twice, then choose Greyscale and click twice. Pointer: size, a named colour, a colour by its sliders, circle and back. Focus on: the view follows Tab in another program.
+8. **Size and contrast** (Menu, "Toolbar size and contrast"): the three sizes by keyboard. The window grows and shrinks, stays on the screen and keeps the focus. Read every label at 1x from your normal distance. Restart at Largest with high contrast on. Automatic with a Windows contrast theme, switched on while the toolbar is minimised.
+9. **All settings**: every setting of the old panel is there and works, and your saved settings are kept.
+10. Drag the window narrower: the buttons wrap and the window ends at the right height.
+11. Close it in every way (the cross, Menu then Exit, Ctrl+C): the system cursor is back.
+12. Use it for a few days (15.10). M8 is done when that passes.
+
+Known and left as it is:
+
+- At Largest on a 1920 wide screen Focus goes to a second row, and long settings (Pointer, All settings) scroll. Menu and the tabs stay in place.
+- 1x goes back to the zoom that the 1x button left, not to one you passed with the hotkeys on the way down.
+- Choosing a colour filter or an edge with the arrow keys passes the ones between.
+- All settings repeats what the buttons have until 17.4.
+- The toolbar does not speak itself yet (18.1), and no screen reader was tried (18.2).
 
 ## Toolbar plan (2026-12-31)
 
