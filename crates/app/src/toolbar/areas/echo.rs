@@ -7,17 +7,18 @@ use crate::toolbar::{Frame, widgets};
 
 pub fn typing(ui: &mut Ui, frame: &mut Frame) {
     let modes = TypingEchoMode::ALL.map(|m| (m, m.label()));
-    widgets::choices(ui, "Typing echo", &mut frame.s.tts_typing_echo, &modes);
+    // What explains a control stands before it, so that it is in view when Tab scrolls to the control.
     ui.label("Says what you type. Ctrl+Alt+Shift+K goes through these.");
+    widgets::choices(ui, "Typing echo", &mut frame.s.tts_typing_echo, &modes);
 }
 
 pub fn mouse(ui: &mut Ui, frame: &mut Frame) {
     let s = &mut *frame.s;
-    widgets::choices(ui, "Mouse echo", &mut s.tts_mouse_echo, &MouseEchoMode::ALL.map(|m| (m, m.label())));
     ui.label("Says the word, line or item under the pointer when it rests. Ctrl+Alt+Shift+M goes through these.");
+    widgets::choices(ui, "Mouse echo", &mut s.tts_mouse_echo, &MouseEchoMode::ALL.map(|m| (m, m.label())));
+    ui.label("The hover delay is how long the pointer rests before mouse echo speaks.");
     ui.add_enabled_ui(s.tts_mouse_echo != MouseEchoMode::Off, |ui| {
         let delays = MOUSE_ECHO_DELAY_MIN..=MOUSE_ECHO_DELAY_MAX;
         widgets::slider(ui, "Hover delay", &mut s.tts_mouse_echo_delay_ms, delays, 1.0, " ms");
     });
-    ui.label("The hover delay is how long the pointer rests before mouse echo speaks.");
 }

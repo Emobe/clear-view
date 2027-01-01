@@ -397,7 +397,7 @@ fn every_setting_of_the_old_panel_has_a_place() {
         ("Speech", "Hazel (OneCore)|Volume|Rate|Brief|Normal|Full|Test voice|Stop"),
         ("Typing echo", "Off|Characters|Words|Characters and words"),
         ("Mouse echo", "Off|Word|Line|Hover delay"),
-        ("Reading", "Word|Line|Sentence|Paragraph|Follow the word being read|Off|Frame|Underline|Block|\
+        ("Reading", "Word|Line|Sentence|Paragraph|Off|Frame|Underline|Block|\
                      Highlight thickness|Highlight colour, red"),
     ] {
         let mut h = Rig::new(AppState::default()).sized(vec2(look::WIDTH, 2000.0));
@@ -413,7 +413,7 @@ fn every_setting_of_the_old_panel_has_a_place() {
         assert!(h.query_all_by_label(name).next().is_some(), "{name}");
     }
     click(&mut h, "Reader");
-    for name in ["Speech", "Speak caret moves"] {
+    for name in ["Speech", "Speak caret moves", "Reading, follow the word"] {
         assert!(h.query_all_by_label(name).next().is_some(), "{name}");
     }
 }
@@ -595,6 +595,121 @@ fn minimised_by_keyboard_the_focus_waits_on_menu() {
     assert_eq!((h.state().asked.as_slice(), focused(&h).as_str()), ([Request::Minimise].as_slice(), "Menu, closed"));
 }
 
+/// ADR 0074: a typed number counts on Enter or when the focus leaves, whatever it leaves for.
+#[test]
+fn a_typed_number_counts_when_the_focus_leaves() {
+    let typed = |h: &mut Harness<Rig>, text: &str| {
+        h.event(egui::Event::Text(text.into()));
+        h.run();
+    };
+    let ctrl_tab = |h: &mut Harness<Rig>| {
+        h.key_press_modifiers(Modifiers::CTRL, Key::Tab);
+        h.run();
+    };
+    for leave in ["Ctrl+Tab", "Reader", "Menu, closed", "Window settings, closed"] {
+        let mut h = rig();
+        h.get_by_label("Zoom").focus();
+        h.run();
+        typed(&mut h, "12");
+        if leave == "Ctrl+Tab" { ctrl_tab(&mut h) } else { click(&mut h, leave) }
+        assert_eq!(h.state().s.zoom, 12.0, "{leave}");
+    }
+    for leave in ["Ctrl+Tab", "Magnifier", "Menu, closed", "Speech settings, closed"] {
+        let mut h = Rig::new(AppState::default()).sized(vec2(look::WIDTH, 800.0));
+        open(&mut h, "Mouse echo");
+        h.get_by_role_and_label(Role::SpinButton, "Hover delay").focus();
+        h.run();
+        typed(&mut h, "900");
+        if leave == "Ctrl+Tab" { ctrl_tab(&mut h) } else { click(&mut h, leave) }
+        assert_eq!(h.state().s.tts_mouse_echo_delay_ms, 900, "{leave}");
+    }
+}
+
+/// What the SAPI voices of Windows are called.
+const LONG: &str = "Microsoft Hazel Desktop - English (Great Britain)";
+
+#[test]
+fn a_voice_that_stands_in_for_a_missing_one_can_be_chosen() {
+    use cv_core::voice::{Engine, VoiceId};
+    for press_it in [true, false] {
+        let gone = VoiceId { engine: Engine::Sapi, id: "gone".into() };
+        let s = AppState { tts_voice: Some(gone), ..AppState::default() };
+        let mut h = Rig::new(s).sized(vec2(look::WIDTH, 800.0));
+        let mut one = voices();
+        one.voices.truncate(1);
+        one.saved_missing = true;
+        h.state_mut().speech = one.clone();
+        open(&mut h, "Speech");
+        if press_it {
+            h.get_by_label("Hazel (OneCore)").focus();
+            h.run();
+            press(&mut h, Key::Space);
+        } else {
+            click(&mut h, "Hazel (OneCore)");
+        }
+        assert_eq!(h.state().s.tts_voice, one.speaking_with);
+    }
+}
+
+#[test]
+fn two_voices_with_one_name_are_two_choices() {
+    let mut h = Rig::new(AppState::default()).sized(vec2(look::WIDTH, 800.0));
+    let mut two = voices();
+    two.voices[1].name = "Hazel".into();
+    h.state_mut().speech = two.clone();
+    open(&mut h, "Speech");
+    h.get_all_by_label("Hazel (OneCore)").next().unwrap().focus();
+    h.run();
+    press(&mut h, Key::ArrowRight);
+    assert_eq!(h.state().s.tts_voice, Some(two.voices[1].id.clone()));
+    assert_eq!(focused(&h), "Hazel (OneCore)");
+}
+
+#[test]
+fn a_reader_that_cannot_speak_says_why_with_its_settings_closed() {
+    use cv_core::voice::SpeechState;
+    for state in [SpeechState::NoVoices, SpeechState::NoUsableVoice, SpeechState::Failed] {
+        let mut h = Rig::new(AppState::default()).sized(vec2(look::WIDTH, 800.0));
+        h.state_mut().speech = SpeechStatus { state, ..SpeechStatus::default() };
+        let why = cv_core::voice::voice_note(&h.state().speech).unwrap();
+        h.run();
+        assert!(h.query_by_label(&why).is_none(), "not on the Magnifier tab");
+        click(&mut h, "Reader");
+        h.get_by_label(&why);
+        click(&mut h, "Speech settings, closed");
+        assert_eq!(h.query_all_by_label(&why).count(), 1, "once");
+    }
+}
+
+/// Text can't have the focus, so Tab has to scroll it into view on its way (at the largest size).
+#[test]
+fn every_text_comes_into_view_by_tab() {
+    for area in AREAS {
+        for size in [vec2(952.0, 500.0), vec2(look::MIN_SIZE.x, 400.0)] {
+            let mut rig = Rig::new(AppState::default());
+            rig.speech = voices();
+            rig.failures = vec!["Ctrl+Alt+Shift+M: in use by another program".into()];
+            let mut h = rig.sized(size);
+            open(&mut h, area);
+            let labels = |h: &Harness<Rig>, all: bool| -> Vec<String> {
+                let root = h.root();
+                let labels = root.children_recursive().filter(|n| n.accesskit_node().role() == Role::Label && !n.accesskit_node().is_disabled());
+                labels
+                    .filter(|n| all || n.rect().top() >= 60.0 && n.rect().bottom() <= size.y)
+                    .filter_map(|n| n.accesskit_node().value())
+                    .collect()
+            };
+            let mut seen = labels(&h, false);
+            for _ in 0..40 {
+                press(&mut h, Key::Tab);
+                seen.extend(labels(&h, false));
+            }
+            let missed: Vec<_> = labels(&h, true).into_iter().filter(|l| !seen.contains(l)).collect();
+            assert!(missed.is_empty(), "{area} at {size:?}: {missed:?}");
+        }
+    }
+}
+
 #[test]
 fn a_group_of_choices_is_one_stop_and_the_arrows_choose() {
     use cv_core::ColorFilter::*;
@@ -739,6 +854,7 @@ fn no_area_is_cut_off_in_the_smallest_window() {
     for area in AREAS {
         let mut h = Rig::new(AppState::default()).sized(vec2(look::MIN_SIZE.x, 400.0));
         h.state_mut().speech = voices();
+        h.state_mut().speech.voices[1].name = LONG.into();
         open(&mut h, area);
         for n in h.root().children_recursive() {
             let node = n.accesskit_node();
@@ -782,63 +898,6 @@ mod pictures {
         h
     }
 
-    /// What the Reader tab will look like, for the owner. Nothing in it works; Phase 17 builds it.
-    #[test]
-    #[ignore = "writes pictures"]
-    fn reader_tab_mock_up() {
-        use super::super::{icons::Icon, widgets::*};
-        use cv_core::toolbar::{Button, Tab};
-        let s = AppState::default();
-        let mut step = false;
-        let mut h = Harness::builder().with_size(vec2(look::WIDTH, 500.0)).build_ui(move |ui| {
-            if !step {
-                step = true;
-                look::install_font(ui.ctx(), crate::platform::ui_font());
-            }
-            look::apply(ui.ctx(), look::DARK);
-            egui::CentralPanel::default().show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.y = 0.0;
-                    icon_button(ui, "menu", look::MENU, Some(Icon::Menu), "Menu", "Menu", false);
-                    ui.add_space(look::GAP);
-                    tab(ui, "Magnifier", false);
-                    tab(ui, "Reader", true);
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.label("MOCK-UP: the Reader tab is not built yet")
-                    });
-                });
-                ui.separator();
-                ui.horizontal_wrapped(|ui| {
-                    for &b in Tab::Reader.buttons(true) {
-                        let (icon, name) = (super::super::buttons::icon(b, &s), b.name(&s));
-                        let (shown, state) = (b.short_setting(&s), b.setting(&s));
-                        let face = Face { icon, label: b.label(), shown, state, name: &name, on: b.is_on(&s) };
-                        match b.has_settings() {
-                            true => drop(split_button(ui, &name, &face, "", b == Button::Speech)),
-                            false => drop(button(ui, &name, &face)),
-                        }
-                    }
-                });
-                area(ui, "Speech settings", |ui| {
-                    let (mut voice, mut volume, mut rate, mut detail) = (0, 80, 50, 1);
-                    choices(ui, "Voice", &mut voice, &[(0, "Hazel"), (1, "George"), (2, "Zira")]);
-                    slider(ui, "Volume", &mut volume, 0..=100, 1.0, "");
-                    slider(ui, "Rate", &mut rate, 0..=100, 1.0, "");
-                    choices(ui, "Detail", &mut detail, &[(0, "Short"), (1, "Normal"), (2, "Full")]);
-                    ui.horizontal(|ui| {
-                        for t in ["Test voice", "Stop"] {
-                            text_button(ui, t, vec2(150.0, 44.0), t, t, false);
-                        }
-                    });
-                });
-            });
-        });
-        h.run();
-        let Some(dir) = std::env::var_os("CV_SHOTS") else { return };
-        let picture = h.render().expect("a picture");
-        picture.save(std::path::Path::new(&dir).join("15.2-mockup-reader-tab.png")).expect("saved");
-    }
-
     #[test]
     #[ignore = "writes pictures"]
     fn magnifier_tab() {
@@ -849,6 +908,20 @@ mod pictures {
             h.run();
         }), "15.4-light-zoom-focus");
         save(&mut fitted(Rig::new(on.clone()), |h| enter(h, "Menu, closed")), "15.4-menu-open");
+    }
+
+    /// `CV_SHOTS=<folder> cargo test -p app pictures_of_17_5 -- --ignored`
+    #[test]
+    #[ignore = "writes pictures"]
+    fn pictures_of_17_5() {
+        let mut failed = Rig::new(AppState::default());
+        failed.speech = SpeechStatus { state: cv_core::voice::SpeechState::NoVoices, ..SpeechStatus::default() };
+        save(&mut fitted(failed, |h| click(h, "Reader")), "17.5-no-voices");
+        let mut long = Rig::new(AppState::default());
+        long.speech = voices();
+        long.speech.voices[1].name = LONG.into();
+        let narrow = vec2(look::MIN_SIZE.x, 900.0);
+        save(&mut fitted_in(narrow, long, |h| open(h, "Speech")), "17.5-long-voice-narrow");
     }
 
     /// `CV_SHOTS=<folder> cargo test -p app pictures_of_17_4 -- --ignored`

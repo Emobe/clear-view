@@ -207,8 +207,6 @@ fn every_reading_setting_works_by_keyboard() {
     press(&mut h, Key::ArrowRight);
     assert_eq!(h.state().s.tts_read_unit, ReadUnit::Paragraph);
     press(&mut h, Key::Tab);
-    press(&mut h, Key::Space);
-    press(&mut h, Key::Tab);
     press(&mut h, Key::ArrowRight);
     press(&mut h, Key::Tab);
     press(&mut h, Key::ArrowRight);
@@ -218,7 +216,6 @@ fn every_reading_setting_works_by_keyboard() {
     press(&mut h, Key::ArrowRight);
     let want = AppState {
         tts_read_unit: ReadUnit::Paragraph,
-        tts_read_follow: !d.tts_read_follow,
         tts_read_highlight: HighlightStyle::Underline,
         tts_read_highlight_thickness: d.tts_read_highlight_thickness + 1,
         tts_read_highlight_colour: h.state().s.tts_read_highlight_colour,

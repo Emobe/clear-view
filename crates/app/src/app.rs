@@ -25,7 +25,7 @@ pub struct Panel {
 
 pub type PanelSlot = Arc<Panel>;
 
-/// One line per binding that failed to register, for the settings panel. Filled once at startup
+/// One line per binding that failed to register, for the toolbar. Filled once at startup
 /// by the hotkey thread; never saved.
 pub type HotkeyFailures = Arc<Mutex<Vec<String>>>;
 
@@ -351,7 +351,7 @@ fn in_front(ctx: &egui::Context) -> bool {
 
 /// Copies into `live` every field where `after` differs from `before`; other fields keep
 /// whatever other threads wrote since `before` was taken. Then notes what is in use now as what the
-/// toolbar's buttons go back to, because the panel's own controls don't (roadmap 15.3).
+/// toolbar's buttons go back to, because the settings under them don't (roadmap 15.3).
 pub(crate) fn apply_changes(live: &mut AppState, before: &AppState, after: &AppState) {
     macro_rules! merge {
         ($($field:ident),+ $(,)?) => {
@@ -625,7 +625,7 @@ mod tests {
         assert_eq!(live.pointer_size, 3.0);
     }
 
-    /// Roadmap 15.3: what the panel's own controls pick is what the toolbar's buttons go back to,
+    /// Roadmap 15.3: what the settings pick is what the toolbar's buttons go back to,
     /// also after it is switched off here.
     #[test]
     fn what_the_panel_picks_is_remembered() {
@@ -655,7 +655,7 @@ mod tests {
         assert_eq!(live.last_mouse_echo, cv_core::MouseEchoMode::Line);
     }
 
-    /// A toolbar click on the panel's copy of the state reaches the live one whole.
+    /// A toolbar click on its copy of the state reaches the live one whole.
     #[test]
     fn every_toolbar_click_is_copied() {
         use cv_core::toolbar::Tab;

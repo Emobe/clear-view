@@ -93,6 +93,11 @@ pub struct Toolbar {
     shown: Option<Area>,
     /// Something was typed in the number box with the focus, and not taken yet.
     typed: bool,
+    /// The tab and the area to show from the next frame on. Not at once: a number box that is left
+    /// takes what was typed in it only while it is still drawn.
+    next: Option<(Tab, Option<Area>)>,
+    /// How many voices there were in the last frame.
+    voices: usize,
 }
 
 impl Default for Toolbar {
@@ -108,6 +113,8 @@ impl Default for Toolbar {
             offset: 0.0,
             shown: None,
             typed: false,
+            next: None,
+            voices: 0,
         }
     }
 }
@@ -132,7 +139,15 @@ impl Toolbar {
             for line in around.failures {
                 ui.colored_label(look::palette(&ctx).error, format!("Hotkey {line}"));
             }
+            // Also with the speech settings closed: the Speech button says On, and nothing is heard.
+            if let Some(why) = areas::speech::failure(&frame).filter(|_| self.tab == Tab::Reader) {
+                ui.colored_label(look::palette(&ctx).error, why);
+            }
             self.area(ui, &mut frame);
+            if let Some((tab, open)) = self.next.take() {
+                (self.tab, self.open) = (tab, open);
+                ctx.request_repaint();
+            }
             if esc {
                 self.escape(&mut frame);
             }
@@ -140,6 +155,11 @@ impl Toolbar {
             self.keep_focus_in_view(ui);
         });
         self.height = above + rest.content_size.y;
+        let voices = around.speech.voices.len();
+        if std::mem::replace(&mut self.voices, voices) != voices {
+            // The one with the focus may be gone, which shows in the next frame.
+            ctx.request_repaint();
+        }
         let offset = rest.state.offset.y;
         if std::mem::replace(&mut self.offset, offset) != offset {
             // In a window that grew, egui takes back what was scrolled too far only after drawing.
@@ -242,8 +262,7 @@ impl Toolbar {
 
     fn choose(&mut self, tab: Tab) {
         if self.tab != tab {
-            self.tab = tab;
-            self.open = None;
+            self.next = Some((tab, None));
         }
     }
 
@@ -284,7 +303,7 @@ impl Toolbar {
     }
 
     fn area(&mut self, ui: &mut Ui, frame: &mut Frame) {
-        if std::mem::take(&mut self.enter) {
+        if self.next.is_none() && std::mem::take(&mut self.enter) {
             widgets::focus_the_first(ui.ctx());
         }
         let opened = std::mem::replace(&mut self.shown, self.open) != self.open;
@@ -307,16 +326,12 @@ impl Toolbar {
             }
         }
         widgets::forget_first(ui.ctx());
-        if self.enter {
-            // The Menu opened another area, which is drawn from the next frame on.
-            ui.ctx().request_repaint();
-        }
     }
 
     /// The control that opens `area` was pressed: `open` says whether it was showing. Opened by
     /// keyboard, the area's first control gets the focus.
     fn turn(&mut self, area: Area, open: bool, by: &egui::Response) {
-        self.open = (!open).then_some(area);
+        self.next = Some((self.tab, (!open).then_some(area)));
         self.enter = !open && widgets::by_keyboard(by);
     }
 
