@@ -511,6 +511,7 @@ pub fn utterances_for(event: &CoreEvent, settings: &SpeechSettings) -> Vec<Utter
         CoreEvent::WindowRead { app, window, nodes, outcome, .. } => {
             window_read_utterances(app.as_ref(), window, nodes, *outcome, settings.verbosity)
         }
+        CoreEvent::ToolbarControl { quiet: true, .. } => Vec::new(),
         CoreEvent::ToolbarControl { title, arrived, entered, control, before, .. } => {
             let title = arrived.then_some(title.as_str());
             crate::wording::toolbar_utterances(title, entered, control, before.as_ref(), settings.verbosity)
@@ -641,8 +642,9 @@ impl FocusMemory {
         Self::default()
     }
 
-    /// Remembers a focus event, also one of our own toolbar (ADR 0077). Other events change nothing. Call it for every event, also one
-    /// the queue refuses as late: the focus really did move.
+    /// Remembers a focus event, also one of our own toolbar (ADR 0077). Other events change
+    /// nothing. Call it for every event, also one the queue refuses as late: the focus really did
+    /// move.
     pub fn observe(&mut self, event: &CoreEvent) {
         match event {
             CoreEvent::FocusChanged { window, control, .. } => self.last = Some((window.clone(), control.clone())),
@@ -2000,18 +2002,20 @@ mod tests {
     /// ADR 0077: it is spoken like another program's control, and the reading keys answer for it.
     #[test]
     fn the_toolbars_control_is_said_and_remembered() {
-        let event = |before| CoreEvent::ToolbarControl {
+        let event = |quiet| CoreEvent::ToolbarControl {
             at: t0(),
             title: "Clearview".into(),
+            quiet,
             arrived: true,
             entered: Vec::new(),
             control: Control::new("Magnifier", Role::Button, FocusSource::Toolbar),
-            before,
+            before: None,
         };
         let on = on(Verbosity::Normal);
-        assert_eq!(utterances_for(&event(None), &on), vec![u(Kind::Focus, "Clearview"), u(Kind::Focus, "Magnifier, button")]);
-        assert!(utterances_for(&event(None), &SpeechSettings { enabled: false, ..on }).is_empty());
-        let m = remembering(&event(None));
+        assert_eq!(utterances_for(&event(false), &on), vec![u(Kind::Focus, "Clearview"), u(Kind::Focus, "Magnifier, button")]);
+        assert!(utterances_for(&event(false), &SpeechSettings { enabled: false, ..on }).is_empty());
+        assert!(utterances_for(&event(true), &on).is_empty());
+        let m = remembering(&event(true));
         assert_eq!(m.utterances(ReadCommand::Title, &on), vec![u(Kind::Command, "Clearview")]);
         assert_eq!(m.utterances(ReadCommand::Item, &on), vec![u(Kind::Command, "Magnifier, button")]);
     }

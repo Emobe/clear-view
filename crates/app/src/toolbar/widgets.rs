@@ -6,8 +6,6 @@ mod colour;
 
 use std::ops::RangeInclusive;
 
-use egui::text::{CCursor, CCursorRange};
-use egui::text_edit::TextEditState;
 use egui::{
     Align2, Color32, CornerRadius, FontId, Id, Key, Modifiers, PointerButton, Rect, Response, Sense, Stroke, StrokeKind, Ui, Vec2,
     WidgetInfo, WidgetType, accesskit, emath, pos2, vec2,
@@ -367,7 +365,8 @@ pub struct Line<'a> {
 /// Tab; the arrow keys, Home and End go through its lines.
 pub fn lines(ui: &mut Ui, name: &str, all: &[Line]) {
     ui.vertical(|ui| {
-        named(ui, accesskit::Role::List, name);
+        // Not `List`: AccessKit gives Windows the size of the set only for this one.
+        named(ui, accesskit::Role::ListBox, name);
         set_of(ui, all.len());
         ui.spacing_mut().item_spacing.y = 2.0;
         let group = ui.unique_id();
@@ -473,7 +472,6 @@ fn rail_and_number<N: emath::Numeric>(
             .suffix(unit)
             .update_while_editing(false),
     );
-    stay_after_enter(&number);
     // A saved 0.1 is 0.10000000149 in egui's hands, and a screen reader would read all of it.
     let tidy = |v: f64| (v * 1e4).round() / 1e4;
     let shown = format!("{:.decimals$}{unit}", value.to_f64());
@@ -486,18 +484,6 @@ fn rail_and_number<N: emath::Numeric>(
             n.set_max_numeric_value(tidy(to));
         });
         first(r);
-    }
-}
-
-/// Enter takes the number typed in the box `r`, and egui leaves the box. This keeps the focus there,
-/// with the number marked: egui marks it only when the focus comes from somewhere else, and the next
-/// one typed would go behind it.
-pub fn stay_after_enter(r: &Response) {
-    if r.lost_focus() && r.ctx.input(|i| i.key_pressed(Key::Enter)) {
-        let mut edit = TextEditState::load(&r.ctx, r.id).unwrap_or_default();
-        edit.cursor.set_char_range(Some(CCursorRange::two(CCursor::default(), CCursor::new(usize::MAX))));
-        edit.store(&r.ctx, r.id);
-        r.request_focus();
     }
 }
 

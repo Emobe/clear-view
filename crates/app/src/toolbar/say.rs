@@ -7,11 +7,15 @@ use std::time::{Duration, Instant};
 
 use cv_core::focus::{Checked, Control, FocusSource, Password, Position, Role, Value};
 use cv_core::{CoreEvent, EventHub, SharedState};
-use egui::{accesskit, Event};
+use egui::{Event, Key, accesskit};
 
 /// How long after a key or the mouse a change of the focused control is taken to come from it. What a
 /// hotkey changes is not said here: the hotkey says it itself.
 const TOUCHED: Duration = Duration::from_secs(1);
+
+/// What is new is said once it has stood this long. Opening an area changes its arrow first and moves
+/// the focus a frame later, and a held arrow key would start the voice thirty times a second.
+const SETTLE: Duration = Duration::from_millis(60);
 
 /// The focused control and the named groups around it, the outermost first.
 #[derive(Debug, Clone, PartialEq)]
@@ -28,6 +32,8 @@ struct Seen {
     front: bool,
     /// A key was pressed, the mouse used, or a screen reader did something.
     touched: bool,
+    /// Ctrl, Alt and Shift are down together: one of our hotkeys.
+    hotkey: bool,
     /// The return hotkey was pressed.
     called: bool,
     /// The toolbar itself asked speech for something, which the control's name must not cut off.
@@ -40,58 +46,71 @@ struct Seen {
 #[derive(Debug, Clone, PartialEq)]
 enum Next {
     Nothing,
-    /// Look again in the next frame: it may not be finished.
-    Again,
-    Say { arrived: bool, entered: Vec<String>, control: Control, before: Option<Control> },
+    /// Look again after this time: it may not be finished.
+    Again(Duration),
+    /// `quiet`: only to be remembered, for "say again".
+    Say { quiet: bool, arrived: bool, entered: Vec<String>, control: Control, before: Option<Control> },
 }
 
 #[derive(Debug, Default)]
 struct Say {
     /// What was said last. `None`: the toolbar was not in front.
     said: Option<Heard>,
-    /// What the last frame saw, when it was not said yet.
-    pending: Option<Heard>,
-    touched: Option<Instant>,
+    /// What is not said yet, and since when it has been so.
+    pending: Option<(Heard, Duration)>,
+    touched: Option<Duration>,
 }
 
 impl Say {
-    fn frame(&mut self, now: Instant, seen: Seen) -> Next {
+    /// `now`: egui's time of the frame.
+    fn frame(&mut self, now: Duration, seen: Seen) -> Next {
         if !seen.front {
             *self = Self::default();
             return Next::Nothing;
         }
-        if seen.touched {
+        if seen.hotkey {
+            self.touched = None;
+        } else if seen.touched {
             self.touched = Some(now);
         }
         if seen.called {
             self.said = None;
         }
         let Some(heard) = seen.focus else { return Next::Nothing };
-        if seen.asked || self.said.as_ref() == Some(&heard) {
-            self.said = Some(heard);
+        if self.said.as_ref() == Some(&heard) {
             self.pending = None;
             return Next::Nothing;
         }
-        // Opening an area changes its arrow first and moves the focus a frame later.
-        if self.pending.as_ref() != Some(&heard) {
-            self.pending = Some(heard);
-            return Next::Again;
+        if !seen.asked {
+            match &self.pending {
+                Some((pending, since)) if *pending == heard => {
+                    let stood = now.saturating_sub(*since);
+                    if stood < SETTLE {
+                        return Next::Again(SETTLE - stood);
+                    }
+                }
+                _ => {
+                    self.pending = Some((heard, now));
+                    return Next::Again(SETTLE);
+                }
+            }
         }
         self.pending = None;
         let before = self.said.replace(heard.clone());
-        let recent = self.touched.is_some_and(|t| now.saturating_duration_since(t) <= TOUCHED);
+        let recent = self.touched.is_some_and(|t| now.saturating_sub(t) <= TOUCHED);
         match before {
             Some(before) if before.id == heard.id => {
-                if !recent {
-                    return Next::Nothing;
-                }
-                Next::Say { arrived: false, entered: Vec::new(), control: heard.control, before: Some(before.control) }
+                let quiet = seen.asked || !recent;
+                Next::Say { quiet, arrived: false, entered: Vec::new(), control: heard.control, before: Some(before.control) }
             }
             before => {
                 // By name too: another area is drawn in the place of the last one and gets its id.
+                // A hotkey that chooses another one in a group takes the focus there with it.
+                let same = before.as_ref().is_some_and(|b| !b.groups.is_empty() && b.groups == heard.groups);
+                let quiet = seen.asked || (same && !recent);
                 let was_in = |group: &(accesskit::NodeId, String)| before.as_ref().is_some_and(|b| b.groups.contains(group));
                 let entered = heard.groups.into_iter().filter(|group| !was_in(group)).map(|(_, name)| name).collect();
-                Next::Say { arrived: before.is_none(), entered, control: heard.control, before: None }
+                Next::Say { quiet, arrived: before.is_none(), entered, control: heard.control, before: None }
             }
         }
     }
@@ -146,24 +165,36 @@ impl egui::Plugin for Voice {
             ctx.request_repaint();
             return;
         };
-        let (front, touched) = ctx.input(|i| {
-            let by = |e: &Event| {
-                matches!(e, Event::Key { pressed: true, .. } | Event::Text(_) | Event::AccessKitActionRequest(_))
+        let (now, front, touched, hotkey) = ctx.input(|i| {
+            let by = |e: &Event| match e {
+                Event::Key { key, pressed, .. } => *pressed && !is_modifier(*key),
+                Event::Text(_) | Event::Paste(_) | Event::Cut | Event::Ime(_) | Event::AccessKitActionRequest(_) => true,
+                _ => false,
             };
             let mouse = i.pointer.any_down() || i.pointer.any_released();
             let front = i.viewport().focused == Some(true) && i.viewport().minimized != Some(true);
-            (front, mouse || i.raw.events.iter().any(by))
+            // They can come and go within one frame.
+            let ours = |m: egui::Modifiers| m.ctrl && m.alt && m.shift;
+            let hotkey = ours(i.modifiers)
+                || i.raw.events.iter().any(|e| matches!(e, Event::ModifiersChanged(m) if ours(*m)));
+            (Duration::from_secs_f64(i.time), front, mouse || i.raw.events.iter().any(by), hotkey)
         });
-        let now = Instant::now();
-        match self.say.frame(now, Seen { front, touched, called, asked, focus: heard(tree) }) {
+        match self.say.frame(now, Seen { front, touched, hotkey, called, asked, focus: heard(tree) }) {
             Next::Nothing => {}
-            Next::Again => ctx.request_repaint(),
-            Next::Say { arrived, entered, control, before } => {
-                let title = self.title.into();
-                self.events.publish(CoreEvent::ToolbarControl { at: now, title, arrived, entered, control, before });
+            Next::Again(after) => ctx.request_repaint_after(after),
+            Next::Say { quiet, arrived, entered, control, before } => {
+                let (at, title) = (Instant::now(), self.title.into());
+                self.events.publish(CoreEvent::ToolbarControl { at, title, quiet, arrived, entered, control, before });
             }
         }
     }
+}
+
+/// egui reports these as keys too. A hotkey of ours is only these to the toolbar: Windows takes the
+/// last key.
+fn is_modifier(key: Key) -> bool {
+    use Key::{AltLeft, AltRight, ControlLeft, ControlRight, ShiftLeft, ShiftRight, SuperLeft, SuperRight};
+    matches!(key, AltLeft | AltRight | ControlLeft | ControlRight | ShiftLeft | ShiftRight | SuperLeft | SuperRight)
 }
 
 fn heard(tree: &accesskit::TreeUpdate) -> Option<Heard> {
@@ -174,8 +205,8 @@ fn heard(tree: &accesskit::TreeUpdate) -> Option<Heard> {
     }
     let (mut groups, mut size, mut at) = (Vec::new(), None, tree.focus);
     while let Some((id, around)) = tree.nodes.iter().find(|(_, n)| n.children().contains(&at)) {
-        use accesskit::Role::{Group, List, RadioGroup};
-        if let (Group | List | RadioGroup, Some(name)) = (around.role(), around.label()) {
+        use accesskit::Role::{Group, ListBox, RadioGroup};
+        if let (Group | ListBox | RadioGroup, Some(name)) = (around.role(), around.label()) {
             groups.push((*id, name.to_owned()));
         }
         size = size.or(around.size_of_set());
@@ -246,15 +277,17 @@ mod tests {
         Seen { front: true, focus, ..Seen::default() }
     }
 
-    /// Two frames that see the same: the second one says it.
-    fn twice(s: &mut Say, now: Instant, seen: Seen) -> Next {
-        assert_eq!(s.frame(now, seen.clone()), Next::Again);
-        s.frame(now, Seen { touched: false, called: false, ..seen })
+    const T: Duration = Duration::from_secs(5);
+
+    /// What is said once it has stood long enough.
+    fn twice(s: &mut Say, now: Duration, seen: Seen) -> Next {
+        assert_eq!(s.frame(now, seen.clone()), Next::Again(SETTLE));
+        s.frame(now + SETTLE, Seen { touched: false, hotkey: false, called: false, ..seen })
     }
 
     #[test]
     fn it_says_where_the_keyboard_is_and_then_what_it_goes_to() {
-        let (mut s, t) = (Say::default(), Instant::now());
+        let (mut s, t) = (Say::default(), T);
         let Next::Say { arrived: true, entered, before: None, .. } = twice(&mut s, t, front(on(1, &[], "Off"))) else {
             panic!()
         };
@@ -275,29 +308,58 @@ mod tests {
 
     #[test]
     fn a_change_is_said_after_a_key_and_not_after_a_hotkey() {
-        let (mut s, t) = (Say::default(), Instant::now());
+        let (mut s, t) = (Say::default(), T);
         twice(&mut s, t, front(on(1, &[], "Off")));
         let pressed = Seen { touched: true, ..front(on(1, &[], "On")) };
-        let Next::Say { before: Some(before), control, .. } = twice(&mut s, t, pressed) else { panic!() };
+        let Next::Say { quiet: false, before: Some(before), control, .. } = twice(&mut s, t, pressed.clone()) else { panic!() };
         assert_eq!((before.value, control.value), (Value::Text("Off".into()), Value::Text("On".into())));
         let later = t + TOUCHED + Duration::from_millis(1);
-        assert_eq!(twice(&mut s, later, front(on(1, &[], "Off"))), Next::Nothing);
+        let Next::Say { quiet: true, control, .. } = twice(&mut s, later, front(on(1, &[], "Off"))) else { panic!() };
+        assert_eq!(control.value, Value::Text("Off".into()), "say again has to know");
         assert_eq!(s.frame(later, front(on(1, &[], "Off"))), Next::Nothing);
+        // A hotkey right after a key press.
+        s.frame(later, Seen { touched: true, ..front(on(1, &[], "Off")) });
+        assert!(matches!(twice(&mut s, later, Seen { hotkey: true, ..pressed }), Next::Say { quiet: true, .. }));
+    }
+
+    #[test]
+    fn a_hotkey_that_chooses_another_one_in_a_group_is_not_said_here() {
+        let (mut s, t) = (Say::default(), T);
+        twice(&mut s, t, front(on(1, &["a"], "")));
+        assert!(matches!(twice(&mut s, t, front(on(2, &["a"], ""))), Next::Say { quiet: true, .. }));
+        let arrow = Seen { touched: true, ..front(on(1, &["a"], "")) };
+        assert!(matches!(twice(&mut s, t, arrow), Next::Say { quiet: false, .. }));
+    }
+
+    #[test]
+    fn a_held_key_is_said_when_it_rests() {
+        let (mut s, mut t) = (Say::default(), T);
+        twice(&mut s, t, front(on(1, &[], "0")));
+        for value in 1..30 {
+            t += Duration::from_millis(33);
+            let seen = Seen { touched: true, ..front(on(1, &[], &value.to_string())) };
+            assert_eq!(s.frame(t, seen), Next::Again(SETTLE));
+        }
+        t += Duration::from_millis(50);
+        assert_eq!(s.frame(t, front(on(1, &[], "29"))), Next::Again(Duration::from_millis(10)));
+        t += Duration::from_millis(10);
+        assert!(matches!(s.frame(t, front(on(1, &[], "29"))), Next::Say { quiet: false, .. }));
     }
 
     #[test]
     fn what_lasts_one_frame_is_not_said() {
-        let (mut s, t) = (Say::default(), Instant::now());
+        let (mut s, t) = (Say::default(), T);
         twice(&mut s, t, front(on(1, &[], "closed")));
-        assert_eq!(s.frame(t, front(on(1, &[], "open"))), Next::Again);
+        assert_eq!(s.frame(t, front(on(1, &[], "open"))), Next::Again(SETTLE));
         assert!(matches!(twice(&mut s, t, front(on(2, &["a"], ""))), Next::Say { before: None, .. }));
     }
 
     #[test]
     fn a_test_of_the_voice_is_not_cut_off_by_its_button() {
-        let (mut s, t) = (Say::default(), Instant::now());
+        let (mut s, t) = (Say::default(), T);
         twice(&mut s, t, front(on(1, &[], "")));
-        assert_eq!(s.frame(t, Seen { asked: true, touched: true, ..front(on(2, &[], "")) }), Next::Nothing);
+        let asked = s.frame(t, Seen { asked: true, touched: true, ..front(on(2, &[], "")) });
+        assert!(matches!(asked, Next::Say { quiet: true, .. }));
         assert_eq!(s.frame(t, front(on(2, &[], ""))), Next::Nothing);
     }
 

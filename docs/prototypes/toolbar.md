@@ -48,3 +48,25 @@ What UI Automation said, title bar left out:
 - How it feels at 1x and 10x, and what Narrator says.
 
 To try the prototype yourself: `git switch proto/15.1-toolbar`, then `cargo run -p cv-platform-win --example toolbar_proto`. Close clear-view first.
+
+# What Windows says about the finished toolbar (roadmap 18.2)
+
+2027-01-01, by Claude. The real toolbar in an eframe window on a hidden desktop of its own, and a second program that asked UI Automation about it: both tabs, every settings area and every page of the Menu. Throwaway code, not committed. Keys were posted to that window only. Saved settings, hotkeys and a voice were not used. **Narrator was not run**, so how it all sounds is yours to hear: the checklist is in the PR of milestone 18.
+
+Found right: every button, tab, choice, slider, number box and check box has a name, a kind and a state; the order is the order on the screen; greyed controls say so; Toggle, Invoke and Select work.
+
+Found wrong, and fixed:
+
+| What | Now |
+|---|---|
+| "Hotkeys" gave "1" without "of 15": AccessKit tells Windows the size only for some kinds of list | 1 of 15 |
+| Edge threshold was 0.10000000149011612 | 0.1, and the slider has the text beside it ("300 ms") as its value |
+| The name of a slider or a group was in the tree a second time, as text | once |
+| "On" and "Off" were a button's description beside its pressed state, and "Full screen" beside the name "Window, full screen" | once |
+| The scroll bar had no name | "Scroll bar" |
+| A page of the Menu did not say its own name in Clearview's speech: it has the same id as the Menu it replaces | says it |
+| The sentence about Automatic contrast stood after its choices | before them |
+
+Left as it is: the arrows beside the buttons say "open" or "closed" in their names, because accesskit_windows 0.32.1 has no expanded state; each number has a slider and a box, so two stops for Tab.
+
+Clearview's own speech was checked there too, as text: what it would say for each key, in a real window with real frame times.

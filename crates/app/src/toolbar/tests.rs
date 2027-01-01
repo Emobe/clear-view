@@ -309,6 +309,14 @@ fn esc_drops_a_typed_zoom() {
     h.run();
     press(&mut h, Key::Enter);
     assert_eq!(h.state().s.zoom, 5.0, "the next one starts afresh");
+    type_zoom(&mut h, "99");
+    press(&mut h, Key::Enter);
+    assert_eq!((h.state().s.zoom, shown(&h).as_deref()), (20.0, Some("20x")), "the box shows what it became");
+    h.event(egui::Event::Text("7".into()));
+    h.run();
+    press(&mut h, Key::Enter);
+    assert_eq!(h.state().s.zoom, 7.0);
+    assert_eq!(focused(&h), "Zoom");
 }
 
 #[test]
@@ -486,7 +494,7 @@ fn the_hotkeys_are_read_with_the_arrows_and_say_what_failed() {
     assert_eq!(focused(&h), "Ctrl+Alt+Shift+Z: Magnifier on and off", "it stops at the first");
     press(&mut h, Key::End);
     assert_eq!(focused(&h), "Ctrl on its own: Stop speaking");
-    let list = h.get_by_role_and_label(Role::List, "Hotkeys");
+    let list = h.get_by_role_and_label(Role::ListBox, "Hotkeys");
     let lines = list.children_recursive().filter(|n| n.accesskit_node().role() == Role::ListItem);
     assert_eq!(lines.count(), DEFAULT_BINDINGS.len() + 1, "every one of them, and the silence key");
     press(&mut h, Key::Tab);
