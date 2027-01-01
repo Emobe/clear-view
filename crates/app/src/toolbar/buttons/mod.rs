@@ -11,10 +11,6 @@ use super::icons::Icon;
 use super::widgets::{self, Face};
 use super::{Area, Frame, Toolbar, look};
 
-/// The buttons that are finished. A tab without any stays hidden (PRODUCT.md: no dead buttons).
-const BUILT: &[Button] =
-    &[Button::Magnifier, Button::Zoom1x, Button::Window, Button::Colour, Button::Pointer, Button::Focus];
-
 /// The control that has the focus at the start.
 pub const FIRST: Button = Button::Magnifier;
 
@@ -22,12 +18,12 @@ const SPEECH_BUILT: bool = cfg!(feature = "tts");
 
 /// The tabs that have a button to show, in order.
 pub fn tabs() -> impl Iterator<Item = Tab> {
-    Tab::shown(SPEECH_BUILT).iter().copied().filter(|t| on(*t).next().is_some())
+    Tab::shown(SPEECH_BUILT).iter().copied()
 }
 
 /// The buttons of `tab`, in order.
 pub fn on(tab: Tab) -> impl Iterator<Item = Button> {
-    tab.buttons(SPEECH_BUILT).iter().copied().filter(|b| BUILT.contains(b))
+    tab.buttons(SPEECH_BUILT).iter().copied()
 }
 
 /// The button's key for the keyboard focus.

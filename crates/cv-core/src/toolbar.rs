@@ -2,7 +2,7 @@
 //! `AppState`, what each button says, and the values a second click goes back to.
 //!
 //! Pure: the toolbar draws a [`Button`] and calls [`Button::click`] on the copy of the state it
-//! drew, as the settings panel does with its own controls. Menu, the zoom box and the settings
+//! drew. Menu, the zoom box and the settings
 //! areas are the toolbar's own; they change `AppState` fields directly.
 
 use crate::{
@@ -181,10 +181,14 @@ impl Button {
         }
     }
 
-    /// [`setting`](Self::setting) as it fits on the button. Only Colour's longest one is cut short.
+    /// [`setting`](Self::setting) as it fits on the button. Colour's and Typing echo's longest ones are cut short.
     pub fn short_setting(self, state: &AppState) -> &'static str {
         match self {
             Self::Colour if state.color_filter == ColorFilter::GreyscaleInverted => "Grey inverted",
+            Self::TypingEcho if state.tts_typing_echo == TypingEchoMode::Both => "Both",
+            // "Off" alone would look as if reading aloud were off, and its hotkey works either way.
+            Self::Reading if state.tts_read_follow => "Follow on",
+            Self::Reading => "Follow off",
             _ => self.setting(state),
         }
     }
@@ -384,7 +388,7 @@ mod tests {
     }
 
     #[test]
-    fn only_the_longest_filter_is_cut_short_on_the_button() {
+    fn the_button_says_the_setting_except_where_it_is_too_long_or_unclear() {
         for (filter, short) in [
             (ColorFilter::None, "None"),
             (ColorFilter::Inverted, "Inverted"),
@@ -395,9 +399,15 @@ mod tests {
             assert_eq!(Button::Colour.short_setting(&s), short);
             assert_eq!(Button::Colour.setting(&s), filter.label());
         }
+        for mode in TypingEchoMode::ALL {
+            let s = AppState { tts_typing_echo: mode, ..AppState::default() };
+            let short = if mode == TypingEchoMode::Both { "Both" } else { mode.label() };
+            assert_eq!(Button::TypingEcho.short_setting(&s), short);
+        }
         let s = AppState::default();
         for b in all_buttons() {
-            assert_eq!(b.short_setting(&s), b.setting(&s), "{b:?}");
+            let short = if b == Button::Reading { "Follow on" } else { b.setting(&s) };
+            assert_eq!(b.short_setting(&s), short, "{b:?}");
         }
     }
 

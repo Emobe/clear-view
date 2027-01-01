@@ -1,6 +1,6 @@
 # clear-view: tester build 0.1.0
 
-A screen magnifier. This is an early test version: fullscreen magnification, following the mouse.
+A screen magnifier. This is an early test version. It magnifies the screen around the mouse, and it can read aloud.
 
 ## Starting it
 
@@ -22,6 +22,8 @@ Hold **Ctrl + Alt + Shift** and press:
 | **Down arrow** | Zoom out |
 | **C** | Bring the toolbar back to the front, also when it is minimised |
 
+The other hotkeys, for speech and reading, are on the toolbar: **Menu**, then **Hotkeys**.
+
 Zoom goes from 1x to 20x. Below 4x each press changes it by 0.5, from 4x up by 1.
 
 ## Speech
@@ -36,20 +38,38 @@ Speech is **on** the first time you start clear-view. It says: "Clearview speech
 
 ## Toolbar
 
-The Magnifier button and the zoom are on it. **1x** goes to normal size, and back to your last zoom when you press it again. All other settings are in **Menu**, then **All settings**. Tab and Shift+Tab move between the controls, Space or Enter presses one, and Esc closes what is open and then minimises the window. Ctrl + Alt + Shift + C brings it back.
+Tab and Shift+Tab move between the controls. Space or Enter presses one. In a group of choices the arrow keys choose. Ctrl+Tab goes to the other tab. Esc closes what is open, and then minimises the window. Ctrl + Alt + Shift + C brings it back.
 
-**Window**, **Colour**, **Pointer** and **Focus** each switch one thing: full screen or a panel on one edge, the colour filter, the real pointer shape or a circle, and whether the view follows the keyboard. The arrow beside Window, Colour and Pointer opens their settings.
+Every button switches one thing with a click. Some have an arrow beside them, which opens their settings.
 
-Is the toolbar too small? **Menu**, then **Toolbar size and contrast**: Large and Largest make everything on it bigger, and **High contrast** makes it black with yellow.
+Tab **Magnifier**:
 
-Under All settings:
+- **Magnifier**: on and off.
+- **Zoom**: type a number, use Up and Down, or press − and +. **1x** goes to normal size, and back to your last zoom when you press it again.
+- **Window**: full screen, or a magnified panel on one edge of the screen. Settings: which edge, how big the panel is, and whether it moves to the monitor being magnified.
+- **Colour**: no filter, or your last one. Settings: inverted, greyscale, greyscale inverted.
+- **Pointer**: the real pointer shape or a circle. Settings: size, outline and colours.
+- **Focus**: when it is on, the view goes to the control you move to with the keyboard.
 
-- **Zoom** and **Follow speed** sliders
-- **Window**: full screen, or a magnified panel on one edge of the screen, and how big that panel is
-- **Colour filter**: none, inverted, greyscale, greyscale + inverted
-- **Interpolation**: how the zoomed picture is smoothed. Bicubic is the default; try Sharp for crisper edges, or Smooth edges for rounded diagonals. With Smooth edges, the Edge threshold slider sets how alike two colours must be to count as one shape.
-- **Sharpen text edges**: crisper letters at high zoom, with Bilinear or Bicubic. **Strength** sets how much; turn it down if thin strokes look broken. If letters look coloured with it on, switch on **Remove colour fringes from text** as well.
-- **Remove colour fringes from text**: takes the purple, blue and orange edges off letters. It works with every Interpolation choice. Small coloured details, such as icons, can look a little duller.
+Tab **Reader**:
+
+- **Speech**: on and off. Settings: voice, volume, rate, how much detail, and a test.
+- **Typing echo**: says what you type. Settings: characters, words or both.
+- **Mouse echo**: says the word or line under the mouse pointer when it rests, or the button or icon when there is no text. Settings: which, and how long it has to rest.
+- **Caret**: the arrow keys, Home, End, Page Up and Page Down say the character, word or line you come to in a text box. Not in windows run as administrator.
+- **Reading**: when it says Follow on, the view follows the word while a document is read aloud. Ctrl + Alt + Shift + R reads aloud either way. Settings: what a reading step is, and how the word is marked.
+
+**Menu**:
+
+- **Picture and text**:
+  - **Interpolation**: how the zoomed picture is smoothed. Bicubic is the default; try Sharp for crisper edges, or Smooth edges for rounded diagonals. With Smooth edges, the Edge threshold slider sets how alike two colours must be to count as one shape.
+  - **Sharpen text edges**: crisper letters at high zoom, with Bilinear or Bicubic. **Strength** sets how much; turn it down if thin strokes look broken. If letters look coloured with it on, switch on **Remove colour fringes from text** as well.
+  - **Remove colour fringes from text**: takes the purple, blue and orange edges off letters. It works with every Interpolation choice. Small coloured details, such as icons, can look a little duller.
+  - **Redraw text from its font**: from 2x zoom, text in Brave, Chrome and Edge is drawn again at the zoomed size, so it stays sharp.
+  - **Follow speed**: how fast the view goes after the mouse.
+- **Toolbar size and contrast**: Large and Largest make everything on the toolbar bigger. High contrast makes it black with yellow.
+- **Hotkeys**: all of them, and whether one does not work because another program uses it.
+- **Minimise** and **Exit**.
 
 Settings are saved automatically and come back next time.
 

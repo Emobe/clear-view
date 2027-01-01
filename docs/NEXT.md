@@ -1,10 +1,10 @@
 # Next
 
 State: awaiting-approval
-Item: Milestone 15, the toolbar and the Magnifier tab (M8, docs/ROADMAP.md Phase 15), built and waiting for your test ("Verify" below). 6.8, the tester's week, waits for the toolbar (Phases 15, 17 and 18). Yours and open besides: 16.2 (want, later or no for each of the 121 rows under "For 16.2" in docs/prototypes/zoomtext-features.md), and 14.6, a few days of redrawn text in the browser, which decides 14.7 to 14.10. Open bug, does not block: B-025 (minor). The defaults for sharpening (6.9) and fringe removal (6.10) are not picked yet; both are off. Signing and what waits for it (6.5a, 6.5b, 6.6, 6.7, 13.2) are on hold: do not offer them as next.
-Branch: milestone/15-toolbar
+Item: Milestone 17, the Reader tab and the Menu pages (M9, docs/ROADMAP.md Phase 17), built and waiting for your test ("Verify" below), stacked on milestone 15, which waits for your test (PR #194, branch milestone/15-toolbar). 6.8, the tester's week, waits for the toolbar (Phases 15, 17 and 18). Yours and open besides: 16.2 (want, later or no for each of the 121 rows under "For 16.2" in docs/prototypes/zoomtext-features.md), and 14.6, a few days of redrawn text in the browser, which decides 14.7 to 14.10. Open bug, does not block: B-025 (minor). The defaults for sharpening (6.9) and fringe removal (6.10) are not picked yet; both are off. Signing and what waits for it (6.5a, 6.5b, 6.6, 6.7, 13.2) are on hold: do not offer them as next.
+Branch: milestone/17-reader-tab
 Yolo run: 15, 17, 18
-ADR: 0073, 0074, 0075, 0076 (auto-accepted under your /flow:yolo on 2026-12-31)
+ADR: none new for 17; it follows 0073, 0074, 0075, 0076 (auto-accepted under your /flow:yolo on 2026-12-31)
 Last approved: milestone 16, milestone/16-zoomtext-comparison (PR #189), 2026-12-31, by your word in chat with no notes. Before it: milestone 14, milestone/14-redrawn-text (PR #188), 2026-12-31, by your /flow:approve with no notes. Before it: B-024, fix/B-024-info-box-never-sharp (PR #191), 2026-12-31, by your /flow:approve with no notes. Before it: B-023, fix/B-023-text-stays-blurry (PR #190), 2026-12-31, by your /flow:approve with no notes. Before it: 14.2a, step/14.2a-find-lines (PR #187), 2026-12-28, by your /flow:approve with no notes. Before it: 14.1, step/14.1-text-probe (PR #186), 2026-12-27, by your /flow:approve with no notes. Before it: 6.10, step/6.10-remove-fringes (PR #183), 2026-12-27, by your /flow:approve with no notes. Before it: 6.9, step/6.9-sharpen-text (PR #182), 2026-12-27, by your /flow:approve with no notes. Before it: 6.4, step/6.4-uiaccess-build (PR #180), 2026-12-27, by your /flow:approve with no notes. The signed exe has not been run: docs/STATUS.md "Needs your run", commands in PR #180. Before it: B-012, fix/B-012-dotnet-text-box-timeout (PR #178, merged), 2026-12-27, by your /flow:approve B-012 with no notes; ADR 0054 was accepted with its plan. Still yours: the Status lines of 0008 ("partly superseded by 0052") and of 0028 and 0035 ("partly superseded by 0049").
 Stacking: off (your decision, 2026-12-25). It was on from 2026-12-24 on integration/13-speech.
 Integration branch: none
@@ -21,6 +21,13 @@ Probe run of 2026-12-25 (plan approved in chat; run by Claude at your request wi
 
 B-019 was built on 2026-12-25 from ADR 0048 and approved the same day (docs/BUGS.md "Fixed", docs/STATUS.md "Works"). The Status lines of 0038 ("partly superseded by 0047 and 0048") and 0047 ("superseded in part by 0048") are still yours to change or ask for.
 
+## Milestone 17
+
+- 17.1: built, step/17.1-speech-button
+- 17.2: built, step/17.2-echo-buttons
+- 17.3: built, step/17.3-reading-button
+- 17.4: built, step/17.4-menu-pages (what the review found: step/17.5-review-fixes)
+
 ## Milestone 15
 
 - 15.1: built (prototype on proto/15.1-toolbar, never merged; docs/prototypes/toolbar.md)
@@ -35,6 +42,24 @@ B-019 was built on 2026-12-25 from ADR 0048 and approved the same day (docs/BUGS
 - 15.10 (you): use it for a few days. M8 is done when this passes. 17 and 18 do not wait for it.
 
 ## Verify
+
+Milestone 17, on milestone/17-reader-tab, `cargo run --release`. Test milestone 15 first (the next list). Nothing of this was run on your desktop, and no speech was played.
+
+1. **Speech by keyboard**: Ctrl+Tab to Reader, open the settings of Speech. Choose another voice with the arrow keys, change the rate, press Test voice and Stop. Restart: the voice and rate are kept.
+2. **Echoes**: switch Typing echo, Mouse echo and Caret off and on again and try each in Notepad: the mode you had comes back. Ctrl+Alt+Shift+K and M: the buttons show the new mode at once.
+3. **Reading**: read a page with Ctrl+Alt+Shift+R after changing the step, the highlight and its colour, and with the Reading button off and on.
+4. **A number you typed** in Hover delay counts when you click a tab or press Ctrl+Tab straight away.
+5. **Hotkeys** (Menu): go through the list with the arrow keys, once at 10x. Start Clearview a second time with the first still open: the keys that do not work are marked.
+6. **Every old setting**: tick off the list in the PR.
+7. **Speech switched off**: only Speech can be used on the Reader tab, nothing is said, and the magnifier behaves as before. Restart: still off.
+8. Close it with each tab open: the system cursor is back.
+
+Known and left as it is:
+
+- The arrow keys move Hover delay by 1 ms, as in the old panel. Typing a number is quicker.
+- The toolbar does not speak itself yet (18.1), and no screen reader was tried (18.2).
+
+## Verify of milestone 15 (PR #194)
 
 Milestone 15, on milestone/15-toolbar, `cargo run --release`. Nothing of it was run on your desktop: the toolbar was only run without a window by its tests, and no screen reader and no speech were tried.
 

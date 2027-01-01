@@ -232,10 +232,11 @@ pub fn focus_the_first(ctx: &egui::Context) {
     ctx.data_mut(|d| d.insert_temp(first_id(), true));
 }
 
-/// Every control of a settings area passes through here, so that the first can take the focus. One
+/// Every control of a settings area passes through here, so that the first usable one can take the focus. One
 /// that is clicked takes it too, as the big buttons do.
 pub fn first(r: Response) -> Response {
-    let entered = r.ctx.data_mut(|d| d.remove_temp::<bool>(first_id())).is_some();
+    // A greyed one can't have it.
+    let entered = r.enabled() && r.ctx.data_mut(|d| d.remove_temp::<bool>(first_id())).is_some();
     if entered || r.clicked() {
         r.request_focus();
     }
@@ -250,23 +251,26 @@ pub fn forget_first(ctx: &egui::Context) {
 /// Between two choices: more than between a circle and its text, so it shows which belong together.
 const CHOICE_GAP: f32 = 22.0;
 
-/// One choice out of a few, side by side: `name` in front, then a round button for each.
-pub fn choices<T: PartialEq + Copy>(ui: &mut Ui, name: &str, value: &mut T, all: &[(T, &str)]) {
+/// One choice out of a few, side by side: `name` in front, then a round button for each. Returns
+/// whether the user chose, also when it was the same one again.
+pub fn choices<T: PartialEq + Copy>(ui: &mut Ui, name: &str, value: &mut T, all: &[(T, &str)]) -> bool {
     ui.horizontal_wrapped(|ui| {
         named(ui, accesskit::Role::RadioGroup, name);
         ui.label(name);
         let all: Vec<_> = all.iter().map(|(choice, label)| (*choice, *label, None)).collect();
-        pick(ui, value, &all);
-    });
+        pick(ui, value, &all)
+    })
+    .inner
 }
 
 /// The round buttons of a group, each with its text and, for a colour, a swatch. As in Windows the
 /// group is one stop for Tab, at the chosen one or, when there is none, the first; and the arrow
 /// keys choose the one before or after it (ADR 0074).
-fn pick<T: PartialEq + Copy>(ui: &mut Ui, value: &mut T, all: &[(T, &str, Option<[u8; 3]>)]) {
+fn pick<T: PartialEq + Copy>(ui: &mut Ui, value: &mut T, all: &[(T, &str, Option<[u8; 3]>)]) -> bool {
     ui.spacing_mut().item_spacing.x = CHOICE_GAP;
     let group = ui.unique_id();
-    let id = |at: usize| group.with(all[at].1);
+    let id = |at: usize| group.with(at);
+    let mut picked = false;
     let chosen = |value: &T| all.iter().position(|c| c.0 == *value);
     let mut stop = chosen(value).unwrap_or(0);
     // A hotkey chose another one while this group had the focus.
@@ -281,6 +285,7 @@ fn pick<T: PartialEq + Copy>(ui: &mut Ui, value: &mut T, all: &[(T, &str, Option
         if steps != 0 {
             stop = (stop as isize + steps).rem_euclid(all.len() as isize) as usize;
             *value = all[stop].0;
+            picked = true;
             ui.memory_mut(|m| m.request_focus(id(stop)));
         }
         // Else egui moves the focus with the arrows too.
@@ -292,6 +297,7 @@ fn pick<T: PartialEq + Copy>(ui: &mut Ui, value: &mut T, all: &[(T, &str, Option
         let r = round(ui, id(at), at == stop, drawn == Some(at), label, *swatch);
         if r.clicked() {
             *value = *choice;
+            picked = true;
             // It is a stop for Tab from the next frame on, and may have the focus now.
             ui.memory_mut(|m| m.interested_in_focus(r.id, r.layer_id));
         }
@@ -299,13 +305,17 @@ fn pick<T: PartialEq + Copy>(ui: &mut Ui, value: &mut T, all: &[(T, &str, Option
             first(r);
         }
     }
+    picked
 }
 
 /// One round button, with a little room after its text for the focus ring. Only the `stop` of its group can have the keyboard focus.
 fn round(ui: &mut Ui, id: Id, stop: bool, chosen: bool, label: &str, swatch: Option<[u8; 3]>) -> Response {
-    let text = ui.painter().layout_no_wrap(label.to_owned(), FontId::proportional(LABEL), Color32::PLACEHOLDER);
-    let (circle, gap, height) = (ui.spacing().icon_width, ui.spacing().icon_spacing, ui.spacing().interact_size.y);
+    let (circle, gap) = (ui.spacing().icon_width, ui.spacing().icon_spacing);
     let before = circle + gap + swatch.map_or(0.0, |_| SWATCH + gap);
+    // The name of a voice can be longer than a narrow window is wide.
+    let room = ui.max_rect().width() - before - 5.0;
+    let text = ui.painter().layout(label.to_owned(), FontId::proportional(LABEL), Color32::PLACEHOLDER, room);
+    let height = ui.spacing().interact_size.y.max(text.size().y);
     let (_, rect) = ui.allocate_space(vec2(before + text.size().x + 5.0, height));
     let r = ui.interact(rect, id, if stop { Sense::click() } else { Sense::CLICK });
     let enabled = ui.is_enabled();
@@ -323,6 +333,75 @@ fn round(ui: &mut Ui, id: Id, stop: bool, chosen: bool, label: &str, swatch: Opt
     }
     ui.painter().galley(pos2(rect.left() + before, centre.y - text.size().y / 2.0), text, c.ink);
     r
+}
+
+/// One line of a list that is only read.
+pub struct Line<'a> {
+    pub head: &'a str,
+    pub text: &'a str,
+    /// What is wrong with it, shown below the text.
+    pub problem: Option<String>,
+}
+
+/// A list to read, which a keyboard user can go through too: else nothing in a long one could be
+/// scrolled to, and the magnified view would not follow. Like a group of choices it is one stop for
+/// Tab; the arrow keys, Home and End go through its lines.
+pub fn lines(ui: &mut Ui, name: &str, all: &[Line]) {
+    ui.vertical(|ui| {
+        named(ui, accesskit::Role::List, name);
+        ui.ctx().accesskit_node_builder(ui.unique_id(), |n| n.set_size_of_set(all.len()));
+        ui.spacing_mut().item_spacing.y = 2.0;
+        let group = ui.unique_id();
+        let id = |at: usize| group.with(all[at].head);
+        let mut stop = 0;
+        if let Some(at) = (0..all.len()).find(|at| ui.memory(|m| m.has_focus(id(*at)))) {
+            let last = all.len() - 1;
+            stop = ui.input_mut(|i| {
+                let mut count = |key| i.count_and_consume_key(Modifiers::NONE, key);
+                let to = (at + count(Key::ArrowDown)).saturating_sub(count(Key::ArrowUp)).min(last);
+                let to = if count(Key::Home) > 0 { 0 } else { to };
+                if count(Key::End) > 0 { last } else { to }
+            });
+            let filter = egui::EventFilter { horizontal_arrows: true, vertical_arrows: true, ..Default::default() };
+            ui.memory_mut(|m| {
+                m.request_focus(id(stop));
+                m.set_focus_lock_filter(id(stop), filter);
+            });
+        }
+        let p = look::palette(ui.ctx());
+        let heads: Vec<_> = all
+            .iter()
+            .map(|l| ui.painter().layout_no_wrap(l.head.into(), FontId::proportional(LABEL), p.text))
+            .collect();
+        let column = heads.iter().map(|h| h.size().x).fold(0.0, f32::max) + 24.0;
+        for (at, (line, head)) in all.iter().zip(heads).enumerate() {
+            let room = (ui.available_width() - column).max(80.0);
+            let font = FontId::proportional(LABEL);
+            let text = ui.painter().layout(line.text.to_owned(), font.clone(), p.text, room);
+            let problem = line.problem.as_ref().map(|t| ui.painter().layout(t.clone(), font, p.error, room));
+            let below = problem.as_ref().map_or(0.0, |t| t.size().y);
+            let (_, rect) = ui.allocate_space(vec2(ui.available_width(), text.size().y + below + 6.0));
+            let sense = if at == stop { Sense::focusable_noninteractive() } else { Sense::hover() };
+            let r = ui.interact(rect, id(at), sense);
+            r.widget_info(|| WidgetInfo::new(WidgetType::Other));
+            ui.ctx().accesskit_node_builder(r.id, |n| {
+                n.set_role(accesskit::Role::ListItem);
+                let problem = line.problem.as_ref().map(|t| format!(". {t}")).unwrap_or_default();
+                n.set_label(format!("{}: {}{problem}", line.head, line.text));
+                n.set_position_in_set(at);
+            });
+            let top = rect.min + vec2(4.0, 3.0);
+            let under = top + vec2(column, text.size().y);
+            ui.painter().galley(top, head, p.text);
+            ui.painter().galley(top + vec2(column, 0.0), text, p.text);
+            if let Some(problem) = problem {
+                ui.painter().galley(under, problem, p.error);
+            }
+            if at == stop {
+                first(r);
+            }
+        }
+    });
 }
 
 /// The side of a colour's square.

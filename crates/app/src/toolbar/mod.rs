@@ -35,10 +35,12 @@ pub enum Request {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Area {
     Menu,
-    /// Menu > All settings: what the old panel had, until roadmap 17.4.
-    AllSettings,
+    /// Menu > Picture and text.
+    Picture,
     /// Menu > Toolbar size and contrast.
     SizeContrast,
+    /// Menu > Hotkeys.
+    Hotkeys,
     Settings(Button),
 }
 
@@ -51,7 +53,7 @@ impl Area {
     fn opener(self) -> Id {
         match self {
             Self::Settings(button) => widgets::id(&widgets::arrow_key(&buttons::key(button))),
-            Self::Menu | Self::AllSettings | Self::SizeContrast => widgets::id(MENU),
+            Self::Menu | Self::Picture | Self::SizeContrast | Self::Hotkeys => widgets::id(MENU),
         }
     }
 }
@@ -97,6 +99,8 @@ pub struct Toolbar {
     /// The tab and the area to show from the next frame on. Not at once: a number box that is left
     /// takes what was typed in it only while it is still drawn.
     next: Option<(Tab, Option<Area>)>,
+    /// How many voices there were in the last frame.
+    voices: usize,
 }
 
 impl Default for Toolbar {
@@ -114,6 +118,7 @@ impl Default for Toolbar {
             typed: false,
             refocus: false,
             next: None,
+            voices: 0,
         }
     }
 }
@@ -141,6 +146,10 @@ impl Toolbar {
             for line in around.failures {
                 ui.colored_label(look::palette(&ctx).error, format!("Hotkey {line}"));
             }
+            // Also with the speech settings closed: the Speech button says On, and nothing is heard.
+            if let Some(why) = areas::speech::failure(&frame).filter(|_| self.tab == Tab::Reader) {
+                ui.colored_label(look::palette(&ctx).error, why);
+            }
             self.area(ui, &mut frame);
             if let Some((tab, open)) = self.next.take() {
                 (self.tab, self.open) = (tab, open);
@@ -153,6 +162,11 @@ impl Toolbar {
             self.keep_focus_in_view(ui);
         });
         self.height = above + rest.content_size.y;
+        let voices = around.speech.voices.len();
+        if std::mem::replace(&mut self.voices, voices) != voices {
+            // The one with the focus may be gone, which shows in the next frame.
+            ctx.request_repaint();
+        }
         let offset = rest.state.offset.y;
         if std::mem::replace(&mut self.offset, offset) != offset {
             // In a window that grew, egui takes back what was scrolled too far only after drawing.
@@ -309,17 +323,18 @@ impl Toolbar {
             // Something with the focus may be gone, which shows in the next frame.
             ui.ctx().request_repaint();
         }
-        if opened && self.open == Some(Area::AllSettings) && cfg!(feature = "tts") {
+        if opened && self.open == Some(Area::Settings(Button::Speech)) {
             // Read when it is opened, not polled.
             frame.asked.push(Request::RefreshVoices);
         }
         match self.open {
             None => {}
             Some(Area::Menu) => areas::menu::show(ui, self, frame),
-            Some(Area::AllSettings) => areas::all_settings::show(ui, frame),
+            Some(Area::Picture) => areas::picture::show(ui, frame),
+            Some(Area::Hotkeys) => areas::hotkeys::show(ui, frame),
             Some(Area::SizeContrast) => areas::size_contrast::show(ui, frame),
             Some(Area::Settings(button)) => {
-                widgets::area(ui, &button.settings_title(), |ui| areas::settings(ui, self, button, frame));
+                widgets::area(ui, &button.settings_title(), |ui| areas::settings(ui, button, frame));
             }
         }
         widgets::forget_first(ui.ctx());
