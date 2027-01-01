@@ -1,7 +1,7 @@
 # Next
 
-State: in-progress
-Item: Milestone 18, the toolbar spoken and checked (M10, docs/ROADMAP.md Phase 18), stacked on milestone 17 (PR #195) and 15 (PR #194), which wait for your test. 6.8, the tester's week, waits for the toolbar (Phases 15, 17 and 18). Yours and open besides: 16.2 (want, later or no for each of the 121 rows under "For 16.2" in docs/prototypes/zoomtext-features.md), and 14.6, a few days of redrawn text in the browser, which decides 14.7 to 14.10. Open bug, does not block: B-025 (minor). The defaults for sharpening (6.9) and fringe removal (6.10) are not picked yet; both are off. Signing and what waits for it (6.5a, 6.5b, 6.6, 6.7, 13.2) are on hold: do not offer them as next.
+State: awaiting-approval
+Item: Milestone 18, the toolbar spoken and checked (M10, docs/ROADMAP.md Phase 18), built and waiting for your test ("Verify" below), stacked on milestone 17 (PR #195) and 15 (PR #194), which wait for your test. 6.8, the tester's week, waits for the toolbar (Phases 15, 17 and 18). Yours and open besides: 16.2 (want, later or no for each of the 121 rows under "For 16.2" in docs/prototypes/zoomtext-features.md), and 14.6, a few days of redrawn text in the browser, which decides 14.7 to 14.10. Open bug, does not block: B-025 (minor). The defaults for sharpening (6.9) and fringe removal (6.10) are not picked yet; both are off. Signing and what waits for it (6.5a, 6.5b, 6.6, 6.7, 13.2) are on hold: do not offer them as next.
 Branch: milestone/18-toolbar-spoken
 Yolo run: 15, 17, 18
 ADR: 0077 (auto-accepted under your /flow:yolo on 2027-01-01); 15 and 17 follow 0073, 0074, 0075, 0076 (2026-12-31). Yours: the Status line of 0015 ("partly superseded by 0077")
@@ -47,6 +47,29 @@ B-019 was built on 2026-12-25 from ADR 0048 and approved the same day (docs/BUGS
 - 15.9: built, step/15.9-size-contrast
 - 15.10 (you): use it for a few days. M8 is done when this passes. 17 and 18 do not wait for it.
 
+## Verify
+
+Milestone 18, on milestone/18-toolbar-spoken, `cargo run --release`. It holds 15 and 17 too; their lists are below. Nothing of it was run on your desktop, and nobody has heard it yet.
+
+1. **Speech on, by keyboard**: Tab through both tabs and open each settings area. You hear the area, the control and its state, and after a press only what changed. Hold an arrow key on Volume: the voice does not stutter, and says the number when you let go.
+2. **Zoom**: type 99 and press Enter: you hear 20x. Esc while typing: the old number.
+3. **Hotkeys while the toolbar is in front**: Ctrl+Alt+Shift+K, M and U, once with the Typing echo settings open. Each is said once and not cut off. Then Ctrl+Alt+Shift+F says where you are with the new state, and +T says Clearview.
+4. **Coming and going**: minimise, Ctrl+Alt+Shift+C, click another program and come back. Each time you hear Clearview and the control, and in the other program its own control again.
+5. **Ctrl on its own** stops it. Test voice and Stop with the mouse: the test is heard whole, and Stop is silent.
+6. **Start**: "Clearview on." is heard whole, then the toolbar.
+7. **Speech switched off**: nothing is said, and the magnifier and toolbar behave as before.
+8. **Narrator**: the checklist in the PR, with our speech off.
+9. Close it with speech on, while it talks: it ends at once and the system cursor is back.
+10. 18.3: the tester's week. M10 is done when that passes.
+
+Known and left as it is:
+
+- A press in the moment "Clearview on." is still spoken can lead to "On" without the name of the button.
+- Minus at 1x says nothing, and neither does Enter in a number box other than Zoom when the number stays as typed.
+- At a slow key repeat a held arrow key says each number, cut off by the next one.
+- A number typed on the toolbar is said as it grows, whatever Typing echo is set to.
+- The mouse resting on the toolbar says nothing, and Ctrl+Alt+Shift+W there says there is nothing to read.
+
 ## Verify of milestone 17 (PR #195)
 
 Milestone 17, on milestone/17-reader-tab, `cargo run --release`. Test milestone 15 first (the list after this one). Nothing of this was run on your desktop, and no speech was played.
@@ -63,7 +86,7 @@ Milestone 17, on milestone/17-reader-tab, `cargo run --release`. Test milestone 
 Known and left as it is:
 
 - The arrow keys move Hover delay by 1 ms, as in the old panel. Typing a number is quicker.
-- The toolbar does not speak itself yet (18.1), and no screen reader was tried (18.2).
+- On this branch alone the toolbar does not speak itself; that comes with 18.1.
 
 ## Verify of milestone 15 (PR #194)
 
@@ -88,7 +111,7 @@ Known and left as it is:
 - 1x goes back to the zoom that the 1x button left, not to one you passed with the hotkeys on the way down.
 - Choosing a colour filter or an edge with the arrow keys passes the ones between.
 - All settings repeats what the buttons have until 17.4.
-- The toolbar does not speak itself yet (18.1), and no screen reader was tried (18.2).
+- On this branch alone the toolbar does not speak itself; that comes with 18.1.
 
 ## Toolbar plan (2026-12-31)
 
