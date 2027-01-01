@@ -10,7 +10,7 @@ pub fn show(ui: &mut Ui, frame: &mut Frame) {
     ui.label("What Ctrl+Alt+Shift+Right and Left move by in a document. Ctrl+Alt+Shift+U goes through these.");
     widgets::choices(ui, "Reading step", &mut s.tts_read_unit, &ReadUnit::ALL.map(|u| (u, u.label())));
     ui.label(
-        "With the Reading button on, the view moves with the voice while a document is read aloud, and the \
+        "While the Reading button says Follow on, the view moves with the voice while a document is read aloud, and the \
          document scrolls to the word when it is out of view. The document also scrolls while the word is \
          highlighted: to stop that, turn both off.",
     );
