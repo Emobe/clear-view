@@ -1,7 +1,7 @@
 # Next
 
 State: awaiting-approval
-Item: Milestone 17, the Reader tab and the Menu pages (M9, docs/ROADMAP.md Phase 17), built and waiting for your test ("Verify" below), stacked on milestone 15, which waits for your test (PR #194, branch milestone/15-toolbar). 6.8, the tester's week, waits for the toolbar (Phases 15, 17 and 18). Yours and open besides: 16.2 (want, later or no for each of the 121 rows under "For 16.2" in docs/prototypes/zoomtext-features.md), and 14.6, a few days of redrawn text in the browser, which decides 14.7 to 14.10. Open bug, does not block: B-025 (minor). The defaults for sharpening (6.9) and fringe removal (6.10) are not picked yet; both are off. Signing and what waits for it (6.5a, 6.5b, 6.6, 6.7, 13.2) are on hold: do not offer them as next.
+Item: Milestone 18, the toolbar spoken and checked (M10, docs/ROADMAP.md Phase 18), stacked on milestone 17 (PR #195) and 15 (PR #194), which wait for your test. 6.8, the tester's week, waits for the toolbar (Phases 15, 17 and 18). Yours and open besides: 16.2 (want, later or no for each of the 121 rows under "For 16.2" in docs/prototypes/zoomtext-features.md), and 14.6, a few days of redrawn text in the browser, which decides 14.7 to 14.10. Open bug, does not block: B-025 (minor). The defaults for sharpening (6.9) and fringe removal (6.10) are not picked yet; both are off. Signing and what waits for it (6.5a, 6.5b, 6.6, 6.7, 13.2) are on hold: do not offer them as next.
 Branch: milestone/17-reader-tab
 Yolo run: 15, 17, 18
 ADR: none new for 17; it follows 0073, 0074, 0075, 0076 (auto-accepted under your /flow:yolo on 2026-12-31)
