@@ -6,6 +6,8 @@ use cv_core::{AppState, CoreEvent, EventHub, ScreenRect, SharedState};
 use eframe::egui;
 
 use crate::toolbar::follow::{Follow, Seen};
+#[cfg(feature = "tts")]
+use crate::toolbar::say::Voice;
 use crate::toolbar::{Around, Request, Toolbar, look};
 use crate::window::{Fit, Place};
 
@@ -127,6 +129,8 @@ impl ClearViewApp {
             o.zoom_with_keyboard = false;
         });
         #[cfg(feature = "tts")]
+        cc.egui_ctx.add_plugin(Voice::new(crate::toolbar::TITLE, events.clone(), state.clone()));
+        #[cfg(feature = "tts")]
         let SpeechParts { speech, focus, hover, reader, key_flags } = parts;
         Self {
             state,
@@ -159,6 +163,8 @@ impl eframe::App for ClearViewApp {
         if !in_front(ctx) {
             // `ui` does not run while the window is minimised.
             self.in_front = false;
+            #[cfg(feature = "tts")]
+            ctx.with_plugin(Voice::left);
             let seen = Seen::away(Instant::now(), self.panel.called.swap(false, Ordering::Relaxed));
             self.show_focus(seen);
         }
@@ -269,6 +275,10 @@ impl ClearViewApp {
             (id, at)
         });
         let called = self.panel.called.swap(false, Ordering::Relaxed);
+        #[cfg(feature = "tts")]
+        if called {
+            ctx.with_plugin(Voice::called);
+        }
         Seen { now: Instant::now(), front: true, called, key, mouse, focus }
     }
 
@@ -325,6 +335,10 @@ impl ClearViewApp {
 
     /// What the toolbar asked for, besides settings.
     fn answer(&mut self, ctx: &egui::Context, request: Request) {
+        #[cfg(feature = "tts")]
+        if matches!(request, Request::TestVoice | Request::StopSpeech) {
+            ctx.with_plugin(Voice::asked);
+        }
         match request {
             Request::Minimise => ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true)),
             Request::Exit => ctx.send_viewport_cmd(egui::ViewportCommand::Close),

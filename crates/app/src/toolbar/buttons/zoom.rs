@@ -14,13 +14,17 @@ pub fn show(ui: &mut Ui, frame: &mut Frame) {
     ui.allocate_ui_with_layout(size, egui::Layout::top_down(egui::Align::Min), |ui| {
         ui.spacing_mut().item_spacing = egui::Vec2::splat(look::SPLIT_GAP);
         ui.horizontal(|ui| {
-            if widgets::step_button(ui, "\u{2212}", "Zoom out").clicked() {
+            let minus = widgets::step_button(ui, "\u{2212}", "Zoom out");
+            if minus.clicked() {
                 frame.s.step_zoom(-1);
             }
             number(ui, frame);
-            if widgets::step_button(ui, "+", "Zoom in").clicked() {
+            let plus = widgets::step_button(ui, "+", "Zoom in");
+            if plus.clicked() {
                 frame.s.step_zoom(1);
             }
+            describe(&minus, frame);
+            describe(&plus, frame);
         });
         let one = Button::Zoom1x;
         let on = one.is_on(frame.s) == Some(true);
@@ -32,7 +36,19 @@ pub fn show(ui: &mut Ui, frame: &mut Frame) {
         if r.clicked() {
             one.click(frame.s);
         }
+        describe(&r, frame);
     });
+}
+
+/// "2.5x".
+fn shown(zoom: f64) -> String {
+    format!("{}x", (zoom * 10.0).round() / 10.0)
+}
+
+/// Each of the three buttons has the zoom as its description: nothing else about it says what a press
+/// did (ADR 0077).
+fn describe(r: &egui::Response, frame: &Frame) {
+    r.ctx.accesskit_node_builder(r.id, |n| n.set_description(shown(frame.s.zoom.into())));
 }
 
 /// The box with the number: type it, or change it with Up and Down, or drag it with the mouse.
@@ -61,7 +77,7 @@ fn number(ui: &mut Ui, frame: &mut Frame) {
                 .range(ZOOM_MIN..=ZOOM_MAX)
                 .speed(step)
                 .max_decimals(1)
-                .custom_formatter(|v, _| format!("{}x", (v * 10.0).round() / 10.0))
+                .custom_formatter(|v, _| shown(v))
                 .custom_parser(parse)
                 // Else "10" would show 1x first.
                 .update_while_editing(false),

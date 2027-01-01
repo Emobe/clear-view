@@ -4,6 +4,8 @@
 mod colour_pointer_focus;
 #[cfg(feature = "tts")]
 mod reader;
+#[cfg(feature = "tts")]
+mod say;
 
 use cv_core::{AppState, SpeechStatus};
 use egui::accesskit::{Role, Toggled};

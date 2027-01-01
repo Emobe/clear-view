@@ -179,15 +179,16 @@ pub fn tab_key(name: &str) -> String {
     format!("tab {name}")
 }
 
-/// One tab of the row. It is flat at the bottom, where the row's line is; the chosen one has a bar
+/// The tab number `at` of the row. It is flat at the bottom, where the row's line is; the chosen one has a bar
 /// there, so it is not told by colour alone.
-pub fn tab(ui: &mut Ui, name: &str, chosen: bool) -> Response {
+pub fn tab(ui: &mut Ui, name: &str, at: usize, chosen: bool) -> Response {
     let (rect, r) = press(ui, id(&tab_key(name)), TAB);
     let enabled = ui.is_enabled();
     r.widget_info(|| WidgetInfo::labeled(WidgetType::Button, enabled, name));
     ui.ctx().accesskit_node_builder(r.id, |n| {
         n.set_role(accesskit::Role::Tab);
         n.set_selected(chosen);
+        n.set_position_in_set(at);
     });
     let c = colours(ui, &r, chosen);
     frame(ui, rect, CornerRadius { nw: 8, ne: 8, sw: 0, se: 0 }, c.ground);
@@ -206,6 +207,11 @@ pub fn named(ui: &Ui, role: accesskit::Role, name: &str) {
         n.set_role(role);
         n.set_label(name);
     });
+}
+
+/// Says how many choices, tabs or lines there are in this `Ui`, for "2 of 3".
+pub fn set_of(ui: &Ui, count: usize) {
+    ui.ctx().accesskit_node_builder(ui.unique_id(), |n| n.set_size_of_set(count));
 }
 
 /// A settings area with its heading, inside the window.
@@ -270,6 +276,7 @@ pub fn choices<T: PartialEq + Copy>(ui: &mut Ui, name: &str, value: &mut T, all:
 /// keys choose the one before or after it (ADR 0074).
 fn pick<T: PartialEq + Copy>(ui: &mut Ui, value: &mut T, all: &[(T, &str, Option<[u8; 3]>)]) -> bool {
     ui.spacing_mut().item_spacing.x = CHOICE_GAP;
+    set_of(ui, all.len());
     let group = ui.unique_id();
     let id = |at: usize| group.with(at);
     let mut picked = false;
@@ -297,6 +304,7 @@ fn pick<T: PartialEq + Copy>(ui: &mut Ui, value: &mut T, all: &[(T, &str, Option
     let drawn = chosen(value);
     for (at, (choice, label, swatch)) in all.iter().enumerate() {
         let r = round(ui, id(at), at == stop, drawn == Some(at), label, *swatch);
+        ui.ctx().accesskit_node_builder(r.id, |n| n.set_position_in_set(at));
         if r.clicked() {
             *value = *choice;
             picked = true;
@@ -351,7 +359,7 @@ pub struct Line<'a> {
 pub fn lines(ui: &mut Ui, name: &str, all: &[Line]) {
     ui.vertical(|ui| {
         named(ui, accesskit::Role::List, name);
-        ui.ctx().accesskit_node_builder(ui.unique_id(), |n| n.set_size_of_set(all.len()));
+        set_of(ui, all.len());
         ui.spacing_mut().item_spacing.y = 2.0;
         let group = ui.unique_id();
         let id = |at: usize| group.with(all[at].head);
