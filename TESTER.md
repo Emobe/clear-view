@@ -48,27 +48,29 @@ Tab **Magnifier**:
 - **Zoom**: type a number, use Up and Down, or press − and +. **1x** goes to normal size, and back to your last zoom when you press it again.
 - **Window**: full screen, or a magnified panel on one edge of the screen. Settings: which edge, how big the panel is, and whether it moves to the monitor being magnified.
 - **Colour**: no filter, or your last one. Settings: inverted, greyscale, greyscale inverted.
+- **Picture** and text: how sharp the zoomed picture and its text are.
+  - **Sharpness**: Medium is the default. Soft is smoother, Sharp has crisper edges, and Smooth edges rounds the diagonals. With Smooth edges, Edge smoothing sets how alike two colours must be to count as one shape.
+  - **Sharpen text edges**: crisper letters at high zoom, with Soft or Medium. **Strength** sets how much; turn it down if thin strokes look broken. If letters look coloured with it on, switch on **Remove colour fringes from text** as well.
+  - **Remove colour fringes from text**: takes the purple, blue and orange edges off letters. It works with every Sharpness. Small coloured details, such as icons, can look a little duller.
+  - **Redraw text from its font**: from 2x zoom, text in Brave, Chrome and Edge is drawn again at the zoomed size, so it stays sharp.
+  - **Follow speed**: how fast the view goes after the mouse.
 - **Pointer**: the real pointer shape or a circle. Settings: size, outline and colours. Custom colour lets you set any colour by its red, green and blue.
 - **Focus**: when it is on, the view goes to the control you move to with the keyboard.
 
 Tab **Reader**:
 
-- **Speech**: on and off. Settings: voice, volume, rate, how much detail, and a test.
+- **Speech**: on and off. Settings: voice, volume, speed, how much it says, and a test. With speech off, the buttons beside it do nothing and say so.
 - **Typing echo**: says what you type. Settings: characters, words or both.
 - **Mouse echo**: says the word or line under the mouse pointer when it rests, or the button or icon when there is no text. Settings: which, and how long it has to rest.
-- **Caret**: the arrow keys, Home, End, Page Up and Page Down say the character, word or line you come to in a text box. Not in windows run as administrator.
-- **Reading**: when it says Follow on, the view follows the word while a document is read aloud. Ctrl + Alt + Shift + R reads aloud either way. Settings: what a reading step is, and how the word is marked.
+- **Text cursor**: the arrow keys, Home, End, Page Up and Page Down say the character, word or line you come to in a text box. Not in windows run as administrator.
+- **Follow word**: when it is on, the view follows the word while a document is read aloud. Ctrl + Alt + Shift + R reads aloud either way. Settings: what a reading step is, and how the word is marked.
 
 **Menu**:
 
-- **Picture and text**:
-  - **Interpolation**: how the zoomed picture is smoothed. Bicubic is the default; try Sharp for crisper edges, or Smooth edges for rounded diagonals. With Smooth edges, the Edge threshold sets how alike two colours must be to count as one shape.
-  - **Sharpen text edges**: crisper letters at high zoom, with Bilinear or Bicubic. **Strength** sets how much; turn it down if thin strokes look broken. If letters look coloured with it on, switch on **Remove colour fringes from text** as well.
-  - **Remove colour fringes from text**: takes the purple, blue and orange edges off letters. It works with every Interpolation choice. Small coloured details, such as icons, can look a little duller.
-  - **Redraw text from its font**: from 2x zoom, text in Brave, Chrome and Edge is drawn again at the zoomed size, so it stays sharp.
-  - **Follow speed**: how fast the view goes after the mouse.
 - **Toolbar size and contrast**: Large and Largest make everything on the toolbar bigger. High contrast makes it black with yellow.
 - **Hotkeys**: all of them, and whether one does not work because another program uses it.
+- **Reset settings**: puts the settings back to how they were at first. Your zoom, colours and toolbar size stay. **Undo reset** brings yours back, until you exit Clearview.
+- **About**: the version and the build. Please send both when you report something.
 - **Minimise** and **Exit**.
 
 Settings are saved automatically and come back next time.
