@@ -89,8 +89,9 @@ fn frame(ui: &Ui, rect: Rect, round: CornerRadius, fill: Color32) {
     ui.painter().rect(rect, round, fill, line, StrokeKind::Inside);
 }
 
-fn text(ui: &Ui, at: egui::Pos2, text: &str, size: f32, ink: Color32) {
-    ui.painter().text(at, Align2::CENTER_CENTER, text, FontId::proportional(size), ink);
+/// Draws `text` around `at`. Returns where it is.
+fn text(ui: &Ui, at: egui::Pos2, text: &str, size: f32, ink: Color32) -> Rect {
+    ui.painter().text(at, Align2::CENTER_CENTER, text, FontId::proportional(size), ink)
 }
 
 /// A big button without settings. `key` names it for the focus.
@@ -110,9 +111,9 @@ pub fn button(ui: &mut Ui, key: &str, face: &Face) -> Response {
     let x = rect.center().x;
     let icon = Rect::from_center_size(pos2(x, rect.top() + 9.0 + ICON / 2.0), Vec2::splat(ICON));
     face.icon.paint(ui.painter(), icon, c);
-    text(ui, pos2(x, rect.top() + 62.0), face.label, LABEL, c.ink);
-    text(ui, pos2(x, rect.top() + 83.0), face.shown, STATE, c.ink);
-    words(&r, Rect::from_min_max(pos2(rect.left() + 6.0, rect.top() + 50.0), pos2(rect.right() - 6.0, rect.top() + 94.0)));
+    let name = text(ui, pos2(x, rect.top() + 62.0), face.label, LABEL, c.ink);
+    let state = text(ui, pos2(x, rect.top() + 83.0), face.shown, STATE, c.ink);
+    words(&r, name.union(state));
     r
 }
 
@@ -147,6 +148,7 @@ pub fn split_button(ui: &mut Ui, key: &str, face: &Face, arrow_name: &str, open:
         frame(ui, rect, ROUND, c.ground);
         let icon = Rect::from_center_size(rect.center(), Vec2::splat(ARROW_WIDTH - 12.0));
         Icon::Arrow { open }.paint(ui.painter(), icon, c);
+        words(&arrow, icon);
         Split { main, arrow }
     })
     .inner
@@ -175,16 +177,17 @@ pub fn icon_button(ui: &mut Ui, key: &str, size: Vec2, icon: Option<Icon>, shown
     r.widget_info(|| WidgetInfo::labeled(WidgetType::Button, enabled, name));
     let c = colours(ui, &r, on);
     frame(ui, rect, ROUND, c.ground);
-    match icon {
+    let text = match icon {
         None => text(ui, rect.center(), shown, LABEL, c.ink),
         Some(icon) => {
             let side = 24.0;
             let square = Rect::from_center_size(pos2(rect.left() + 12.0 + side / 2.0, rect.center().y), Vec2::splat(side));
             icon.paint(ui.painter(), square, c);
             let at = pos2(square.right() + 10.0, rect.center().y);
-            ui.painter().text(at, Align2::LEFT_CENTER, shown, FontId::proportional(LABEL), c.ink);
+            ui.painter().text(at, Align2::LEFT_CENTER, shown, FontId::proportional(LABEL), c.ink)
         }
-    }
+    };
+    words(&r, text);
     r
 }
 
@@ -205,7 +208,7 @@ pub fn tab(ui: &mut Ui, name: &str, at: usize, chosen: bool) -> Response {
     });
     let c = colours(ui, &r, chosen);
     frame(ui, rect, CornerRadius { nw: 8, ne: 8, sw: 0, se: 0 }, c.ground);
-    text(ui, rect.center(), name, LABEL, c.ink);
+    words(&r, text(ui, rect.center(), name, LABEL, c.ink));
     if chosen {
         let bar = Rect::from_min_max(pos2(rect.left() + 12.0, rect.bottom() - 7.0), pos2(rect.right() - 12.0, rect.bottom() - 3.0));
         ui.painter().rect_filled(bar, 0, c.ink);
@@ -392,14 +395,16 @@ fn round(ui: &mut Ui, id: Id, stop: bool, chosen: bool, label: &str, swatch: Opt
         ui.painter().rect(at, 3, Color32::from_rgb(red, green, blue), line, StrokeKind::Outside);
     }
     ui.painter().galley(pos2(rect.left() + before, centre.y - text.size().y / 2.0), text, c.ink);
+    words(&r, without_mark(ui, rect));
     r
 }
 
 /// One line of a list that is only read.
 pub struct Line<'a> {
-    pub head: &'a str,
     pub text: &'a str,
-    /// What is wrong with it, shown below the text.
+    /// Shown below the text, and said before it.
+    pub keys: &'a str,
+    /// What is wrong with it, shown below the keys.
     pub problem: Option<String>,
 }
 
@@ -411,9 +416,9 @@ pub fn lines(ui: &mut Ui, name: &str, all: &[Line]) {
         // Not `List`: AccessKit gives Windows the size of the set only for this one.
         named(ui, accesskit::Role::ListBox, name);
         set_of(ui, all.len());
-        ui.spacing_mut().item_spacing.y = 2.0;
+        ui.spacing_mut().item_spacing.y = 6.0;
         let group = ui.unique_id();
-        let id = |at: usize| group.with(all[at].head);
+        let id = |at: usize| group.with(all[at].keys);
         let mut stop = 0;
         if let Some(at) = (0..all.len()).find(|at| ui.memory(|m| m.has_focus(id(*at)))) {
             let last = all.len() - 1;
@@ -430,34 +435,31 @@ pub fn lines(ui: &mut Ui, name: &str, all: &[Line]) {
             });
         }
         let p = look::palette(ui.ctx());
-        let heads: Vec<_> = all
-            .iter()
-            .map(|l| ui.painter().layout_no_wrap(l.head.into(), FontId::proportional(LABEL), p.text))
-            .collect();
-        let column = heads.iter().map(|h| h.size().x).fold(0.0, f32::max) + 24.0;
-        for (at, (line, head)) in all.iter().zip(heads).enumerate() {
-            let room = (ui.available_width() - column).max(80.0);
-            let font = FontId::proportional(LABEL);
-            let text = ui.painter().layout(line.text.to_owned(), font.clone(), p.text, room);
-            let problem = line.problem.as_ref().map(|t| ui.painter().layout(t.clone(), font, p.error, room));
+        let room = (ui.available_width() - 8.0).max(80.0);
+        for (at, line) in all.iter().enumerate() {
+            let lay = |text: &str, size, ink| ui.painter().layout(text.to_owned(), FontId::proportional(size), ink, room);
+            let text = lay(line.text, LABEL, p.text);
+            let keys = lay(line.keys, STATE, p.text);
+            let problem = line.problem.as_ref().map(|t| lay(t, LABEL, p.error));
             let below = problem.as_ref().map_or(0.0, |t| t.size().y);
-            let (_, rect) = ui.allocate_space(vec2(ui.available_width(), text.size().y + below + 6.0));
+            let (_, rect) = ui.allocate_space(vec2(ui.available_width(), text.size().y + keys.size().y + below + 6.0));
             let sense = if at == stop { Sense::focusable_noninteractive() } else { Sense::hover() };
             let r = ui.interact(rect, id(at), sense);
             r.widget_info(|| WidgetInfo::new(WidgetType::Other));
             ui.ctx().accesskit_node_builder(r.id, |n| {
                 n.set_role(accesskit::Role::ListItem);
                 let problem = line.problem.as_ref().map(|t| format!(". {t}")).unwrap_or_default();
-                n.set_label(format!("{}: {}{problem}", line.head, line.text));
+                n.set_label(format!("{}: {}{problem}", line.keys, line.text));
                 n.set_position_in_set(at);
             });
-            let top = rect.min + vec2(4.0, 3.0);
-            let under = top + vec2(column, text.size().y);
-            ui.painter().galley(top, head, p.text);
-            ui.painter().galley(top + vec2(column, 0.0), text, p.text);
+            let first_line = Rect::from_min_size(rect.min + vec2(4.0, 3.0), text.size());
+            let second_line = Rect::from_min_size(first_line.left_bottom(), keys.size());
+            ui.painter().galley(first_line.min, text, p.text);
+            ui.painter().galley(second_line.min, keys, p.text);
             if let Some(problem) = problem {
-                ui.painter().galley(under, problem, p.error);
+                ui.painter().galley(second_line.left_bottom(), problem, p.error);
             }
+            words(&r, first_line.union(second_line));
             if at == stop {
                 first(r);
             }
@@ -532,5 +534,14 @@ fn rail_and_number<N: emath::Numeric>(
 
 /// A box to tick.
 pub fn check(ui: &mut Ui, name: &str, value: &mut bool) -> Response {
-    first(ui.checkbox(value, name))
+    let r = ui.checkbox(value, name);
+    words(&r, without_mark(ui, r.rect));
+    first(r)
+}
+
+/// `rect` without the round button or the box at its left. The view leaves room before what it goes to,
+/// where that shows too, so more of a long name is in view.
+fn without_mark(ui: &Ui, mut rect: Rect) -> Rect {
+    rect.min.x += ui.spacing().icon_width + ui.spacing().icon_spacing;
+    rect
 }
