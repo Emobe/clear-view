@@ -65,6 +65,7 @@ Option 2.
 - Tab and Shift+Tab go through everything in the order it is drawn; the arrow keys move too, except in a slider or the zoom box; Space and Enter press.
 - Ctrl+Tab and Ctrl+Shift+Tab go to the next and previous tab from anywhere in the toolbar. On the tab row Left and Right do the same, with the focus going along. After the last tab comes the first.
 - A group of choices is one stop for Tab, as in Windows: the chosen one. The arrow keys go to the next and choose it.
+- The list of hotkeys is one stop too, and the arrow keys go through its lines, so it can be read at any zoom without the mouse.
 - Opening settings with the keyboard puts the focus on their first control, which in a group of choices is the chosen one. A click with the mouse puts the focus on what was clicked.
 - **Esc**: first drops a number that is being typed, then closes the settings area, with the focus back on its arrow (Menu: on Menu), then minimises. One press, one step: Enter, Space and Esc held down count once, so that nothing flashes on and off.
 - No control needs a mouse. A colour is therefore a row of named colours plus red, green and blue sliders, in place of egui's colour picker.

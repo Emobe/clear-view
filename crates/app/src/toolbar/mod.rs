@@ -35,10 +35,12 @@ pub enum Request {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Area {
     Menu,
-    /// Menu > All settings: what the old panel had, until roadmap 17.4.
-    AllSettings,
+    /// Menu > Picture and text.
+    Picture,
     /// Menu > Toolbar size and contrast.
     SizeContrast,
+    /// Menu > Hotkeys.
+    Hotkeys,
     Settings(Button),
 }
 
@@ -51,7 +53,7 @@ impl Area {
     fn opener(self) -> Id {
         match self {
             Self::Settings(button) => widgets::id(&widgets::arrow_key(&buttons::key(button))),
-            Self::Menu | Self::AllSettings | Self::SizeContrast => widgets::id(MENU),
+            Self::Menu | Self::Picture | Self::SizeContrast | Self::Hotkeys => widgets::id(MENU),
         }
     }
 }
@@ -290,15 +292,15 @@ impl Toolbar {
             // Something with the focus may be gone, which shows in the next frame.
             ui.ctx().request_repaint();
         }
-        let voices = matches!(self.open, Some(Area::AllSettings | Area::Settings(Button::Speech)));
-        if opened && voices && cfg!(feature = "tts") {
+        if opened && self.open == Some(Area::Settings(Button::Speech)) {
             // Read when it is opened, not polled.
             frame.asked.push(Request::RefreshVoices);
         }
         match self.open {
             None => {}
             Some(Area::Menu) => areas::menu::show(ui, self, frame),
-            Some(Area::AllSettings) => areas::all_settings::show(ui, frame),
+            Some(Area::Picture) => areas::picture::show(ui, frame),
+            Some(Area::Hotkeys) => areas::hotkeys::show(ui, frame),
             Some(Area::SizeContrast) => areas::size_contrast::show(ui, frame),
             Some(Area::Settings(button)) => {
                 widgets::area(ui, &button.settings_title(), |ui| areas::settings(ui, button, frame));

@@ -1,10 +1,11 @@
 //! What is under the buttons while settings are open, one file for each area.
 
-pub mod all_settings;
 mod colour;
 #[cfg(feature = "tts")]
 mod echo;
+pub mod hotkeys;
 pub mod menu;
+pub mod picture;
 mod pointer;
 #[cfg(feature = "tts")]
 mod reading;

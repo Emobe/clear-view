@@ -53,6 +53,30 @@ pub struct Binding {
     pub speech: bool,
 }
 
+/// What the silence key is called on the list of hotkeys, next to [`what`] of `Action::Silence`.
+pub const SILENCE_LABEL: &str = "Ctrl on its own";
+
+/// What a hotkey does, in the words of the toolbar's list of hotkeys (ADR 0074).
+pub fn what(action: Action) -> &'static str {
+    match action {
+        Action::Toggle => "Magnifier on and off",
+        Action::ZoomIn => "Zoom in",
+        Action::ZoomOut => "Zoom out",
+        Action::ShowToolbar => "Bring this toolbar back",
+        Action::Silence => "Stop speaking",
+        Action::ToggleSpeech => "Speech on and off",
+        Action::ReadTitle => "Say the title of the window",
+        Action::RepeatFocus => "Say again where the keyboard is",
+        Action::ReadWindow => "Read the whole window or dialog",
+        Action::CycleTypingEcho => "Typing echo: off, characters, words, both",
+        Action::CycleMouseEcho => "Mouse echo: off, word, line",
+        Action::ReadToggle => "Read the document aloud, pause and go on",
+        Action::ReadNext => "Read the next word, line, sentence or paragraph",
+        Action::ReadPrevious => "Read the one before",
+        Action::CycleReadUnit => "Reading step: word, line, sentence, paragraph",
+    }
+}
+
 const fn letter(c: char) -> Chord {
     Chord { key: Key::Letter(c) }
 }
@@ -115,7 +139,7 @@ pub const DEFAULT_BINDINGS: [Binding; 14] = [
     Binding { chord: letter('U'), action: Action::CycleReadUnit, label: "Ctrl+Alt+Shift+U", speech: true },
 ];
 
-/// The magnifier on/off binding, for the settings panel.
+/// The magnifier on/off binding.
 pub const TOGGLE_LABEL: &str = DEFAULT_BINDINGS[0].label;
 
 /// A key the silence rule cares about. Everything but the two Ctrl keys is `Other`.
@@ -165,6 +189,17 @@ mod tests {
     use super::*;
 
     /// The first-launch line names this key in words (ADR 0039), so it must not go stale.
+    #[test]
+    fn every_hotkey_says_what_it_does_and_no_two_say_the_same() {
+        let mut all: Vec<&str> = DEFAULT_BINDINGS.iter().map(|b| what(b.action)).collect();
+        all.push(what(Action::Silence));
+        assert!(all.iter().all(|t| !t.is_empty() && !t.ends_with('.')));
+        let count = all.len();
+        all.sort_unstable();
+        all.dedup();
+        assert_eq!(all.len(), count);
+    }
+
     #[test]
     fn the_speech_key_label_matches_the_first_launch_line() {
         let speech: Vec<_> = DEFAULT_BINDINGS.iter().filter(|b| b.action == Action::ToggleSpeech).collect();

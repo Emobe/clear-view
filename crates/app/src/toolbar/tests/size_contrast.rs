@@ -155,9 +155,4 @@ fn pictures_of_size_and_contrast() {
         h.get_by_label("Zoom").focus();
         h.run();
     });
-    // Every kind of control, and greyed ones.
-    shot("15.9-high-contrast-controls", vec2(look::WIDTH, 2700.0), &contrast, &|h| {
-        click(h, "Menu, closed");
-        click(h, "All settings");
-    });
 }
