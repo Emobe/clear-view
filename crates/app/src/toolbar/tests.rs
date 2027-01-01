@@ -297,6 +297,16 @@ fn esc_drops_a_typed_zoom() {
     press(&mut h, Key::Escape);
     assert_eq!(h.state().s.zoom, 2.0);
     assert_eq!(focused(&h), "Zoom");
+    let shown = |h: &Harness<Rig>| h.get_by_label("Zoom").accesskit_node().value();
+    assert_eq!(shown(&h).as_deref(), Some("2x"), "the box shows it too");
+    press(&mut h, Key::Tab);
+    assert_eq!(h.state().s.zoom, 2.0, "and does not take it after all");
+    type_zoom(&mut h, "12");
+    press(&mut h, Key::Escape);
+    h.event(egui::Event::Text("5".into()));
+    h.run();
+    press(&mut h, Key::Enter);
+    assert_eq!(h.state().s.zoom, 5.0, "the next one starts afresh");
 }
 
 #[test]
