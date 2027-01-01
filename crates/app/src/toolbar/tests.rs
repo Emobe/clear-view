@@ -2,6 +2,8 @@
 //! AccessKit hands to Windows.
 
 mod colour_pointer_focus;
+#[cfg(feature = "tts")]
+mod reader;
 
 use cv_core::{AppState, SpeechStatus};
 use egui::accesskit::{Role, Toggled};
@@ -132,6 +134,7 @@ fn every_control_has_a_role_and_a_name() {
         [
             "Button Menu, closed",
             "Tab Magnifier",
+            "Tab Reader",
             "Button Magnifier",
             "Button Zoom out",
             "SpinButton Zoom",
@@ -161,8 +164,10 @@ fn the_containers_say_what_they_are() {
 #[test]
 fn the_chosen_tab_is_selected_and_an_empty_one_is_hidden() {
     let h = rig();
-    assert_eq!(h.get_by_role(Role::Tab).accesskit_node().is_selected(), Some(true));
-    assert!(h.query_by_label("Reader").is_none(), "nothing on it yet");
+    let selected = |name| h.get_by_role_and_label(Role::Tab, name).accesskit_node().is_selected();
+    assert_eq!(selected("Magnifier"), Some(true));
+    #[cfg(feature = "tts")]
+    assert_eq!(selected("Reader"), Some(false));
     assert!(h.query_by_label("Tools").is_none());
 }
 
@@ -192,7 +197,7 @@ fn the_magnifier_button_has_the_focus_at_the_start_and_space_switches_it() {
 fn tab_goes_through_everything_and_round() {
     let mut h = rig();
     let mut seen = Vec::new();
-    for _ in 0..15 {
+    for _ in 0..16 {
         press(&mut h, Key::Tab);
         seen.push(focused(&h));
     }
@@ -212,10 +217,11 @@ fn tab_goes_through_everything_and_round() {
             "Follow keyboard focus",
             "Menu, closed",
             "Magnifier",
+            "Reader",
             "Magnifier",
             "Zoom out",
         ],
-        "the tab Magnifier, then the button Magnifier"
+        "the two tabs, then the button Magnifier"
     );
 }
 
@@ -386,14 +392,16 @@ fn all_settings_has_the_old_panels_controls() {
 }
 
 /// Speech is on, with two voices.
-fn voices() -> SpeechStatus {
+pub fn voices() -> SpeechStatus {
     use cv_core::voice::{Engine, SpeechState, VoiceId, VoiceInfo};
     let voice = |name: &str| VoiceInfo {
         id: VoiceId { engine: Engine::OneCore, id: name.into() },
         name: name.into(),
         language: "en-GB".into(),
     };
-    SpeechStatus { state: SpeechState::On, voices: vec![voice("Hazel"), voice("George")], ..SpeechStatus::default() }
+    let voices = vec![voice("Hazel"), voice("George")];
+    let speaking_with = Some(voices[0].id.clone());
+    SpeechStatus { state: SpeechState::On, voices, speaking_with, ..SpeechStatus::default() }
 }
 
 /// Presses `key` and never lets go: what Windows sends then.
@@ -568,6 +576,19 @@ fn menu_and_the_tabs_stay_when_the_rest_scrolls() {
     assert!(stop.top() >= menu.bottom() && stop.bottom() <= 300.0, "{stop:?}");
 }
 
+#[test]
+fn nothing_stays_scrolled_when_the_window_grows() {
+    let mut h = Rig::new(AppState::default()).sized(vec2(look::WIDTH, 260.0));
+    enter(&mut h, "Pointer settings, closed");
+    let top = |h: &Harness<Rig>| h.get_by_role_and_label(Role::Button, "Magnifier").rect().top();
+    h.get_all_by_label("Outline colour, blue").next().unwrap().focus();
+    h.run();
+    assert!(top(&h) < 0.0, "scrolled");
+    h.set_size(vec2(look::WIDTH, 1400.0));
+    h.run();
+    assert!(top(&h) > 60.0, "{}", top(&h));
+}
+
 /// ADR 0075: the empty part of a slider has an edge of the line's colour, in every palette and every
 /// area.
 #[test]
@@ -608,12 +629,26 @@ fn a_failed_hotkey_is_always_shown() {
 }
 
 #[test]
-fn ctrl_tab_with_one_tab_stays_there() {
+fn ctrl_tab_goes_round_the_tabs_from_anywhere() {
     let mut h = rig();
-    h.key_press_modifiers(Modifiers::CTRL, Key::Tab);
-    h.run();
-    assert_eq!(focused(&h), "Magnifier");
-    assert!(h.get_by_role(Role::Tab).is_focused());
+    enter(&mut h, "Colour settings, closed");
+    // Windows' Ctrl is both for egui.
+    let ctrl = Modifiers::CTRL | Modifiers::COMMAND;
+    for (modifiers, tab) in
+        [(ctrl, "Reader"), (ctrl, "Magnifier"), (ctrl | Modifiers::SHIFT, "Reader"), (ctrl | Modifiers::SHIFT, "Magnifier")]
+    {
+        h.key_press_modifiers(modifiers, Key::Tab);
+        h.run();
+        let n = h.get_by_role_and_label(Role::Tab, tab);
+        assert!(n.is_focused() && n.accesskit_node().is_selected() == Some(true), "{tab}, but {} has the focus", focused(&h));
+        assert_eq!(h.get_by_role(Role::Toolbar).accesskit_node().label().as_deref(), Some(tab));
+        assert_eq!(h.state().bar.open, None, "the other tab's settings are closed");
+    }
+    // On the tabs the arrows do the same.
+    press(&mut h, Key::ArrowRight);
+    assert!(h.get_by_role_and_label(Role::Tab, "Reader").is_focused());
+    press(&mut h, Key::ArrowLeft);
+    assert!(h.get_by_role_and_label(Role::Tab, "Magnifier").is_focused());
 }
 
 /// Buttons that don't fit go to the next line, and stay whole.
@@ -645,7 +680,9 @@ fn no_area_is_cut_off_in_the_smallest_window() {
             if node.role() == Role::Label || CONTROLS.contains(&node.role()) {
                 let r = n.rect();
                 let text = node.label().or(node.value());
-                assert!(r.left() >= 0.0 && r.right() <= look::MIN_SIZE.x - 20.0, "{area}: {text:?} at {r:?}");
+                // The tabs are above the scroll bar.
+                let bar = if node.role() == Role::Tab { 8.0 } else { 20.0 };
+                assert!(r.left() >= 0.0 && r.right() <= look::MIN_SIZE.x - bar, "{area}: {text:?} at {r:?}");
             }
         }
     }

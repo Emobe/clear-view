@@ -77,28 +77,15 @@ fn picture(ui: &mut Ui, frame: &mut Frame) {
 
 #[cfg(feature = "tts")]
 fn speech(ui: &mut Ui, frame: &mut Frame) {
-    use crate::toolbar::{Request, look};
     use cv_core::{
         HIGHLIGHT_THICKNESS_MAX, HIGHLIGHT_THICKNESS_MIN, HighlightStyle, MOUSE_ECHO_DELAY_MAX, MOUSE_ECHO_DELAY_MIN,
-        MouseEchoMode, ReadUnit, TypingEchoMode, Verbosity,
+        MouseEchoMode, ReadUnit, TypingEchoMode,
     };
 
     widgets::check(ui, "Speech on", &mut frame.s.tts_enabled);
-    voices(ui, frame);
+    super::speech::show(ui, frame);
     ui.add_enabled_ui(frame.s.tts_enabled, |ui| {
         let s = &mut *frame.s;
-        widgets::slider(ui, "Volume", &mut s.tts_volume, 0..=100, 1.0, "");
-        widgets::slider(ui, "Rate", &mut s.tts_rate_neutral, 0..=100, 1.0, "");
-        widgets::choices(ui, "Detail", &mut s.tts_verbosity, &Verbosity::ALL.map(|v| (v, v.label())));
-        ui.horizontal_wrapped(|ui| {
-            for (name, request) in [("Test voice", Request::TestVoice), ("Stop", Request::StopSpeech)] {
-                let size = egui::vec2(150.0, look::STEP.y);
-                if widgets::first(widgets::text_button(ui, name, size, name, name, false)).clicked() {
-                    frame.asked.push(request);
-                }
-            }
-        });
-
         // ADR 0020.
         widgets::choices(ui, "Typing echo", &mut s.tts_typing_echo, &TypingEchoMode::ALL.map(|m| (m, m.label())));
         ui.label("Ctrl+Alt+Shift+K goes through them.");
@@ -137,32 +124,4 @@ fn speech(ui: &mut Ui, frame: &mut Frame) {
             widgets::colour(ui, "Highlight colour", &mut s.tts_read_highlight_colour);
         });
     });
-}
-
-/// The installed voices and a note about them (ADR 0012). They can be chosen only while speech is on,
-/// because the engines, and so the list, exist only then. The toolbar asks for a new list when the
-/// area opens.
-#[cfg(feature = "tts")]
-fn voices(ui: &mut Ui, frame: &mut Frame) {
-    use cv_core::voice::{SpeechState, VoiceId, voice_label, voice_note};
-
-    let status = frame.around.speech;
-    let place = |id: &Option<VoiceId>| status.voices.iter().position(|v| Some(&v.id) == id.as_ref());
-    // The chosen one, also before the speech thread has changed to it.
-    let now = place(&frame.s.tts_voice).or_else(|| place(&status.speaking_with));
-    let labels: Vec<String> = status.voices.iter().map(voice_label).collect();
-    let all: Vec<_> = labels.iter().enumerate().map(|(at, label)| (Some(at), label.as_str())).collect();
-    if !all.is_empty() {
-        ui.add_enabled_ui(frame.s.tts_enabled && status.state == SpeechState::On, |ui| {
-            let mut voice = now;
-            widgets::choices(ui, "Voice", &mut voice, &all);
-            if let Some(at) = voice.filter(|_| voice != now) {
-                frame.s.tts_voice = Some(status.voices[at].id.clone());
-            }
-        });
-    }
-    // With speech switched off the thread publishes Off, whose note says to turn it on.
-    if let Some(note) = voice_note(status) {
-        ui.label(note);
-    }
 }

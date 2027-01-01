@@ -5,6 +5,8 @@ mod colour;
 pub mod menu;
 mod pointer;
 pub mod size_contrast;
+#[cfg(feature = "tts")]
+mod speech;
 mod window;
 
 use cv_core::toolbar::Button;
@@ -18,6 +20,8 @@ pub fn settings(ui: &mut Ui, _bar: &mut Toolbar, button: Button, frame: &mut Fra
         Button::Window => window::show(ui, frame),
         Button::Colour => colour::show(ui, frame),
         Button::Pointer => pointer::show(ui, frame),
+        #[cfg(feature = "tts")]
+        Button::Speech => speech::show(ui, frame),
         // Phase 17 adds the Reader tab's, and the buttons to `buttons::BUILT`.
         _ => debug_assert!(false, "{button:?} has no settings yet"),
     }

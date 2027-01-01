@@ -234,10 +234,11 @@ pub fn focus_the_first(ctx: &egui::Context) {
     ctx.data_mut(|d| d.insert_temp(first_id(), true));
 }
 
-/// Every control of a settings area passes through here, so that the first can take the focus. One
+/// Every control of a settings area passes through here, so that the first usable one can take the focus. One
 /// that is clicked takes it too, as the big buttons do.
 pub fn first(r: Response) -> Response {
-    let entered = r.ctx.data_mut(|d| d.remove_temp::<bool>(first_id())).is_some();
+    // A greyed one can't have it.
+    let entered = r.enabled() && r.ctx.data_mut(|d| d.remove_temp::<bool>(first_id())).is_some();
     if entered || r.clicked() {
         r.request_focus();
     }
