@@ -1,6 +1,8 @@
 //! The toolbar run by `egui_kittest`: the real code without a window. Names, roles and states are what
 //! AccessKit hands to Windows.
 
+mod colour_pointer_focus;
+
 use cv_core::{AppState, SpeechStatus};
 use egui::accesskit::{Role, Toggled};
 use egui::{Key, Modifiers, Vec2, vec2};
@@ -127,6 +129,11 @@ fn every_control_has_a_role_and_a_name() {
             "Button Zoom 1x",
             "Button Window, full screen",
             "Button Window settings, closed",
+            "Button Colour",
+            "Button Colour settings, closed",
+            "Button Pointer, real shape",
+            "Button Pointer settings, closed",
+            "Button Follow keyboard focus",
         ]
     );
 }
@@ -175,7 +182,7 @@ fn the_magnifier_button_has_the_focus_at_the_start_and_space_switches_it() {
 fn tab_goes_through_everything_and_round() {
     let mut h = rig();
     let mut seen = Vec::new();
-    for _ in 0..10 {
+    for _ in 0..15 {
         press(&mut h, Key::Tab);
         seen.push(focused(&h));
     }
@@ -188,6 +195,11 @@ fn tab_goes_through_everything_and_round() {
             "Zoom 1x",
             "Window, full screen",
             "Window settings, closed",
+            "Colour",
+            "Colour settings, closed",
+            "Pointer, real shape",
+            "Pointer settings, closed",
+            "Follow keyboard focus",
             "Menu, closed",
             "Magnifier",
             "Magnifier",
@@ -235,6 +247,11 @@ fn a_typed_zoom_counts_on_enter_and_not_digit_by_digit() {
     press(&mut h, Key::Enter);
     assert_eq!(h.state().s.zoom, 12.0);
     assert_eq!(focused(&h), "Zoom");
+    // The next number takes the place of this one.
+    h.get_by_label("Zoom").type_text("5");
+    h.run();
+    press(&mut h, Key::Enter);
+    assert_eq!(h.state().s.zoom, 5.0);
 }
 
 #[test]
@@ -457,8 +474,8 @@ mod pictures {
                 ui.horizontal_wrapped(|ui| {
                     for &b in Tab::Reader.buttons(true) {
                         let (icon, name) = (super::super::buttons::icon(b, &s), b.name(&s));
-                        let state = b.setting(&s);
-                        let face = Face { icon, label: b.label(), state, longest: state, name: &name, on: b.is_on(&s) };
+                        let (shown, state) = (b.short_setting(&s), b.setting(&s));
+                        let face = Face { icon, label: b.label(), shown, state, name: &name, on: b.is_on(&s) };
                         match b.has_settings() {
                             true => drop(split_button(ui, &name, &face, "", b == Button::Speech)),
                             false => drop(button(ui, &name, &face)),

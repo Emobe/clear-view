@@ -10,6 +10,7 @@ use crate::toolbar::{Frame, look, widgets};
 pub fn show(ui: &mut Ui, frame: &mut Frame) {
     let width = 2.0 * look::STEP.x + look::ZOOM_BOX.x + 2.0 * look::SPLIT_GAP;
     let size = vec2(width, look::BUTTON.y);
+    widgets::wrap_block(ui, width);
     ui.allocate_ui_with_layout(size, egui::Layout::top_down(egui::Align::Min), |ui| {
         ui.spacing_mut().item_spacing = egui::Vec2::splat(look::SPLIT_GAP);
         ui.horizontal(|ui| {
@@ -68,10 +69,7 @@ fn number(ui: &mut Ui, frame: &mut Frame) {
         if r.changed() {
             frame.s.zoom = (frame.s.zoom * 10.0).round() / 10.0;
         }
-        // Enter takes the number and leaves the box; the focus stays here.
-        if r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
-            r.request_focus();
-        }
+        widgets::stay_after_enter(&r);
     });
 }
 

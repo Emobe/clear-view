@@ -112,9 +112,9 @@ fn the_settings_have_names_and_roles() {
     let mut h = Rig::new(docked(Edge::Bottom)).harness();
     click(&mut h, "Window settings, closed");
     let all = controls(&h);
-    let at = all.iter().position(|c| c == "Button Window settings, open").unwrap();
+    let at = all.iter().position(|c| c == "RadioButton Full screen").unwrap();
     assert_eq!(
-        all[at + 1..],
+        all[at..],
         [
             "RadioButton Full screen",
             "RadioButton Docked top",

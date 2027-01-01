@@ -68,7 +68,7 @@ pub const CONTRAST: Palette = Palette {
 };
 
 // Sizes in points, at the Normal button size. The Large ones scale the whole window.
-pub const BUTTON: Vec2 = vec2(112.0, 98.0);
+pub const BUTTON: Vec2 = vec2(122.0, 98.0);
 pub const ARROW_WIDTH: f32 = 36.0;
 pub const TAB: Vec2 = vec2(132.0, 48.0);
 pub const MENU: Vec2 = vec2(116.0, 42.0);
@@ -87,7 +87,7 @@ pub const LABEL: f32 = 18.0;
 pub const STATE: f32 = 16.0;
 pub const ROUND: CornerRadius = CornerRadius::same(6);
 /// The window's width at the start: one row of the Magnifier tab's buttons.
-pub const WIDTH: f32 = 960.0;
+pub const WIDTH: f32 = 1020.0;
 pub const MIN_SIZE: Vec2 = vec2(420.0, 190.0);
 
 /// The palette for the Windows app theme. egui says `None` when Windows does not tell.

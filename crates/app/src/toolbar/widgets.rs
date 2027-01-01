@@ -2,6 +2,8 @@
 //! state, split buttons, tabs, settings areas and what goes in them. Each has a name, a role and a
 //! state for screen readers. The buttons change nothing themselves: the caller acts on the `Response`.
 
+mod colour;
+
 use std::ops::RangeInclusive;
 
 use egui::text::{CCursor, CCursorRange};
@@ -13,6 +15,7 @@ use egui::{
 
 use super::icons::{Colours, Icon};
 use super::look::{self, ARROW_WIDTH, BUTTON, GAP, ICON, LABEL, ROUND, SPLIT_GAP, STATE, TAB};
+pub use colour::colour;
 
 /// What a big button shows and tells a screen reader.
 #[derive(Debug, Clone, PartialEq)]
@@ -20,10 +23,10 @@ pub struct Face<'a> {
     pub icon: Icon,
     /// The text on the button.
     pub label: &'a str,
-    /// The line under it: "On", "Inverted", "Docked top". Also the button's description.
+    /// The line under it: "On", "Inverted", "Docked top". Short enough for the button.
+    pub shown: &'a str,
+    /// The same in full, which is the button's description.
     pub state: &'a str,
-    /// The longest `state` there is. The button is wide enough for it, so its width never changes.
-    pub longest: &'a str,
     /// Its name for a screen reader. It holds the label.
     pub name: &'a str,
     /// `Some` for a button that is on or off, `None` for one that switches between two things and
@@ -52,6 +55,15 @@ fn press(ui: &mut Ui, id: Id, size: Vec2) -> (Rect, Response) {
     (rect, r)
 }
 
+/// Goes to the next line of a wrapping row when `width` does not fit on this one. egui wraps single
+/// controls itself, but not a block of them.
+pub fn wrap_block(ui: &mut Ui, width: f32) {
+    let begun = ui.cursor().left() > ui.max_rect().left();
+    if begun && width > ui.available_size_before_wrap().x {
+        ui.end_row();
+    }
+}
+
 /// The colours of a button and of what is drawn on it.
 fn colours(ui: &Ui, r: &Response, on: bool) -> Colours {
     let p = look::palette(ui.ctx());
@@ -72,17 +84,9 @@ fn text(ui: &Ui, at: egui::Pos2, text: &str, size: f32, ink: Color32) {
     ui.painter().text(at, Align2::CENTER_CENTER, text, FontId::proportional(size), ink);
 }
 
-/// The room a big button takes, with its arrow if it has one. Wider than [`BUTTON`] only when the
-/// longest state asks for it: that text is never made smaller (ADR 0075).
-pub fn size(ui: &Ui, face: &Face, arrow: bool) -> Vec2 {
-    let longest = ui.painter().layout_no_wrap(face.longest.to_owned(), FontId::proportional(STATE), Color32::WHITE);
-    let width = BUTTON.x.max((longest.size().x + 12.0).ceil());
-    vec2(if arrow { width + SPLIT_GAP + ARROW_WIDTH } else { width }, BUTTON.y)
-}
-
 /// A big button without settings. `key` names it for the focus.
 pub fn button(ui: &mut Ui, key: &str, face: &Face) -> Response {
-    let (rect, r) = press(ui, id(key), size(ui, face, false));
+    let (rect, r) = press(ui, id(key), BUTTON);
     let enabled = ui.is_enabled();
     r.widget_info(|| match face.on {
         Some(on) => WidgetInfo::selected(WidgetType::Button, enabled, on, face.name),
@@ -95,7 +99,7 @@ pub fn button(ui: &mut Ui, key: &str, face: &Face) -> Response {
     let icon = Rect::from_center_size(pos2(x, rect.top() + 9.0 + ICON / 2.0), Vec2::splat(ICON));
     face.icon.paint(ui.painter(), icon, c);
     text(ui, pos2(x, rect.top() + 62.0), face.label, LABEL, c.ink);
-    text(ui, pos2(x, rect.top() + 83.0), face.state, STATE, c.ink);
+    text(ui, pos2(x, rect.top() + 83.0), face.shown, STATE, c.ink);
     r
 }
 
@@ -112,11 +116,15 @@ pub struct Split {
     pub arrow: Response,
 }
 
+/// Both halves of a split button.
+pub const SPLIT_WIDTH: f32 = BUTTON.x + SPLIT_GAP + ARROW_WIDTH;
+
 /// A big button with an arrow beside it. `open`: its settings are showing, which `arrow_name` says
 /// too, because our AccessKit reports no expanded state (ADR 0073).
 pub fn split_button(ui: &mut Ui, key: &str, face: &Face, arrow_name: &str, open: bool) -> Split {
-    // One block, so the halves wrap to the next line together.
-    ui.allocate_ui_with_layout(size(ui, face, true), egui::Layout::left_to_right(egui::Align::Min), |ui| {
+    // One block, so the halves stay together.
+    let size = vec2(SPLIT_WIDTH, BUTTON.y);
+    ui.allocate_ui_with_layout(size, egui::Layout::left_to_right(egui::Align::Min), |ui| {
         ui.spacing_mut().item_spacing.x = SPLIT_GAP;
         let main = button(ui, key, face);
         let (rect, arrow) = press(ui, id(&arrow_key(key)), vec2(ARROW_WIDTH, BUTTON.y));
@@ -226,9 +234,11 @@ pub fn focus_the_first(ctx: &egui::Context) {
     ctx.data_mut(|d| d.insert_temp(first_id(), true));
 }
 
-/// Every control of a settings area passes through here, so that the first can take the focus.
+/// Every control of a settings area passes through here, so that the first can take the focus. One
+/// that is clicked takes it too, as the big buttons do.
 pub fn first(r: Response) -> Response {
-    if r.ctx.data_mut(|d| d.remove_temp::<bool>(first_id())).is_some() {
+    let entered = r.ctx.data_mut(|d| d.remove_temp::<bool>(first_id())).is_some();
+    if entered || r.clicked() {
         r.request_focus();
     }
     r
@@ -239,11 +249,15 @@ pub fn forget_first(ctx: &egui::Context) {
     ctx.data_mut(|d| d.remove_temp::<bool>(first_id()));
 }
 
+/// Between two choices: more than between a circle and its text, so it shows which belong together.
+const CHOICE_GAP: f32 = 22.0;
+
 /// One choice out of a few, side by side: `name` in front, then a round button for each.
 pub fn choices<T: PartialEq + Copy>(ui: &mut Ui, name: &str, value: &mut T, all: &[(T, &str)]) {
     ui.horizontal_wrapped(|ui| {
         named(ui, accesskit::Role::RadioGroup, name);
         ui.label(name);
+        ui.spacing_mut().item_spacing.x = CHOICE_GAP;
         for (choice, label) in all {
             first(ui.radio_value(value, *choice, *label));
         }
@@ -265,15 +279,21 @@ pub fn slider<N: emath::Numeric>(ui: &mut Ui, name: &str, value: &mut N, range: 
             ui.add(slider)
         })
         .inner;
-    // After Enter in the box the focus stays there: egui marks the text only when the focus comes from
-    // somewhere else, and the next number typed would go behind this one. `r` has the box's id then.
-    if r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
-        let mut edit = TextEditState::load(ui.ctx(), r.id).unwrap_or_default();
+    // `r` has the box's id while the box is used.
+    stay_after_enter(&r);
+    first(r)
+}
+
+/// Enter takes the number typed in the box `r`, and egui leaves the box. This keeps the focus there,
+/// with the number marked: egui marks it only when the focus comes from somewhere else, and the next
+/// one typed would go behind it.
+pub fn stay_after_enter(r: &Response) {
+    if r.lost_focus() && r.ctx.input(|i| i.key_pressed(Key::Enter)) {
+        let mut edit = TextEditState::load(&r.ctx, r.id).unwrap_or_default();
         edit.cursor.set_char_range(Some(CCursorRange::two(CCursor::default(), CCursor::new(usize::MAX))));
-        edit.store(ui.ctx(), r.id);
+        edit.store(&r.ctx, r.id);
         r.request_focus();
     }
-    first(r)
 }
 
 /// A box to tick.

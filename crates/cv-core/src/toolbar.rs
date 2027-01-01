@@ -181,6 +181,14 @@ impl Button {
         }
     }
 
+    /// [`setting`](Self::setting) as it fits on the button. Only Colour's longest one is cut short.
+    pub fn short_setting(self, state: &AppState) -> &'static str {
+        match self {
+            Self::Colour if state.color_filter == ColorFilter::GreyscaleInverted => "Grey inverted",
+            _ => self.setting(state),
+        }
+    }
+
     /// The button's name for a screen reader. It holds the [`label`](Self::label), so that speech
     /// input finds the button by the text on it. Window and Pointer have no on or off to report, so
     /// their name says what they are set to.
@@ -372,6 +380,24 @@ mod tests {
             let off = clicked(Button::MouseEcho, &s);
             assert_eq!(off.tts_mouse_echo, MouseEchoMode::Off);
             assert_eq!(clicked(Button::MouseEcho, &off).tts_mouse_echo, mode);
+        }
+    }
+
+    #[test]
+    fn only_the_longest_filter_is_cut_short_on_the_button() {
+        for (filter, short) in [
+            (ColorFilter::None, "None"),
+            (ColorFilter::Inverted, "Inverted"),
+            (ColorFilter::Greyscale, "Greyscale"),
+            (ColorFilter::GreyscaleInverted, "Grey inverted"),
+        ] {
+            let s = AppState { color_filter: filter, ..AppState::default() };
+            assert_eq!(Button::Colour.short_setting(&s), short);
+            assert_eq!(Button::Colour.setting(&s), filter.label());
+        }
+        let s = AppState::default();
+        for b in all_buttons() {
+            assert_eq!(b.short_setting(&s), b.setting(&s), "{b:?}");
         }
     }
 

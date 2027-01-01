@@ -29,7 +29,7 @@ Option 1, and one scale for the whole window.
 - **Colours**: three palettes, each a constant: dark and light, chosen by the Windows app theme as today, and high contrast (black, white, yellow for on, cyan for the focus). Text has at least 7 to 1 and lines, the focus ring and on against off at least 3 to 1; a unit test holds all of them.
 - **Never colour alone**: a button's state also stands under its name in words.
 - **`toolbar_contrast`**, saved: Automatic (first), On, Off. Automatic is on while a Windows contrast theme is on. cv-platform-win reads that; app asks at the start and when the toolbar comes to the front, and never polls.
-- **`toolbar_size`**, saved: Normal (first), Large (1.5 times), Largest (2 times), as egui's zoom factor, so text, icons, settings and gaps grow together and stay sharp. Buttons that no longer fit wrap to the next line. Normal: buttons 112 by 98 points, labels 18, the zoom number 28, and nothing smaller than 16.
+- **`toolbar_size`**, saved: Normal (first), Large (1.5 times), Largest (2 times), as egui's zoom factor, so text, icons, settings and gaps grow together and stay sharp. Buttons that no longer fit wrap to the next line. Normal: buttons 122 by 98 points, wide enough for "Docked bottom", labels 18, the zoom number 28, and nothing smaller than 16.
 - Both are under Menu > Toolbar size and contrast. Old settings files load the first choices.
 - **Font**: Segoe UI Semibold, read from the Windows fonts folder at the start by cv-platform-win. It is not shipped. Without it egui's font stays.
 - **Icons**: our own, drawn in code as lines and shapes in the button's text colour. No picture files.

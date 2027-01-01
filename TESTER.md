@@ -38,6 +38,8 @@ Speech is **on** the first time you start clear-view. It says: "Clearview speech
 
 The Magnifier button and the zoom are on it. **1x** goes to normal size, and back to your last zoom when you press it again. All other settings are in **Menu**, then **All settings**. Tab and Shift+Tab move between the controls, Space or Enter presses one, and Esc closes what is open and then minimises the window. Ctrl + Alt + Shift + C brings it back.
 
+**Window**, **Colour**, **Pointer** and **Focus** each switch one thing: full screen or a panel on one edge, the colour filter, the real pointer shape or a circle, and whether the view follows the keyboard. The arrow beside Window, Colour and Pointer opens their settings.
+
 Under All settings:
 
 - **Zoom** and **Follow speed** sliders
