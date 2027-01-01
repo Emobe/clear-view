@@ -415,6 +415,8 @@ mod tests {
             last_typing_echo: cv_core::TypingEchoMode::Both,
             last_mouse_echo: cv_core::MouseEchoMode::Line,
             last_zoom: 9.5,
+            toolbar_size: cv_core::ToolbarSize::Largest,
+            toolbar_contrast: cv_core::ToolbarContrast::Off,
             ..AppState::default()
         };
         save_to(&dir.file(), &state).unwrap();

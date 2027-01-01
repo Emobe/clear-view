@@ -64,7 +64,8 @@ Option 2.
 
 - Tab and Shift+Tab go through everything in the order it is drawn; the arrow keys move too, except in a slider or the zoom box; Space and Enter press.
 - Ctrl+Tab and Ctrl+Shift+Tab go to the next and previous tab from anywhere in the toolbar. On the tab row Left and Right do the same, with the focus going along. After the last tab comes the first.
-- Opening settings with the keyboard puts the focus on their first control. A click with the mouse puts the focus on what was clicked.
+- A group of choices is one stop for Tab, as in Windows: the chosen one. The arrow keys go to the next and choose it.
+- Opening settings with the keyboard puts the focus on their first control, which in a group of choices is the chosen one. A click with the mouse puts the focus on what was clicked.
 - **Esc**: first closes a list that is open, then the settings area, with the focus back on its arrow (Menu: on Menu), then minimises. One press, one step.
 - No control needs a mouse. A colour is therefore a row of named colours plus red, green and blue sliders, in place of egui's colour picker.
 
@@ -79,5 +80,6 @@ Option 2.
 
 - Ctrl+Alt+Shift+C is taken from other programs while Clearview runs.
 - A split button is two stops for Tab.
+- Going to None or Full screen with the arrow keys comes past other filters or edges, and the last one passed is then the remembered one. A click on the button goes there directly and remembers the right one.
 - An area that is open moves nothing but the window's lower edge, so a button stays where it was at 10x.
 - The old panel's controls stay under Menu > All settings until 17.4, when each has its own place.

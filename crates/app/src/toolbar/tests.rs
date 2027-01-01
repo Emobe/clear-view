@@ -11,6 +11,7 @@ use egui_kittest::kittest::{NodeT, Queryable};
 
 use super::{Area, Around, Request, Toolbar, look};
 
+mod size_contrast;
 mod window;
 
 pub struct Rig {
@@ -47,7 +48,7 @@ impl Rig {
                     rig.font = true;
                     look::install_font(ui.ctx(), crate::platform::ui_font());
                 }
-                look::apply(ui.ctx(), rig.palette);
+                look::apply(ui.ctx(), look::with_contrast(rig.palette, rig.s.toolbar_contrast.is_on(false)));
                 egui::CentralPanel::default().show(ui, |ui| {
                     egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
                         let around = Around { failures: &rig.failures, speech: &rig.speech };
@@ -59,6 +60,8 @@ impl Rig {
                         rig.asked.extend(asked);
                     });
                 });
+                // As app.rs does.
+                ui.ctx().set_zoom_factor(rig.s.toolbar_size.scale());
             },
             self,
         );
@@ -106,6 +109,17 @@ pub fn enter(h: &mut Harness<Rig>, name: &str) {
     h.get_by_label(name).focus();
     h.run();
     press(h, Key::Enter);
+}
+
+/// In a group of choices that has the focus: presses Right until `name` is chosen.
+pub fn arrow_to(h: &mut Harness<Rig>, name: &str) {
+    for _ in 0..12 {
+        if focused(h) == name {
+            return;
+        }
+        press(h, Key::ArrowRight);
+    }
+    panic!("Right never comes to {name}");
 }
 
 pub fn click(h: &mut Harness<Rig>, name: &str) {
@@ -378,6 +392,36 @@ fn all_settings_has_the_old_panels_controls() {
 }
 
 #[test]
+fn a_group_of_choices_is_one_stop_and_the_arrows_choose() {
+    use cv_core::ColorFilter::*;
+    let start = AppState { color_filter: Greyscale, ..AppState::default() };
+    let mut h = Rig::new(start).harness();
+    enter(&mut h, "Colour settings, closed");
+    assert_eq!(focused(&h), "Greyscale", "the chosen one, not the first");
+    for (key, name, filter) in [
+        (Key::ArrowLeft, "Inverted", Inverted),
+        (Key::ArrowDown, "Greyscale", Greyscale),
+        (Key::ArrowRight, "Greyscale inverted", GreyscaleInverted),
+        (Key::ArrowRight, "None", None),
+        (Key::ArrowUp, "Greyscale inverted", GreyscaleInverted),
+    ] {
+        press(&mut h, key);
+        assert_eq!((focused(&h).as_str(), h.state().s.color_filter), (name, filter));
+    }
+    press(&mut h, Key::Tab);
+    assert_eq!(focused(&h), "Menu, closed", "past the whole group");
+    // With Shift it comes back to the chosen one.
+    h.key_press_modifiers(Modifiers::SHIFT, Key::Tab);
+    h.run();
+    assert_eq!(focused(&h), "Greyscale inverted");
+    // By mouse any of them can be chosen, and has the focus then.
+    click(&mut h, "Inverted");
+    assert_eq!((focused(&h).as_str(), h.state().s.color_filter), ("Inverted", Inverted));
+    press(&mut h, Key::ArrowLeft);
+    assert_eq!(h.state().s.color_filter, None);
+}
+
+#[test]
 fn tab_scrolls_to_what_it_reaches() {
     let mut h = Rig::new(AppState::default()).sized(vec2(look::WIDTH, 400.0));
     enter(&mut h, "Menu, closed");
@@ -431,17 +475,22 @@ mod pictures {
 
     /// As tall as the window would be.
     pub fn fitted(rig: Rig, open: impl FnOnce(&mut Harness<Rig>)) -> Harness<'static, Rig> {
-        let mut h = rig.harness();
+        fitted_in(vec2(look::WIDTH, 860.0), rig, open)
+    }
+
+    /// The same as wide as `room`, and at most as tall.
+    pub fn fitted_in(room: Vec2, rig: Rig, open: impl FnOnce(&mut Harness<Rig>)) -> Harness<'static, Rig> {
+        let mut h = rig.sized(room);
         open(&mut h);
         h.remove_cursor();
         h.run();
         let bottom = h
             .root()
             .children_recursive()
-            .filter(|n| CONTROLS.contains(&n.accesskit_node().role()))
+            .filter(|n| CONTROLS.contains(&n.accesskit_node().role()) || n.accesskit_node().role() == Role::Label)
             .map(|n| n.rect().bottom())
             .fold(0.0, f32::max);
-        h.set_size(vec2(look::WIDTH, (bottom + 34.0).clamp(look::MIN_SIZE.y, 860.0)));
+        h.set_size(vec2(room.x, (bottom + 34.0).max(look::MIN_SIZE.y).min(room.y)));
         h
     }
 

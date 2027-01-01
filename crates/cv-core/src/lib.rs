@@ -207,6 +207,69 @@ impl HighlightStyle {
     }
 }
 
+/// How big the toolbar is drawn (ADR 0075): its text, icons, settings and gaps together.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ToolbarSize {
+    #[default]
+    Normal,
+    Large,
+    Largest,
+}
+
+impl ToolbarSize {
+    pub const ALL: [ToolbarSize; 3] = [Self::Normal, Self::Large, Self::Largest];
+
+    /// The toolbar's label.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Normal => "Normal",
+            Self::Large => "Large",
+            Self::Largest => "Largest",
+        }
+    }
+
+    /// How many times larger than Normal everything is.
+    pub fn scale(self) -> f32 {
+        match self {
+            Self::Normal => 1.0,
+            Self::Large => 1.5,
+            Self::Largest => 2.0,
+        }
+    }
+}
+
+/// When the toolbar has its high contrast colours (ADR 0075).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ToolbarContrast {
+    /// While a Windows contrast theme is on.
+    #[default]
+    Automatic,
+    On,
+    Off,
+}
+
+impl ToolbarContrast {
+    pub const ALL: [ToolbarContrast; 3] = [Self::Automatic, Self::On, Self::Off];
+
+    /// The toolbar's label.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Automatic => "Automatic",
+            Self::On => "On",
+            Self::Off => "Off",
+        }
+    }
+
+    /// Whether the high contrast colours show. `windows`: a Windows contrast theme is on.
+    pub fn is_on(self, windows: bool) -> bool {
+        match self {
+            Self::Automatic => windows,
+            Self::On => true,
+            Self::Off => false,
+        }
+    }
+}
+
 /// Persisted to settings.json except `enabled`, which always starts false.
 /// `#[serde(default)]` lets a file written by an older version load: missing fields take defaults.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -316,6 +379,10 @@ pub struct AppState {
     /// The zoom the 1x button goes back to: the one it replaced, always above 1x. Saved because
     /// `zoom` is: a restart at 1x would otherwise lose it. 2x until the button was used.
     pub last_zoom: f32,
+    /// How big the toolbar is (ADR 0075). Old files load `Normal`.
+    pub toolbar_size: ToolbarSize,
+    /// When the toolbar has its high contrast colours (ADR 0075). Old files load `Automatic`.
+    pub toolbar_contrast: ToolbarContrast,
 }
 
 impl Default for AppState {
@@ -359,6 +426,8 @@ impl Default for AppState {
             last_typing_echo: TypingEchoMode::default(),
             last_mouse_echo: MouseEchoMode::default(),
             last_zoom: toolbar::FIRST_ZOOM,
+            toolbar_size: ToolbarSize::default(),
+            toolbar_contrast: ToolbarContrast::default(),
         }
     }
 }
@@ -695,6 +764,8 @@ mod tests {
             last_typing_echo: TypingEchoMode::Both,
             last_mouse_echo: MouseEchoMode::Line,
             last_zoom: 6.5,
+            toolbar_size: ToolbarSize::Large,
+            toolbar_contrast: ToolbarContrast::On,
         }
     }
 
@@ -944,6 +1015,14 @@ mod tests {
 
     #[test]
     fn every_enum_variant_round_trips() {
+        for t in ToolbarSize::ALL {
+            let j = serde_json::to_string(&t).unwrap();
+            assert_eq!(serde_json::from_str::<ToolbarSize>(&j).unwrap(), t);
+        }
+        for c in ToolbarContrast::ALL {
+            let j = serde_json::to_string(&c).unwrap();
+            assert_eq!(serde_json::from_str::<ToolbarContrast>(&j).unwrap(), c);
+        }
         for f in [ColorFilter::None, ColorFilter::Inverted, ColorFilter::Greyscale, ColorFilter::GreyscaleInverted] {
             let j = serde_json::to_string(&f).unwrap();
             assert_eq!(serde_json::from_str::<ColorFilter>(&j).unwrap(), f);
@@ -1251,6 +1330,26 @@ mod tests {
         assert!(s.tts_read_follow, "an old file");
         let json = serde_json::to_string(&AppState { tts_read_follow: false, ..AppState::default() }).unwrap();
         assert!(!serde_json::from_str::<AppState>(&json).unwrap().tts_read_follow);
+    }
+
+    #[test]
+    fn toolbar_look_defaults_and_old_files() {
+        let old: AppState = serde_json::from_str(r#"{"zoom": 3.0}"#).unwrap();
+        for s in [AppState::default(), old] {
+            assert_eq!((s.toolbar_size, s.toolbar_contrast), (ToolbarSize::Normal, ToolbarContrast::Automatic));
+        }
+        let s: AppState = serde_json::from_str(r#"{"toolbar_size": "Largest", "toolbar_contrast": "Off"}"#).unwrap();
+        assert_eq!((s.toolbar_size, s.toolbar_contrast), (ToolbarSize::Largest, ToolbarContrast::Off));
+        // An unknown one is an invalid file, as with the other choices.
+        assert!(serde_json::from_str::<AppState>(r#"{"toolbar_size": "Huge"}"#).is_err());
+        assert!(serde_json::from_str::<AppState>(r#"{"toolbar_contrast": "Sometimes"}"#).is_err());
+    }
+
+    #[test]
+    fn toolbar_sizes_and_high_contrast() {
+        assert_eq!(ToolbarSize::ALL.map(ToolbarSize::scale), [1.0, 1.5, 2.0]);
+        assert_eq!(ToolbarContrast::ALL.map(|c| c.is_on(true)), [true, true, false]);
+        assert_eq!(ToolbarContrast::ALL.map(|c| c.is_on(false)), [false, true, false]);
     }
 
     #[test]

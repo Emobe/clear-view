@@ -5,6 +5,10 @@ use std::path::PathBuf;
 use cv_core::ScreenRect;
 use windows::Win32::Foundation::POINT;
 use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint};
+use windows::Win32::UI::Accessibility::{HCF_HIGHCONTRASTON, HIGHCONTRASTW};
+use windows::Win32::UI::WindowsAndMessaging::{
+    SPI_GETHIGHCONTRAST, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SystemParametersInfoW,
+};
 
 /// Segoe UI Semibold, whose letters are thicker than those of egui's own fonts. Read from this PC,
 /// not shipped with the program. `None` when it is not there.
@@ -14,6 +18,26 @@ pub fn ui_font() -> Option<Vec<u8>> {
     std::fs::read(&path)
         .map_err(|e| eprintln!("[toolbar] cannot read {}: {e}; using egui's font", path.display()))
         .ok()
+}
+
+/// Whether a Windows contrast theme is on. Only read, never switched. When Windows does not say, it is
+/// not.
+pub fn contrast_theme_on() -> bool {
+    let size = size_of::<HIGHCONTRASTW>() as u32;
+    let mut found = HIGHCONTRASTW { cbSize: size, ..Default::default() };
+    let read = unsafe {
+        let to = std::ptr::from_mut(&mut found).cast();
+        SystemParametersInfoW(SPI_GETHIGHCONTRAST, size, Some(to), SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0))
+    };
+    // `lpszDefaultScheme` is not freed, although its page asks for it: every call gives the same
+    // pointer, which user32 keeps, and .NET says the page is wrong (PInvokeCore.SystemParametersInfo).
+    match read {
+        Ok(()) => found.dwFlags.contains(HCF_HIGHCONTRASTON),
+        Err(e) => {
+            eprintln!("[toolbar] cannot read whether a contrast theme is on: {e}");
+            false
+        }
+    }
 }
 
 /// The part of the monitor nearest to `x`, `y` that the taskbar leaves free, in physical pixels. Only

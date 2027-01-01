@@ -80,9 +80,8 @@ fn the_filter_is_chosen_by_keyboard_and_esc_goes_back_to_the_arrow() {
         ("Greyscale", ColorFilter::Greyscale),
         ("Greyscale inverted", ColorFilter::GreyscaleInverted),
     ] {
-        press(&mut h, Key::Tab);
+        press(&mut h, Key::ArrowRight);
         assert_eq!(focused(&h), name);
-        press(&mut h, Key::Space);
         assert_eq!(h.state().s.color_filter, filter);
         assert_eq!(h.get_by_role_and_label(Role::RadioButton, name).accesskit_node().toggled(), Some(Toggled::True));
     }
@@ -130,15 +129,15 @@ fn every_pointer_setting_works_by_keyboard() {
     press(&mut h, Key::ArrowLeft);
     assert_eq!(h.state().s.pointer_outline, d.pointer_outline - 0.5);
 
-    // The first Yellow is the fill's.
-    tab_to(&mut h, "Yellow");
-    press(&mut h, Key::Space);
+    // The fill's, from its first setting on.
+    tab_to(&mut h, "Blue");
+    arrow_to(&mut h, "Yellow");
     assert_eq!(h.state().s.pointer_fill, [255, 255, 0]);
     tab_to(&mut h, "Fill colour, blue");
     press(&mut h, Key::ArrowRight);
     assert_eq!(h.state().s.pointer_fill, [255, 255, 1]);
-    tab_to(&mut h, "Black");
-    press(&mut h, Key::Space);
+    tab_to(&mut h, "White");
+    arrow_to(&mut h, "Black");
     assert_eq!(h.state().s.pointer_outline_colour, [0, 0, 0]);
     // The slider, then its box.
     tab_to(&mut h, "Outline colour, red");

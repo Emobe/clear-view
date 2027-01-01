@@ -1,9 +1,9 @@
 //! A colour without a mouse (ADR 0074): a row of named colours, and red, green and blue sliders for
 //! any other.
 
-use egui::{Atom, Color32, DragValue, Id, RadioButton, Rect, Slider, Stroke, StrokeKind, Ui, Vec2, accesskit, pos2, vec2};
+use egui::{Color32, Rect, Stroke, StrokeKind, Ui, accesskit, vec2};
 
-use super::{CHOICE_GAP, first, named, stay_after_enter, wrap_block};
+use super::{SWATCH, named, pick, rail_and_number, wrap_block};
 use crate::toolbar::look;
 
 /// The colours with a name: strong ones that can be told apart. Blue and Amber are the first
@@ -22,7 +22,6 @@ const NAMED: [(&str, [u8; 3]); 11] = [
     ("Green", [0, 255, 0]),
 ];
 
-const SWATCH: f32 = 24.0;
 /// Short enough for the three to stand side by side, also beside the scroll bar.
 const RAIL: f32 = 140.0;
 /// One part: its slider, number and text.
@@ -51,10 +50,8 @@ pub fn colour(ui: &mut Ui, name: &str, value: &mut [u8; 3]) {
             ui.label(title(*value));
         });
         ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing.x = CHOICE_GAP;
-            for (label, rgb) in NAMED {
-                choice(ui, label, rgb, value);
-            }
+            named(ui, accesskit::Role::RadioGroup, name);
+            pick(ui, value, &NAMED.map(|(label, rgb)| (rgb, label, Some(rgb))));
         });
         ui.horizontal_wrapped(|ui| {
             for (part, shown) in value.iter_mut().zip(["Red", "Green", "Blue"]) {
@@ -66,20 +63,6 @@ pub fn colour(ui: &mut Ui, name: &str, value: &mut [u8; 3]) {
     });
 }
 
-/// One named colour: a round button, the swatch and the name.
-fn choice(ui: &mut Ui, label: &str, rgb: [u8; 3], value: &mut [u8; 3]) {
-    let room = Atom::custom(Id::new("swatch"), Vec2::splat(SWATCH));
-    let mut r = first(ui.add(RadioButton::new(*value == rgb, (room, label))));
-    // egui does not say where it left the room, but it always comes right after the circle.
-    let spacing = ui.spacing();
-    let left = r.rect.left() + spacing.icon_width + spacing.icon_spacing;
-    swatch(ui, Rect::from_center_size(pos2(left + SWATCH / 2.0, r.rect.center().y), Vec2::splat(SWATCH)), rgb);
-    if r.clicked() && *value != rgb {
-        *value = rgb;
-        r.mark_changed();
-    }
-}
-
 /// One of the three parts: a slider, a box for typing the number, and `shown` after them. Both
 /// controls are called `name`, which also says whose part it is.
 fn channel(ui: &mut Ui, shown: &str, name: &str, value: &mut u8) {
@@ -88,16 +71,7 @@ fn channel(ui: &mut Ui, shown: &str, name: &str, value: &mut u8) {
     let size = vec2(PART, ui.spacing().interact_size.y);
     ui.allocate_ui_with_layout(size, egui::Layout::left_to_right(egui::Align::Center), |ui| {
         ui.set_min_width(PART);
-        ui.spacing_mut().slider_width = RAIL;
-        let rail = first(ui.add(Slider::new(value, 0..=255).show_value(false)));
-        if rail.drag_started() {
-            rail.request_focus();
-        }
-        let number = first(ui.add(DragValue::new(value).range(0..=255).speed(1.0).update_while_editing(false)));
-        stay_after_enter(&number);
-        for r in [rail, number] {
-            ui.ctx().accesskit_node_builder(r.id, |n| n.set_label(name));
-        }
+        rail_and_number(ui, name, value, 0..=255, 1.0, "", RAIL);
         ui.label(shown);
     });
 }

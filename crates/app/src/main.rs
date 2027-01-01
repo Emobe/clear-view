@@ -1,6 +1,7 @@
 mod app;
 mod settings;
 mod toolbar;
+mod window;
 
 use std::sync::{Arc, Mutex, OnceLock, atomic::{AtomicBool, AtomicU32, Ordering}};
 
@@ -391,15 +392,17 @@ fn main() -> eframe::Result {
     let state_for_egui = shared.clone();
     let panel_for_egui = panel.clone();
     let events_for_egui = events.clone();
+    // The window is made before the toolbar can set its zoom factor (`ClearViewApp::new`).
+    let scale = shared.read().toolbar_size.scale();
     #[cfg(feature = "tts")]
     let speech_for_panel = speech.clone();
     let result = eframe::run_native(
         "Clearview",
         eframe::NativeOptions {
             viewport: egui::ViewportBuilder::default()
-                // Its height follows what it shows (`ClearViewApp::fit_window`).
-                .with_inner_size([toolbar::look::WIDTH, 240.0])
-                .with_min_inner_size(toolbar::look::MIN_SIZE)
+                // Its size follows what it shows (`ClearViewApp::fit_window`).
+                .with_inner_size([toolbar::look::WIDTH * scale, 240.0 * scale])
+                .with_min_inner_size(toolbar::look::MIN_SIZE * scale)
                 .with_always_on_top(),
             ..Default::default()
         },

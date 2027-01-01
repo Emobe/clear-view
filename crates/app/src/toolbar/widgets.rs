@@ -9,7 +9,7 @@ use std::ops::RangeInclusive;
 use egui::text::{CCursor, CCursorRange};
 use egui::text_edit::TextEditState;
 use egui::{
-    Align2, Color32, CornerRadius, FontId, Id, Key, PointerButton, Rect, Response, Sense, Stroke, StrokeKind, Ui, Vec2,
+    Align2, Color32, CornerRadius, FontId, Id, Key, Modifiers, PointerButton, Rect, Response, Sense, Stroke, StrokeKind, Ui, Vec2,
     WidgetInfo, WidgetType, accesskit, emath, pos2, vec2,
 };
 
@@ -257,31 +257,126 @@ pub fn choices<T: PartialEq + Copy>(ui: &mut Ui, name: &str, value: &mut T, all:
     ui.horizontal_wrapped(|ui| {
         named(ui, accesskit::Role::RadioGroup, name);
         ui.label(name);
-        ui.spacing_mut().item_spacing.x = CHOICE_GAP;
-        for (choice, label) in all {
-            first(ui.radio_value(value, *choice, *label));
-        }
+        let all: Vec<_> = all.iter().map(|(choice, label)| (*choice, *label, None)).collect();
+        pick(ui, value, &all);
     });
 }
 
+/// The round buttons of a group, each with its text and, for a colour, a swatch. As in Windows the
+/// group is one stop for Tab, at the chosen one or, when there is none, the first; and the arrow
+/// keys choose the one before or after it (ADR 0074).
+fn pick<T: PartialEq + Copy>(ui: &mut Ui, value: &mut T, all: &[(T, &str, Option<[u8; 3]>)]) {
+    ui.spacing_mut().item_spacing.x = CHOICE_GAP;
+    let group = ui.unique_id();
+    let id = |at: usize| group.with(all[at].1);
+    let chosen = |value: &T| all.iter().position(|c| c.0 == *value);
+    let mut stop = chosen(value).unwrap_or(0);
+    if ui.memory(|m| m.has_focus(id(stop))) {
+        let steps = ui.input_mut(|i| {
+            let mut count = |key| i.count_and_consume_key(Modifiers::NONE, key) as isize;
+            count(Key::ArrowRight) + count(Key::ArrowDown) - count(Key::ArrowLeft) - count(Key::ArrowUp)
+        });
+        if steps != 0 {
+            stop = (stop as isize + steps).rem_euclid(all.len() as isize) as usize;
+            *value = all[stop].0;
+            ui.memory_mut(|m| m.request_focus(id(stop)));
+        }
+        // Else egui moves the focus with the arrows too.
+        let filter = egui::EventFilter { horizontal_arrows: true, vertical_arrows: true, ..Default::default() };
+        ui.memory_mut(|m| m.set_focus_lock_filter(id(stop), filter));
+    }
+    let drawn = chosen(value);
+    for (at, (choice, label, swatch)) in all.iter().enumerate() {
+        let r = round(ui, id(at), at == stop, drawn == Some(at), label, *swatch);
+        if r.clicked() {
+            *value = *choice;
+            // It is a stop for Tab from the next frame on, and may have the focus now.
+            ui.memory_mut(|m| m.interested_in_focus(r.id, r.layer_id));
+        }
+        if at == stop || r.clicked() {
+            first(r);
+        }
+    }
+}
+
+/// One round button, with a little room after its text for the focus ring. Only the `stop` of its group can have the keyboard focus.
+fn round(ui: &mut Ui, id: Id, stop: bool, chosen: bool, label: &str, swatch: Option<[u8; 3]>) -> Response {
+    let text = ui.painter().layout_no_wrap(label.to_owned(), FontId::proportional(LABEL), Color32::PLACEHOLDER);
+    let (circle, gap, height) = (ui.spacing().icon_width, ui.spacing().icon_spacing, ui.spacing().interact_size.y);
+    let before = circle + gap + swatch.map_or(0.0, |_| SWATCH + gap);
+    let (_, rect) = ui.allocate_space(vec2(before + text.size().x + 5.0, height));
+    let r = ui.interact(rect, id, if stop { Sense::click() } else { Sense::CLICK });
+    let enabled = ui.is_enabled();
+    r.widget_info(|| WidgetInfo::selected(WidgetType::RadioButton, enabled, chosen, label));
+    let c = colours(ui, &r, false);
+    let centre = pos2(rect.left() + circle / 2.0, rect.center().y);
+    let line = Stroke::new(1.5, look::palette(ui.ctx()).line);
+    ui.painter().circle(centre, circle / 2.0, c.ground, line);
+    if chosen {
+        ui.painter().circle_filled(centre, circle / 4.0, c.ink);
+    }
+    if let Some([red, green, blue]) = swatch {
+        let at = Rect::from_center_size(pos2(rect.left() + circle + gap + SWATCH / 2.0, centre.y), Vec2::splat(SWATCH));
+        ui.painter().rect(at, 3, Color32::from_rgb(red, green, blue), line, StrokeKind::Outside);
+    }
+    ui.painter().galley(pos2(rect.left() + before, centre.y - text.size().y / 2.0), text, c.ink);
+    r
+}
+
+/// The side of a colour's square.
+const SWATCH: f32 = 24.0;
+
 /// A slider with its name and a box for typing the number, which counts on Enter or when the focus
 /// leaves.
-pub fn slider<N: emath::Numeric>(ui: &mut Ui, name: &str, value: &mut N, range: RangeInclusive<N>, step: f64, unit: &str) -> Response {
+pub fn slider<N: emath::Numeric>(ui: &mut Ui, name: &str, value: &mut N, range: RangeInclusive<N>, step: f64, unit: &str) {
     // In a narrow window the rail gets shorter, else the name behind it would be cut off.
     let wide = |t: String| ui.painter().layout_no_wrap(t, FontId::proportional(LABEL), Color32::WHITE).size().x;
     let number = wide(format!("{}{unit}", range.end().to_f64())) + 2.0 * ui.spacing().button_padding.x;
     let rest = number.max(ui.spacing().interact_size.x) + wide(name.to_owned()) + 2.0 * ui.spacing().item_spacing.x;
-    let rail = (ui.available_width() - rest).clamp(100.0, ui.spacing().slider_width);
-    let slider = egui::Slider::new(value, range).step_by(step).suffix(unit).text(name).update_while_editing(false);
-    let r = ui
-        .scope(|ui| {
-            ui.spacing_mut().slider_width = rail;
-            ui.add(slider)
-        })
-        .inner;
-    // `r` has the box's id while the box is used.
-    stay_after_enter(&r);
-    first(r)
+    let width = (ui.available_width() - rest).clamp(100.0, ui.spacing().slider_width);
+    ui.horizontal(|ui| {
+        rail_and_number(ui, name, value, range, step, unit, width);
+        ui.label(name);
+    });
+}
+
+/// A rail `width` points long and the box with the number, both called `name`.
+fn rail_and_number<N: emath::Numeric>(
+    ui: &mut Ui,
+    name: &str,
+    value: &mut N,
+    range: RangeInclusive<N>,
+    step: f64,
+    unit: &str,
+    width: f32,
+) {
+    ui.spacing_mut().slider_width = width;
+    // egui's rail has no edge, and its empty part is hardly there on the window's colour.
+    let edge = ui.painter().add(egui::Shape::Noop);
+    let rail = ui.add(egui::Slider::new(value, range.clone()).step_by(step).show_value(false));
+    let p = look::palette(ui.ctx());
+    let size = vec2(rail.rect.width(), ui.spacing().slider_rail_height);
+    let line = Stroke::new(1.5, p.line);
+    let around = Rect::from_center_size(rail.rect.center(), size);
+    ui.painter().set(edge, egui::epaint::RectShape::stroke(around, ROUND, line, StrokeKind::Outside));
+    if rail.drag_started() {
+        rail.request_focus();
+    }
+    // As many as the step has: 0.5 gives one.
+    let decimals = (-step.log10()).ceil().max(0.0) as usize;
+    let number = ui.add(
+        egui::DragValue::new(value)
+            .range(range)
+            .speed(step)
+            .max_decimals(decimals)
+            .suffix(unit)
+            .update_while_editing(false),
+    );
+    stay_after_enter(&number);
+    for r in [rail, number] {
+        ui.ctx().accesskit_node_builder(r.id, |n| n.set_label(name));
+        first(r);
+    }
 }
 
 /// Enter takes the number typed in the box `r`, and egui leaves the box. This keeps the focus there,

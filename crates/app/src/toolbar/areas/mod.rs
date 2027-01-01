@@ -4,6 +4,7 @@ pub mod all_settings;
 mod colour;
 pub mod menu;
 mod pointer;
+pub mod size_contrast;
 mod window;
 
 use cv_core::toolbar::Button;

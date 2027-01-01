@@ -142,9 +142,9 @@ fn every_place_can_be_chosen_by_keyboard_and_only_that_changes() {
         let mut h = Rig::new(start.clone()).harness();
         tab_to(&mut h, "Window settings, closed");
         press(&mut h, Key::Enter);
-        tab_to(&mut h, place);
-        press(&mut h, Key::Space);
-        let last_edge = if let DisplayMode::Docked(edge) = mode { edge } else { start.last_edge };
+        arrow_to(&mut h, place);
+        // The last one it came by on the way.
+        let last_edge = if let DisplayMode::Docked(edge) = mode { edge } else { h.state().s.last_edge };
         assert_eq!(h.state().s, AppState { display_mode: mode, last_edge, ..start }, "{place}");
         assert_eq!((h.state().bar.open, focused(&h).as_str()), (OPEN, place));
     }
@@ -193,7 +193,6 @@ fn in_full_screen_the_panels_settings_are_greyed_and_tab_passes_them() {
     for (role, name) in OF_THE_PANEL {
         assert!(disabled(&h, role, name), "{name}");
     }
-    tab_to(&mut h, "Docked right");
     press(&mut h, Key::Tab);
     assert_eq!(focused(&h), "Menu, closed");
     click(&mut h, FOLLOW);

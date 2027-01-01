@@ -26,7 +26,7 @@ mod reading;
 mod sysinfo;
 pub mod text;
 
-pub use appearance::{free_area_at, ui_font};
+pub use appearance::{contrast_theme_on, free_area_at, ui_font};
 pub use capture::{Capturer, enumerate_outputs};
 pub use caret::{CaretHandle, spawn_caret_source};
 pub use dpi::set_dpi_awareness;

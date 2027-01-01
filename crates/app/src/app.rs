@@ -7,6 +7,7 @@ use eframe::egui;
 
 use crate::toolbar::follow::{Follow, Seen};
 use crate::toolbar::{Around, Request, Toolbar, look};
+use crate::window::{Fit, Place};
 
 /// Filled with the egui context once the window exists. Threads that change state the panel
 /// shows (the hotkey thread flips `enabled`) call `request_repaint()` on it afterwards.
@@ -81,8 +82,12 @@ pub struct ClearViewApp {
     /// Where the toolbar says that the view should come to it (ADR 0076).
     events: Arc<EventHub>,
     follow: Follow,
-    /// How tall the content was when the window was last made to fit it.
-    fitted: Option<f32>,
+    fit: Fit,
+    /// The zoom factor of the last frame: egui measures the window before it takes a new one.
+    zoom: f32,
+    /// A Windows contrast theme is on. Read at the start and when the toolbar comes to the front.
+    contrast_theme: bool,
+    in_front: bool,
 }
 
 /// The speech side's handles the panel uses (ADR 0013, 0015, 0020, 0022). Only with `tts`.
@@ -114,6 +119,13 @@ impl ClearViewApp {
         let _ = repaint.set(cc.egui_ctx.clone());
         look::install_font(&cc.egui_ctx, crate::platform::ui_font());
         *panel.window.lock().unwrap() = crate::platform::PanelWindow::of(cc);
+        let zoom = state.read().toolbar_size.scale();
+        cc.egui_ctx.options_mut(|o| {
+            // Not `set_zoom_factor`: that comes after the first frame has measured the window.
+            o.zoom_factor = zoom;
+            // Ctrl with plus, minus and 0 would change it behind the setting's back.
+            o.zoom_with_keyboard = false;
+        });
         #[cfg(feature = "tts")]
         let SpeechParts { speech, focus, hover, reader, key_flags } = parts;
         Self {
@@ -133,7 +145,10 @@ impl ClearViewApp {
             panel,
             events,
             follow: Follow::default(),
-            fitted: None,
+            fit: Fit::default(),
+            zoom,
+            contrast_theme: crate::platform::contrast_theme_on(),
+            in_front: false,
         }
     }
 }
@@ -148,12 +163,18 @@ impl eframe::App for ClearViewApp {
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
-        look::apply(ui.ctx(), look::for_theme(ui.ctx().system_theme()));
+        let in_front = in_front(ui.ctx());
+        if in_front && !self.in_front {
+            self.contrast_theme = crate::platform::contrast_theme_on();
+        }
+        self.in_front = in_front;
 
         // Draw against a local copy so no lock is held while egui runs. Only fields the toolbar
         // changed are written back, so a hotkey toggle of `enabled` is never overwritten.
         let mut s = self.state.read().clone();
         let before = s.clone();
+        let colours = look::for_theme(ui.ctx().system_theme());
+        look::apply(ui.ctx(), look::with_contrast(colours, s.toolbar_contrast.is_on(self.contrast_theme)));
         // Set once at startup by the hotkey thread; a lock failure just hides the lines.
         let failures = self.hotkey_failures.lock().map(|f| f.clone()).unwrap_or_default();
         #[cfg(feature = "tts")]
@@ -172,9 +193,14 @@ impl eframe::App for ClearViewApp {
                 .y
         });
         self.fit_window(ui.ctx(), shown.inner);
-        if in_front(ui.ctx()) {
+        if in_front {
             let seen = self.seen(ui.ctx());
             self.show_focus(seen);
+        }
+        // Both show from the next frame on.
+        ui.ctx().set_zoom_factor(s.toolbar_size.scale());
+        if s.toolbar_contrast != before.toolbar_contrast {
+            ui.ctx().request_repaint();
         }
 
         self.write_back(&before, &s);
@@ -185,33 +211,44 @@ impl eframe::App for ClearViewApp {
 }
 
 impl ClearViewApp {
-    /// Makes the window as tall as what it shows, when that changes: a settings area opened or
-    /// closed. Between changes the size is the user's. A window that would go below the screen moves
-    /// up.
+    /// Makes the window fit what it shows (`Fit`). `content`: how tall that is.
     fn fit_window(&mut self, ctx: &egui::Context, content: f32) {
         let (width, info, scale) =
             ctx.input(|i| (i.content_rect().width(), i.viewport().clone(), i.pixels_per_point()));
+        let zoom = ctx.zoom_factor();
+        // In the first frame with a new zoom factor the window is still measured with the old one.
+        let measured = std::mem::replace(&mut self.zoom, zoom) / zoom;
         if info.minimized == Some(true) || info.maximized == Some(true) {
             return;
         }
         let margins = ctx.global_style().spacing.window_margin.sum().y.max(16.0) + 2.0;
         let wanted = content + margins;
-        if self.fitted.is_some_and(|f| (f - wanted).abs() <= 1.0) {
-            return;
+        let place = match info.outer_rect.zip(info.inner_rect) {
+            Some((outer, inner)) => {
+                let (outer, inner) = (outer * measured, inner * measured);
+                let at = outer.center() * scale;
+                let free = crate::platform::free_area_at(at.x as i32, at.y as i32).map(|free| {
+                    let min = egui::pos2(free.left as f32, free.top as f32) / scale;
+                    egui::Rect::from_min_size(min, egui::vec2(free.width as f32, free.height as f32) / scale)
+                });
+                Place { zoom, corner: outer.min, inner: inner.size(), frame: outer.size() - inner.size(), free }
+            }
+            // The first frame may not know yet where the window is.
+            None => Place {
+                zoom,
+                corner: egui::Pos2::ZERO,
+                inner: egui::vec2(width, wanted),
+                frame: egui::Vec2::ZERO,
+                free: None,
+            },
+        };
+        let commands = self.fit.next(place, wanted);
+        if !commands.is_empty() {
+            // Its height may come after its width.
+            ctx.request_repaint();
         }
-        self.fitted = Some(wanted);
-        let place = info.outer_rect.zip(info.inner_rect).and_then(|(outer, inner)| {
-            let at = outer.center() * scale;
-            let free = crate::platform::free_area_at(at.x as i32, at.y as i32)?;
-            let min = egui::pos2(free.left as f32, free.top as f32) / scale;
-            let free = egui::Rect::from_min_size(min, egui::vec2(free.width as f32, free.height as f32) / scale);
-            Some(fitted(outer, outer.height() - inner.height(), wanted, free))
-        });
-        // The first frame may not know yet where the window is.
-        let (height, top) = place.unwrap_or((wanted.max(look::MIN_SIZE.y), None));
-        ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(egui::vec2(width, height)));
-        if let Some(top) = top {
-            ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(top));
+        for command in commands {
+            ctx.send_viewport_cmd(command);
         }
     }
 
@@ -317,16 +354,6 @@ fn in_front(ctx: &egui::Context) -> bool {
     ctx.input(|i| i.viewport().focused == Some(true) && i.viewport().minimized != Some(true))
 }
 
-/// The height inside a window at `outer` that shows `wanted` points of content, and where its corner
-/// has to go if it would not end inside `free`, the part of the screen the taskbar leaves free.
-/// `frame`: the height of its title bar and borders.
-fn fitted(outer: egui::Rect, frame: f32, wanted: f32, free: egui::Rect) -> (f32, Option<egui::Pos2>) {
-    let height = wanted.min(free.height() - frame).max(look::MIN_SIZE.y).round();
-    let over = outer.top() + frame + height - free.bottom();
-    let top = (outer.top() - over).max(free.top());
-    (height, (over > 0.0 && top < outer.top()).then(|| egui::pos2(outer.left(), top)))
-}
-
 /// Copies into `live` every field where `after` differs from `before`; other fields keep
 /// whatever other threads wrote since `before` was taken. Then notes what is in use now as what the
 /// toolbar's buttons go back to, because the panel's own controls don't (roadmap 15.3).
@@ -374,6 +401,8 @@ pub(crate) fn apply_changes(live: &mut AppState, before: &AppState, after: &AppS
         last_typing_echo,
         last_mouse_echo,
         last_zoom,
+        toolbar_size,
+        toolbar_contrast,
     );
     // Not `Copy`, so outside the macro.
     if after.tts_voice != before.tts_voice {
@@ -386,22 +415,6 @@ pub(crate) fn apply_changes(live: &mut AppState, before: &AppState, after: &AppS
 mod tests {
     use super::*;
     use cv_core::{ColorFilter, DisplayMode, Edge, Interpolation};
-    use egui::{Rect, pos2};
-
-    #[test]
-    fn the_window_grows_downward_and_moves_up_only_when_it_must() {
-        let free = Rect::from_min_max(pos2(0.0, 0.0), pos2(1920.0, 1040.0));
-        let at = |top: f32| Rect::from_min_max(pos2(100.0, top), pos2(1060.0, top + 270.0));
-        assert_eq!(fitted(at(200.0), 30.0, 500.0, free), (500.0, None));
-        assert_eq!(fitted(at(700.0), 30.0, 500.0, free), (500.0, Some(pos2(100.0, 510.0))));
-        // Too tall for the screen: all of it, and the content scrolls.
-        assert_eq!(fitted(at(200.0), 30.0, 3000.0, free), (1010.0, Some(pos2(100.0, 0.0))));
-        // Never smaller than the smallest, and closing an area moves nothing.
-        assert_eq!(fitted(at(200.0), 30.0, 50.0, free), (look::MIN_SIZE.y, None));
-        // A monitor above the first one.
-        let above = free.translate(egui::vec2(0.0, -1080.0));
-        assert_eq!(fitted(at(-300.0), 30.0, 500.0, above), (500.0, Some(pos2(100.0, -570.0))));
-    }
 
     #[test]
     fn changed_field_is_copied() {
@@ -593,6 +606,18 @@ mod tests {
         let mut live = AppState { enabled: true, ..before.clone() };
         apply_changes(&mut live, &before, &after);
         assert_eq!(live, AppState { enabled: true, ..after });
+    }
+
+    #[test]
+    fn the_toolbars_size_and_contrast_are_copied() {
+        let before = AppState::default();
+        let size = AppState { toolbar_size: cv_core::ToolbarSize::Large, ..before.clone() };
+        let contrast = AppState { toolbar_contrast: cv_core::ToolbarContrast::On, ..before.clone() };
+        for after in [size, contrast] {
+            let mut live = AppState { enabled: true, ..before.clone() };
+            apply_changes(&mut live, &before, &after);
+            assert_eq!(live, AppState { enabled: true, ..after });
+        }
     }
 
     #[test]
