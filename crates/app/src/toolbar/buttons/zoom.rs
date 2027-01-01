@@ -73,7 +73,7 @@ fn number(ui: &mut Ui, frame: &mut Frame) {
             (0..down).for_each(|_| frame.s.step_zoom(-1));
             // At the end of the range the box is given more than that, and holds it there. A zoom that stays
             // the same would leave what was typed before the step in the box, to count later.
-            asked = (up != down && frame.s.zoom == before).then(|| if up > down { ZOOM_MAX + 1.0 } else { ZOOM_MIN - 1.0 });
+            asked = (up != down && frame.s.zoom == before).then_some(if up > down { ZOOM_MAX + 1.0 } else { ZOOM_MIN - 1.0 });
         }
         let mut zoom = asked.unwrap_or(frame.s.zoom);
         // What a screen reader's own "increase" adds.
