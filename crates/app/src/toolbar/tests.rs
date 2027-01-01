@@ -4,6 +4,8 @@
 mod colour_pointer_focus;
 #[cfg(feature = "tts")]
 mod reader;
+#[cfg(feature = "tts")]
+mod say;
 
 use cv_core::{AppState, SpeechStatus};
 use egui::accesskit::{Role, Toggled};
@@ -172,17 +174,17 @@ fn the_chosen_tab_is_selected_and_an_empty_one_is_hidden() {
 }
 
 #[test]
-fn on_and_off_is_a_toggle_state_and_a_line_of_text() {
+fn on_and_off_is_a_toggle_state() {
     let mut h = rig();
     let state = |h: &Harness<Rig>| {
         let node = h.get_by_role_and_label(Role::Button, "Magnifier");
         (node.accesskit_node().toggled(), node.accesskit_node().description())
     };
-    assert_eq!(state(&h), (Some(Toggled::False), Some("Off".into())));
+    assert_eq!(state(&h), (Some(Toggled::False), None));
     h.get_by_role_and_label(Role::Button, "Magnifier").click();
     h.run();
     assert!(h.state().s.enabled);
-    assert_eq!(state(&h), (Some(Toggled::True), Some("On".into())));
+    assert_eq!(state(&h), (Some(Toggled::True), None));
 }
 
 #[test]
@@ -492,7 +494,7 @@ fn the_hotkeys_are_read_with_the_arrows_and_say_what_failed() {
     assert_eq!(focused(&h), "Ctrl+Alt+Shift+Z: Magnifier on and off", "it stops at the first");
     press(&mut h, Key::End);
     assert_eq!(focused(&h), "Ctrl on its own: Stop speaking");
-    let list = h.get_by_role_and_label(Role::List, "Hotkeys");
+    let list = h.get_by_role_and_label(Role::ListBox, "Hotkeys");
     let lines = list.children_recursive().filter(|n| n.accesskit_node().role() == Role::ListItem);
     assert_eq!(lines.count(), DEFAULT_BINDINGS.len() + 1, "every one of them, and the silence key");
     press(&mut h, Key::Tab);
@@ -640,6 +642,36 @@ fn a_typed_number_counts_when_the_focus_leaves() {
         typed(&mut h, "900");
         if leave == "Ctrl+Tab" { ctrl_tab(&mut h) } else { click(&mut h, leave) }
         assert_eq!(h.state().s.tts_mouse_echo_delay_ms, 900, "{leave}");
+    }
+}
+
+/// What UI Automation was found to lack on a hidden desktop (roadmap 18.2): numbers as they are shown,
+/// each name once, and a name for the scroll bar.
+#[test]
+fn a_screen_reader_gets_tidy_numbers_and_each_name_once() {
+    let mut h = Rig::new(AppState::default()).sized(vec2(look::WIDTH, 400.0));
+    open(&mut h, "Picture and text");
+    for role in [Role::Slider, Role::SpinButton] {
+        let n = h.get_by_role_and_label(role, "Follow speed");
+        let n = n.accesskit_node();
+        assert_eq!((n.numeric_value(), n.min_numeric_value(), n.max_numeric_value()), (Some(0.15), Some(0.01), Some(1.0)));
+        assert_eq!(n.value().as_deref(), Some("0.15"));
+    }
+    let names = |role| -> Vec<String> {
+        let all = h.root().children_recursive().filter(|n| n.accesskit_node().role() == role && !n.accesskit_node().is_hidden());
+        all.filter_map(|n| n.accesskit_node().label().or(n.accesskit_node().value())).collect()
+    };
+    assert!(!names(Role::Label).contains(&"Follow speed".to_owned()), "the text beside it");
+    assert_eq!(names(Role::ScrollBar), ["Scroll bar"]);
+    for area in AREAS {
+        let mut h = Rig::new(AppState::default()).sized(vec2(look::WIDTH, 400.0));
+        h.state_mut().speech = voices();
+        open(&mut h, area);
+        for n in h.root().children_recursive() {
+            let n = n.accesskit_node();
+            let named = n.label().or(n.value()).is_some_and(|name| !name.trim().is_empty());
+            assert!(named || [Role::Unknown, Role::GenericContainer, Role::Pane, Role::Window].contains(&n.role()), "{area}: {:?}", n.role());
+        }
     }
 }
 

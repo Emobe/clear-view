@@ -90,7 +90,10 @@ pub fn button(ui: &mut Ui, key: &str, face: &Face) -> Response {
         Some(on) => WidgetInfo::selected(WidgetType::Button, enabled, on, face.name),
         None => WidgetInfo::labeled(WidgetType::Button, enabled, face.name),
     });
-    ui.ctx().accesskit_node_builder(r.id, |n| n.set_description(face.state));
+    // Only when it says more than the pressed state or the name.
+    if !matches!(face.state, "On" | "Off") && !face.name.to_lowercase().ends_with(&face.state.to_lowercase()) {
+        ui.ctx().accesskit_node_builder(r.id, |n| n.set_description(face.state));
+    }
     let c = colours(ui, &r, face.on == Some(true));
     frame(ui, rect, ROUND, c.ground);
     let x = rect.center().x;
@@ -177,15 +180,16 @@ pub fn tab_key(name: &str) -> String {
     format!("tab {name}")
 }
 
-/// One tab of the row. It is flat at the bottom, where the row's line is; the chosen one has a bar
+/// The tab number `at` of the row. It is flat at the bottom, where the row's line is; the chosen one has a bar
 /// there, so it is not told by colour alone.
-pub fn tab(ui: &mut Ui, name: &str, chosen: bool) -> Response {
+pub fn tab(ui: &mut Ui, name: &str, at: usize, chosen: bool) -> Response {
     let (rect, r) = press(ui, id(&tab_key(name)), TAB);
     let enabled = ui.is_enabled();
     r.widget_info(|| WidgetInfo::labeled(WidgetType::Button, enabled, name));
     ui.ctx().accesskit_node_builder(r.id, |n| {
         n.set_role(accesskit::Role::Tab);
         n.set_selected(chosen);
+        n.set_position_in_set(at);
     });
     let c = colours(ui, &r, chosen);
     frame(ui, rect, CornerRadius { nw: 8, ne: 8, sw: 0, se: 0 }, c.ground);
@@ -204,6 +208,17 @@ pub fn named(ui: &Ui, role: accesskit::Role, name: &str) {
         n.set_role(role);
         n.set_label(name);
     });
+}
+
+/// Says how many choices, tabs or lines there are in this `Ui`, for "2 of 3".
+pub fn set_of(ui: &Ui, count: usize) {
+    ui.ctx().accesskit_node_builder(ui.unique_id(), |n| n.set_size_of_set(count));
+}
+
+/// The name of a control or group beside it. A screen reader has it from the control already.
+pub fn beside(ui: &mut Ui, name: &str) {
+    let r = ui.label(name);
+    ui.ctx().accesskit_node_builder(r.id, |n| n.set_hidden());
 }
 
 /// A settings area with its heading, inside the window.
@@ -256,7 +271,7 @@ const CHOICE_GAP: f32 = 22.0;
 pub fn choices<T: PartialEq + Copy>(ui: &mut Ui, name: &str, value: &mut T, all: &[(T, &str)]) -> bool {
     ui.horizontal_wrapped(|ui| {
         named(ui, accesskit::Role::RadioGroup, name);
-        ui.label(name);
+        beside(ui, name);
         let all: Vec<_> = all.iter().map(|(choice, label)| (*choice, *label, None)).collect();
         pick(ui, value, &all)
     })
@@ -268,6 +283,7 @@ pub fn choices<T: PartialEq + Copy>(ui: &mut Ui, name: &str, value: &mut T, all:
 /// keys choose the one before or after it (ADR 0074).
 fn pick<T: PartialEq + Copy>(ui: &mut Ui, value: &mut T, all: &[(T, &str, Option<[u8; 3]>)]) -> bool {
     ui.spacing_mut().item_spacing.x = CHOICE_GAP;
+    set_of(ui, all.len());
     let group = ui.unique_id();
     let id = |at: usize| group.with(at);
     let mut picked = false;
@@ -295,6 +311,7 @@ fn pick<T: PartialEq + Copy>(ui: &mut Ui, value: &mut T, all: &[(T, &str, Option
     let drawn = chosen(value);
     for (at, (choice, label, swatch)) in all.iter().enumerate() {
         let r = round(ui, id(at), at == stop, drawn == Some(at), label, *swatch);
+        ui.ctx().accesskit_node_builder(r.id, |n| n.set_position_in_set(at));
         if r.clicked() {
             *value = *choice;
             picked = true;
@@ -348,8 +365,9 @@ pub struct Line<'a> {
 /// Tab; the arrow keys, Home and End go through its lines.
 pub fn lines(ui: &mut Ui, name: &str, all: &[Line]) {
     ui.vertical(|ui| {
-        named(ui, accesskit::Role::List, name);
-        ui.ctx().accesskit_node_builder(ui.unique_id(), |n| n.set_size_of_set(all.len()));
+        // Not `List`: AccessKit gives Windows the size of the set only for this one.
+        named(ui, accesskit::Role::ListBox, name);
+        set_of(ui, all.len());
         ui.spacing_mut().item_spacing.y = 2.0;
         let group = ui.unique_id();
         let id = |at: usize| group.with(all[at].head);
@@ -417,7 +435,7 @@ pub fn slider<N: emath::Numeric>(ui: &mut Ui, name: &str, value: &mut N, range: 
     let width = (ui.available_width() - rest).clamp(100.0, ui.spacing().slider_width);
     ui.horizontal(|ui| {
         rail_and_number(ui, name, value, range, step, unit, width);
-        ui.label(name);
+        beside(ui, name);
     });
 }
 
@@ -443,6 +461,7 @@ fn rail_and_number<N: emath::Numeric>(
     if rail.drag_started() {
         rail.request_focus();
     }
+    let (from, to) = (range.start().to_f64(), range.end().to_f64());
     // As many as the step has: 0.5 gives one.
     let decimals = (-step.log10()).ceil().max(0.0) as usize;
     let number = ui.add(
@@ -453,8 +472,17 @@ fn rail_and_number<N: emath::Numeric>(
             .suffix(unit)
             .update_while_editing(false),
     );
+    // A saved 0.1 is 0.10000000149 in egui's hands, and a screen reader would read all of it.
+    let tidy = |v: f64| (v * 1e4).round() / 1e4;
+    let shown = format!("{:.decimals$}{unit}", value.to_f64());
+    ui.ctx().accesskit_node_builder(rail.id, |n| n.set_value(shown));
     for r in [rail, number] {
-        ui.ctx().accesskit_node_builder(r.id, |n| n.set_label(name));
+        ui.ctx().accesskit_node_builder(r.id, |n| {
+            n.set_label(name);
+            n.set_numeric_value(tidy(value.to_f64()));
+            n.set_min_numeric_value(tidy(from));
+            n.set_max_numeric_value(tidy(to));
+        });
         first(r);
     }
 }

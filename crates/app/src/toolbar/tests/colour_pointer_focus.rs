@@ -105,10 +105,10 @@ fn opened_by_mouse_the_arrow_keeps_the_focus_and_a_clicked_choice_takes_it() {
 #[test]
 fn pointer_switches_between_the_real_shape_and_the_circle() {
     let mut h = tall(AppState::default());
-    assert_eq!(button(&h, "Pointer, real shape"), (None, Some("Real shape".into())), "no on and off");
+    assert_eq!(button(&h, "Pointer, real shape"), (None, None), "no on and off");
     click(&mut h, "Pointer, real shape");
     assert!(!h.state().s.pointer_shape);
-    assert_eq!(button(&h, "Pointer, circle"), (None, Some("Circle".into())));
+    assert_eq!(button(&h, "Pointer, circle"), (None, None));
     enter(&mut h, "Pointer, circle");
     assert!(h.state().s.pointer_shape);
 }
@@ -210,8 +210,8 @@ fn focus_is_a_plain_on_and_off() {
     let was = h.state().s.follow_focus;
     let name = "Follow keyboard focus";
     let state = |on: bool| match on {
-        true => (Some(Toggled::True), Some("On".into())),
-        false => (Some(Toggled::False), Some("Off".into())),
+        true => (Some(Toggled::True), None),
+        false => (Some(Toggled::False), None),
     };
     assert_eq!(button(&h, name), state(was));
     click(&mut h, name);

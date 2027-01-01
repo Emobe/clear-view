@@ -107,3 +107,4 @@ What gets easier, what gets harder, what to revisit and when.
 - 0074 How the toolbar behaves (Accepted, auto: /flow:yolo, 2026-12-31; extends 0005 and 0014 with Ctrl+Alt+Shift+C, supersedes nothing)
 - 0075 How the toolbar looks (Accepted, auto: /flow:yolo, 2026-12-31; supersedes nothing)
 - 0076 The view goes to the toolbar (Accepted, auto: /flow:yolo, 2026-12-31; extends 0004's event list, supersedes nothing)
+- 0077 Clearview speaks its own toolbar (Accepted, auto: /flow:yolo, 2027-01-01; supersedes only "Panel events are dropped, not spoken" in 0015)

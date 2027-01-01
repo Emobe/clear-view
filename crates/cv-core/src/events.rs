@@ -131,6 +131,24 @@ pub enum CoreEvent {
         /// `None`: the toolbar is no longer in front.
         rect: Option<ScreenRect>,
     },
+    /// The keyboard came to a control of Clearview's own toolbar, or that control changed (ADR
+    /// 0077), from the toolbar itself. Only while speech is on and the toolbar is in front.
+    ToolbarControl {
+        at: Instant,
+        /// The title of the toolbar's window.
+        title: String,
+        /// Not to be said, only remembered for "say again": a hotkey did it, or the toolbar asked
+        /// speech for something else.
+        quiet: bool,
+        /// The toolbar came to the front, or was called there.
+        arrived: bool,
+        /// The names of the groups around the control that the last one was not in, the outermost
+        /// first.
+        entered: Vec<String>,
+        control: Control,
+        /// The same control as it was last said, when only it changed.
+        before: Option<Control>,
+    },
     /// Something reading has to say that is not text of the document (ADR 0028).
     ReadingNote { at: Instant, note: ReadNote },
 }
@@ -264,6 +282,7 @@ impl CoreEvent {
             | Self::ReadingStep { at, .. }
             | Self::ReadingWord { at, .. }
             | Self::ToolbarFocus { at, .. }
+            | Self::ToolbarControl { at, .. }
             | Self::ReadingNote { at, .. } => *at,
         }
     }
@@ -314,6 +333,7 @@ impl CoreEvent {
             ),
             Self::ToolbarFocus { rect: Some(rect), .. } => format!("toolbar focus {rect}"),
             Self::ToolbarFocus { rect: None, .. } => "toolbar left".into(),
+            Self::ToolbarControl { control, .. } => format!("toolbar control {:?}", control.role),
             Self::ReadingState { session, state, .. } => format!("reading session {session} {state:?}"),
             Self::ReadingStop { session, .. } => format!("reading session {session} stopped"),
             Self::ReadingStep { app, session, unit, .. } => {
