@@ -350,6 +350,17 @@ Planned 2027-01-01 from the review of the whole toolbar, at your request. After 
 19.6 Menu goes back from a page to its entries.
 19.7 (you) Use it at 14x. M11 is done when this passes.
 
+## Phase 20: The toolbar before the tester (M12)
+
+Planned 2027-01-01 from what the review of the whole toolbar left, at your request. Before the tester's week (18.3, 6.8).
+
+20.1 (ADR) Names, Picture, Speech off, reset and About: ADR 0079.
+20.2 Plain words: Follow word, Text cursor, Sharpness, Edge smoothing, Speed, How much it says.
+20.3 Picture and text is a button of the Magnifier tab.
+20.4 With speech off, the buttons that need it say so and don't look switched on.
+20.5 Menu > Reset settings, with Undo reset. M12 is done when 20.2 to 20.6 are approved.
+20.6 Menu > About: version and build.
+
 ## Speech track: later, not planned here
 
 DocReader-style reformatted reading view, Background Reader, Recorder, OCR and camera, Braille, per-app scripting, Linux speech.
