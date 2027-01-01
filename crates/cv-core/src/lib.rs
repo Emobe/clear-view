@@ -8,6 +8,7 @@ pub mod screen_text;
 pub mod speech;
 pub mod text_check;
 pub mod text_walk;
+pub mod toolbar;
 pub mod tracking;
 pub mod typing;
 pub mod voice;
@@ -66,6 +67,16 @@ impl ColorFilter {
             Self::GreyscaleInverted => 3,
         }
     }
+
+    /// The toolbar's label.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::None              => "None",
+            Self::Inverted          => "Inverted",
+            Self::Greyscale         => "Greyscale",
+            Self::GreyscaleInverted => "Greyscale inverted",
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
@@ -110,6 +121,19 @@ pub enum DisplayMode {
     #[default]
     Fullscreen,
     Docked(Edge),
+}
+
+impl DisplayMode {
+    /// The toolbar's label.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Fullscreen           => "Full screen",
+            Self::Docked(Edge::Top)    => "Docked top",
+            Self::Docked(Edge::Bottom) => "Docked bottom",
+            Self::Docked(Edge::Left)   => "Docked left",
+            Self::Docked(Edge::Right)  => "Docked right",
+        }
+    }
 }
 
 pub const ZOOM_MIN: f32 = 1.0;
@@ -179,6 +203,69 @@ impl HighlightStyle {
             Self::Frame => 1,
             Self::Underline => 2,
             Self::Block => 3,
+        }
+    }
+}
+
+/// How big the toolbar is drawn (ADR 0075): its text, icons, settings and gaps together.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ToolbarSize {
+    #[default]
+    Normal,
+    Large,
+    Largest,
+}
+
+impl ToolbarSize {
+    pub const ALL: [ToolbarSize; 3] = [Self::Normal, Self::Large, Self::Largest];
+
+    /// The toolbar's label.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Normal => "Normal",
+            Self::Large => "Large",
+            Self::Largest => "Largest",
+        }
+    }
+
+    /// How many times larger than Normal everything is.
+    pub fn scale(self) -> f32 {
+        match self {
+            Self::Normal => 1.0,
+            Self::Large => 1.5,
+            Self::Largest => 2.0,
+        }
+    }
+}
+
+/// When the toolbar has its high contrast colours (ADR 0075).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ToolbarContrast {
+    /// While a Windows contrast theme is on.
+    #[default]
+    Automatic,
+    On,
+    Off,
+}
+
+impl ToolbarContrast {
+    pub const ALL: [ToolbarContrast; 3] = [Self::Automatic, Self::On, Self::Off];
+
+    /// The toolbar's label.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Automatic => "Automatic",
+            Self::On => "On",
+            Self::Off => "Off",
+        }
+    }
+
+    /// Whether the high contrast colours show. `windows`: a Windows contrast theme is on.
+    pub fn is_on(self, windows: bool) -> bool {
+        match self {
+            Self::Automatic => windows,
+            Self::On => true,
+            Self::Off => false,
         }
     }
 }
@@ -278,6 +365,24 @@ pub struct AppState {
     /// Width of the frame's or underline's line, in output pixels
     /// (`HIGHLIGHT_THICKNESS_MIN`–`HIGHLIGHT_THICKNESS_MAX`).
     pub tts_read_highlight_thickness: u32,
+    /// The edge the toolbar's Window button docks at: the last one used (roadmap 15.3). Kept right,
+    /// like the other `last_*` modes, by [`note_last_used`](Self::note_last_used), also in an old
+    /// file. Top until an edge was used.
+    pub last_edge: Edge,
+    /// The filter the Colour button switches on: the last one used, never `None`. `Inverted` until
+    /// one was used.
+    pub last_filter: ColorFilter,
+    /// The mode the Typing echo button switches on: the last one used, never `Off`.
+    pub last_typing_echo: TypingEchoMode,
+    /// The mode the Mouse echo button switches on: the last one used, never `Off`.
+    pub last_mouse_echo: MouseEchoMode,
+    /// The zoom the 1x button goes back to: the one it replaced, always above 1x. Saved because
+    /// `zoom` is: a restart at 1x would otherwise lose it. 2x until the button was used.
+    pub last_zoom: f32,
+    /// How big the toolbar is (ADR 0075). Old files load `Normal`.
+    pub toolbar_size: ToolbarSize,
+    /// When the toolbar has its high contrast colours (ADR 0075). Old files load `Automatic`.
+    pub toolbar_contrast: ToolbarContrast,
 }
 
 impl Default for AppState {
@@ -316,6 +421,13 @@ impl Default for AppState {
             tts_read_highlight: HighlightStyle::default(),
             tts_read_highlight_colour: [255, 200, 0],
             tts_read_highlight_thickness: 4,
+            last_edge: toolbar::FIRST_EDGE,
+            last_filter: toolbar::FIRST_FILTER,
+            last_typing_echo: TypingEchoMode::default(),
+            last_mouse_echo: MouseEchoMode::default(),
+            last_zoom: toolbar::FIRST_ZOOM,
+            toolbar_size: ToolbarSize::default(),
+            toolbar_contrast: ToolbarContrast::default(),
         }
     }
 }
@@ -386,6 +498,7 @@ impl AppState {
             self.tts_mouse_echo_delay_ms.clamp(MOUSE_ECHO_DELAY_MIN, MOUSE_ECHO_DELAY_MAX);
         self.tts_read_highlight_thickness =
             self.tts_read_highlight_thickness.clamp(HIGHLIGHT_THICKNESS_MIN, HIGHLIGHT_THICKNESS_MAX);
+        self.note_last_used();
     }
 
     /// Moves zoom one step in (`direction` > 0) or out (< 0), clamped to the zoom range
@@ -409,6 +522,9 @@ pub enum Action {
     Toggle,
     ZoomIn,
     ZoomOut,
+    /// Bring the toolbar window to the front, restored if it was minimised (roadmap 15.5, ADR
+    /// 0074: Ctrl+Alt+Shift+C). Changes no `AppState` field: the caller asks the backend.
+    ShowToolbar,
     /// Stop speaking and clear the speech queue (ADR 0013). Changes no `AppState` field: the
     /// caller sends it to the speech thread. Bound to a lone Ctrl (`hotkeys::SilenceKey`, ADR
     /// 0014); nothing reads the key before roadmap 8.6b.
@@ -461,7 +577,7 @@ impl AppState {
             Action::Toggle => self.enabled = !self.enabled,
             Action::ZoomIn => self.step_zoom(1),
             Action::ZoomOut => self.step_zoom(-1),
-            Action::Silence => {}
+            Action::ShowToolbar | Action::Silence => {}
             Action::ToggleSpeech => self.tts_enabled = !self.tts_enabled,
             Action::ReadTitle
             | Action::RepeatFocus
@@ -473,6 +589,7 @@ impl AppState {
             Action::CycleMouseEcho => self.tts_mouse_echo = self.tts_mouse_echo.next(),
             Action::CycleReadUnit => self.tts_read_unit = self.tts_read_unit.next(),
         }
+        self.note_last_used();
     }
 }
 
@@ -642,6 +759,13 @@ mod tests {
             tts_read_highlight: HighlightStyle::Underline,
             tts_read_highlight_colour: [10, 20, 30],
             tts_read_highlight_thickness: 9,
+            last_edge: Edge::Left,
+            last_filter: ColorFilter::GreyscaleInverted,
+            last_typing_echo: TypingEchoMode::Both,
+            last_mouse_echo: MouseEchoMode::Line,
+            last_zoom: 6.5,
+            toolbar_size: ToolbarSize::Large,
+            toolbar_contrast: ToolbarContrast::On,
         }
     }
 
@@ -891,6 +1015,14 @@ mod tests {
 
     #[test]
     fn every_enum_variant_round_trips() {
+        for t in ToolbarSize::ALL {
+            let j = serde_json::to_string(&t).unwrap();
+            assert_eq!(serde_json::from_str::<ToolbarSize>(&j).unwrap(), t);
+        }
+        for c in ToolbarContrast::ALL {
+            let j = serde_json::to_string(&c).unwrap();
+            assert_eq!(serde_json::from_str::<ToolbarContrast>(&j).unwrap(), c);
+        }
         for f in [ColorFilter::None, ColorFilter::Inverted, ColorFilter::Greyscale, ColorFilter::GreyscaleInverted] {
             let j = serde_json::to_string(&f).unwrap();
             assert_eq!(serde_json::from_str::<ColorFilter>(&j).unwrap(), f);
@@ -1040,8 +1172,9 @@ mod tests {
         let before = AppState::default();
         let mut s = before.clone();
         s.apply(Action::CycleTypingEcho);
-        assert_eq!(s.tts_typing_echo, TypingEchoMode::Words);
-        assert_eq!(AppState { tts_typing_echo: before.tts_typing_echo, ..s.clone() }, before);
+        // And the mode the toolbar's button goes back to (roadmap 15.3).
+        let words = TypingEchoMode::Words;
+        assert_eq!(s, AppState { tts_typing_echo: words, last_typing_echo: words, ..before.clone() });
         // Three more presses go round to where it started.
         for _ in 0..3 {
             s.apply(Action::CycleTypingEcho);
@@ -1054,8 +1187,9 @@ mod tests {
         let before = AppState::default();
         let mut s = before.clone();
         s.apply(Action::CycleMouseEcho);
-        assert_eq!(s.tts_mouse_echo, MouseEchoMode::Line);
-        assert_eq!(AppState { tts_mouse_echo: before.tts_mouse_echo, ..s.clone() }, before);
+        // And the mode the toolbar's button goes back to (roadmap 15.3).
+        let line = MouseEchoMode::Line;
+        assert_eq!(s, AppState { tts_mouse_echo: line, last_mouse_echo: line, ..before.clone() });
         s.apply(Action::CycleMouseEcho);
         assert_eq!(s.tts_mouse_echo, MouseEchoMode::Off);
         s.apply(Action::CycleMouseEcho);
@@ -1199,6 +1333,26 @@ mod tests {
     }
 
     #[test]
+    fn toolbar_look_defaults_and_old_files() {
+        let old: AppState = serde_json::from_str(r#"{"zoom": 3.0}"#).unwrap();
+        for s in [AppState::default(), old] {
+            assert_eq!((s.toolbar_size, s.toolbar_contrast), (ToolbarSize::Normal, ToolbarContrast::Automatic));
+        }
+        let s: AppState = serde_json::from_str(r#"{"toolbar_size": "Largest", "toolbar_contrast": "Off"}"#).unwrap();
+        assert_eq!((s.toolbar_size, s.toolbar_contrast), (ToolbarSize::Largest, ToolbarContrast::Off));
+        // An unknown one is an invalid file, as with the other choices.
+        assert!(serde_json::from_str::<AppState>(r#"{"toolbar_size": "Huge"}"#).is_err());
+        assert!(serde_json::from_str::<AppState>(r#"{"toolbar_contrast": "Sometimes"}"#).is_err());
+    }
+
+    #[test]
+    fn toolbar_sizes_and_high_contrast() {
+        assert_eq!(ToolbarSize::ALL.map(ToolbarSize::scale), [1.0, 1.5, 2.0]);
+        assert_eq!(ToolbarContrast::ALL.map(|c| c.is_on(true)), [true, true, false]);
+        assert_eq!(ToolbarContrast::ALL.map(|c| c.is_on(false)), [false, true, false]);
+    }
+
+    #[test]
     fn highlight_defaults_and_old_files() {
         let old: AppState = serde_json::from_str(r#"{"zoom": 3.0}"#).unwrap();
         for s in [AppState::default(), old] {
@@ -1241,6 +1395,14 @@ mod tests {
             let json = serde_json::to_string(&unit).unwrap();
             assert_eq!(serde_json::from_str::<ReadUnit>(&json).unwrap(), unit);
         }
+    }
+
+    #[test]
+    fn show_toolbar_changes_no_state() {
+        let before = non_default();
+        let mut s = before.clone();
+        s.apply(Action::ShowToolbar);
+        assert_eq!(s, before);
     }
 
     #[test]

@@ -1,5 +1,7 @@
 mod app;
 mod settings;
+mod toolbar;
+mod window;
 
 use std::sync::{Arc, Mutex, OnceLock, atomic::{AtomicBool, AtomicU32, Ordering}};
 
@@ -229,9 +231,11 @@ fn main() -> eframe::Result {
         app::KeyFlags::default()
     });
 
-    // Hotkey thread: Ctrl+Alt+Shift+Z toggles enabled (shows/hides overlay), +Up and +Down zoom.
+    // Hotkey thread: Ctrl+Alt+Shift+Z toggles enabled (shows/hides overlay), +Up and +Down zoom, +C
+    // brings the panel back.
     // The panel does not poll, so the thread wakes it after a change or a failed registration.
     let hotkey_failures: app::HotkeyFailures = Arc::new(Mutex::new(Vec::new()));
+    let panel: app::PanelSlot = Arc::default();
     {
         let wake = {
             let repaint = repaint.clone();
@@ -244,6 +248,7 @@ fn main() -> eframe::Result {
         let failures = hotkey_failures.clone();
         let wake_failures = wake.clone();
         let state = shared.clone();
+        let panel = panel.clone();
         #[cfg(feature = "tts")]
         let speech = speech.clone();
         #[cfg(feature = "tts")]
@@ -268,6 +273,18 @@ fn main() -> eframe::Result {
             },
             move |action| {
                 match action {
+                    // Changes no state (ADR 0074). The handle is copied out first, so no lock is
+                    // held during the call. No window yet, or no longer: nothing happens.
+                    Action::ShowToolbar => {
+                        let window = *panel.window.lock().unwrap();
+                        if let Some(window) = window {
+                            eprintln!("[keys] show toolbar");
+                            platform::bring_to_front(window);
+                            panel.called.store(true, Ordering::Relaxed);
+                            wake();
+                        }
+                        return;
+                    }
                     Action::Silence => {
                         eprintln!("[keys] silence");
                         #[cfg(feature = "tts")]
@@ -371,16 +388,21 @@ fn main() -> eframe::Result {
     let settings_shutdown = Arc::new(AtomicBool::new(false));
     let settings_handle = settings::spawn_saver(shared.clone(), settings_shutdown.clone());
 
-    // egui settings panel on main thread
+    // The toolbar on the main thread (ADR 0073).
     let state_for_egui = shared.clone();
+    let panel_for_egui = panel.clone();
+    let events_for_egui = events.clone();
+    // The window is made before the toolbar can set its zoom factor (`ClearViewApp::new`).
+    let scale = shared.read().toolbar_size.scale();
     #[cfg(feature = "tts")]
     let speech_for_panel = speech.clone();
     let result = eframe::run_native(
-        "clear-view settings",
+        "Clearview",
         eframe::NativeOptions {
             viewport: egui::ViewportBuilder::default()
-                .with_inner_size([340.0, 560.0])
-                .with_min_inner_size([300.0, 240.0])
+                // Its size follows what it shows (`ClearViewApp::fit_window`).
+                .with_inner_size([toolbar::look::WIDTH * scale, 240.0 * scale])
+                .with_min_inner_size(toolbar::look::MIN_SIZE * scale)
                 .with_always_on_top(),
             ..Default::default()
         },
@@ -389,12 +411,17 @@ fn main() -> eframe::Result {
                 cc,
                 state_for_egui,
                 repaint,
+                panel_for_egui,
+                events_for_egui,
                 hotkey_failures,
                 #[cfg(feature = "tts")]
                 app::SpeechParts { speech: speech_for_panel, focus: focus_waker, hover: hover_waker, reader: reader_waker, key_flags },
             )))
         }),
     );
+
+    // winit only posts the window's destruction, so it can still be there while the threads stop.
+    *panel.window.lock().unwrap() = None;
 
     // Before the other threads stop, so the system cursor is back first.
     overlay.shutdown();
