@@ -17,10 +17,10 @@ pub fn show(ui: &mut Ui, frame: &mut Frame) {
     let mut lines: Vec<Line> = DEFAULT_BINDINGS
         .iter()
         .filter(|b| speech || !b.speech)
-        .map(|b| Line { head: b.label, text: what(b.action), problem: problem(b.label) })
+        .map(|b| Line { text: what(b.action), keys: b.label, problem: problem(b.label) })
         .collect();
     if speech {
-        lines.push(Line { head: SILENCE_LABEL, text: what(Action::Silence), problem: problem("Silence key (Ctrl)") });
+        lines.push(Line { text: what(Action::Silence), keys: SILENCE_LABEL, problem: problem("Silence key (Ctrl)") });
     }
     widgets::area(ui, "Hotkeys", |ui| {
         if lines.iter().any(|l| l.problem.is_some()) {

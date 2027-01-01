@@ -1,17 +1,22 @@
 //! Speech settings: the voice, how loud, how fast and how much it says.
 
 use cv_core::Verbosity;
-use cv_core::voice::{SpeechState, VoiceId, voice_label, voice_note};
+use cv_core::voice::{SpeechState, VoiceId, voice_list_label, voice_note};
 use egui::{Ui, vec2};
 
 use crate::toolbar::{Frame, Request, look, widgets};
+use crate::toolbar::widgets::Number;
+
+/// The button that shows the other voices, and then their group.
+const MORE: &str = "More voices";
 
 pub fn show(ui: &mut Ui, frame: &mut Frame) {
     voices(ui, frame);
     ui.add_enabled_ui(frame.s.tts_enabled, |ui| {
         let s = &mut *frame.s;
-        widgets::slider(ui, "Volume", &mut s.tts_volume, 0..=100, 1.0, "");
-        widgets::slider(ui, "Rate", &mut s.tts_rate_neutral, 0..=100, 1.0, "");
+        for (name, value) in [("Volume", &mut s.tts_volume), ("Rate", &mut s.tts_rate_neutral)] {
+            widgets::slider(ui, value, 0..=100, &Number::new(name, 5.0, 20.0, ""));
+        }
         widgets::choices(ui, "Detail", &mut s.tts_verbosity, &Verbosity::ALL.map(|v| (v, v.label())));
         ui.horizontal_wrapped(|ui| {
             for (name, request) in [("Test voice", Request::TestVoice), ("Stop", Request::StopSpeech)] {
@@ -26,18 +31,36 @@ pub fn show(ui: &mut Ui, frame: &mut Frame) {
 
 /// The installed voices and a note about them (ADR 0012). They can be chosen only while speech is on,
 /// because the engines, and so the list, exist only then. The toolbar asks for a new list when the
-/// area opens.
+/// area opens. Those of other languages wait behind a button (ADR 0078), and are a group of their own
+/// then, so that the keyboard can come to one without choosing it.
 fn voices(ui: &mut Ui, frame: &mut Frame) {
     let status = frame.around.speech;
     let place = |id: &Option<VoiceId>| status.voices.iter().position(|v| Some(&v.id) == id.as_ref());
     // The chosen one, also before the speech thread has changed to it.
     let now = place(&frame.s.tts_voice).or_else(|| place(&status.speaking_with));
-    let labels: Vec<String> = status.voices.iter().map(voice_label).collect();
-    let all: Vec<_> = labels.iter().enumerate().map(|(at, label)| (Some(at), label.as_str())).collect();
-    if !all.is_empty() {
+    let (first, rest) = frame.voice_list.parts(status, frame.s.tts_voice.as_ref());
+    if !status.voices.is_empty() {
         ui.add_enabled_ui(frame.s.tts_enabled && status.state == SpeechState::On, |ui| {
             let mut voice = now;
-            let picked = widgets::choices(ui, "Voice", &mut voice, &all);
+            let mut group = |ui: &mut Ui, name, part: &[usize]| {
+                let labels: Vec<_> = part.iter().map(|at| voice_list_label(&status.voices[*at], status)).collect();
+                let all: Vec<_> = part.iter().zip(&labels).map(|(at, label)| (Some(*at), label.as_str())).collect();
+                widgets::choices(ui, name, &mut voice, &all)
+            };
+            let mut picked = group(ui, "Voice", &first);
+            if !rest.is_empty() && frame.voice_list.more {
+                // The button that was pressed is gone, and had the focus.
+                if ui.memory(|m| m.has_focus(widgets::id(MORE))) {
+                    widgets::focus_the_first(ui.ctx());
+                }
+                picked |= group(ui, MORE, &rest);
+            } else if !rest.is_empty() {
+                let name = format!("{MORE}, {}", rest.len());
+                let size = vec2(180.0, look::STEP.y);
+                if widgets::first(widgets::text_button(ui, MORE, size, &name, &name, false)).clicked() {
+                    frame.voice_list.more = true;
+                }
+            }
             // Also the one that is used already: it may stand in for a saved voice that is gone.
             if let (true, Some(at)) = (picked, voice) {
                 frame.s.tts_voice = Some(status.voices[at].id.clone());

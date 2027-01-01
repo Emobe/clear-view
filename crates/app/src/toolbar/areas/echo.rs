@@ -4,6 +4,7 @@ use cv_core::{MOUSE_ECHO_DELAY_MAX, MOUSE_ECHO_DELAY_MIN, MouseEchoMode, TypingE
 use egui::Ui;
 
 use crate::toolbar::{Frame, widgets};
+use crate::toolbar::widgets::Number;
 
 pub fn typing(ui: &mut Ui, frame: &mut Frame) {
     let modes = TypingEchoMode::ALL.map(|m| (m, m.label()));
@@ -19,6 +20,7 @@ pub fn mouse(ui: &mut Ui, frame: &mut Frame) {
     ui.label("The hover delay is how long the pointer rests before mouse echo speaks.");
     ui.add_enabled_ui(s.tts_mouse_echo != MouseEchoMode::Off, |ui| {
         let delays = MOUSE_ECHO_DELAY_MIN..=MOUSE_ECHO_DELAY_MAX;
-        widgets::slider(ui, "Hover delay", &mut s.tts_mouse_echo_delay_ms, delays, 1.0, " ms");
+        let number = Number::new("Hover delay", 50.0, 250.0, " ms");
+        widgets::slider(ui, &mut s.tts_mouse_echo_delay_ms, delays, &number);
     });
 }

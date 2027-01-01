@@ -4,6 +4,7 @@ use cv_core::{HIGHLIGHT_THICKNESS_MAX, HIGHLIGHT_THICKNESS_MIN, HighlightStyle, 
 use egui::Ui;
 
 use crate::toolbar::{Frame, widgets};
+use crate::toolbar::widgets::Number;
 
 pub fn show(ui: &mut Ui, frame: &mut Frame) {
     let s = &mut *frame.s;
@@ -18,7 +19,9 @@ pub fn show(ui: &mut Ui, frame: &mut Frame) {
     widgets::choices(ui, "Highlight the word being read", &mut s.tts_read_highlight, &styles);
     ui.add_enabled_ui(s.tts_read_highlight.has_thickness(), |ui| {
         let sizes = HIGHLIGHT_THICKNESS_MIN..=HIGHLIGHT_THICKNESS_MAX;
-        widgets::slider(ui, "Highlight thickness", &mut s.tts_read_highlight_thickness, sizes, 1.0, " px");
+        // The whole name is too long for a docked view at 14x (ADR 0078), and the group above says the rest.
+        let number = Number { shown: "Thickness", ..Number::new("Highlight thickness", 1.0, 3.0, " px") };
+        widgets::slider(ui, &mut s.tts_read_highlight_thickness, sizes, &number);
     });
     ui.add_enabled_ui(s.tts_read_highlight != HighlightStyle::Off, |ui| {
         widgets::colour(ui, "Highlight colour", &mut s.tts_read_highlight_colour);

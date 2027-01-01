@@ -15,7 +15,9 @@ use egui_kittest::kittest::{NodeT, Queryable};
 
 use super::{Area, Around, Request, Toolbar, look};
 
+mod high_zoom;
 mod size_contrast;
+mod sliders;
 mod window;
 
 pub struct Rig {
@@ -111,7 +113,7 @@ pub fn enter(h: &mut Harness<Rig>, name: &str) {
     press(h, Key::Enter);
 }
 
-/// In a group of choices that has the focus: presses Right until `name` is chosen.
+/// In a group of choices that has the focus: presses Right until `name` has it.
 pub fn arrow_to(h: &mut Harness<Rig>, name: &str) {
     for _ in 0..12 {
         if focused(h) == name {
@@ -376,6 +378,34 @@ fn a_menu_page_opens_by_keyboard_and_esc_goes_back_to_menu() {
     assert_eq!((h.state().bar.open, focused(&h).as_str()), (None, "Menu, closed"));
 }
 
+/// ADR 0078.
+#[test]
+fn menu_goes_from_a_page_back_to_its_entries_and_then_closes() {
+    let pages = [("Picture and text", Area::Picture), ("Toolbar size and contrast", Area::SizeContrast), ("Hotkeys", Area::Hotkeys)];
+    for (entry, page) in pages {
+        let mut h = Rig::new(AppState::default()).sized(vec2(look::WIDTH, 1000.0));
+        enter(&mut h, "Menu, closed");
+        enter(&mut h, entry);
+        assert_eq!(h.state().bar.open, Some(page));
+        enter(&mut h, "Menu, open");
+        assert_eq!((h.state().bar.open, focused(&h).as_str()), (Some(Area::Menu), entry), "where it was left");
+        // And by mouse, which leaves the focus on Menu.
+        click(&mut h, entry);
+        click(&mut h, "Menu, open");
+        assert_eq!((h.state().bar.open, focused(&h).as_str()), (Some(Area::Menu), "Menu, open"));
+        press(&mut h, Key::Space);
+        assert_eq!((h.state().bar.open, focused(&h).as_str()), (None, "Menu, closed"));
+        // Opened anew it starts at the first again, also after the settings of a button.
+        click(&mut h, "Colour settings, closed");
+        enter(&mut h, "Menu, closed");
+        assert_eq!((h.state().bar.open, focused(&h).as_str()), (Some(Area::Menu), "Picture and text"));
+        // Esc on a page still closes all of it.
+        enter(&mut h, entry);
+        press(&mut h, Key::Escape);
+        assert_eq!((h.state().bar.open, focused(&h).as_str()), (None, "Menu, closed"));
+    }
+}
+
 #[test]
 fn a_menu_page_opened_by_mouse_gives_the_focus_to_menu() {
     let mut h = rig();
@@ -411,14 +441,14 @@ fn every_setting_of_the_old_panel_has_a_place() {
         ("Window", "Full screen|Docked top|Docked bottom|Docked left|Docked right|Panel size|\
                     Move the panel to the monitor being magnified"),
         ("Colour", "None|Inverted|Greyscale|Greyscale inverted"),
-        ("Pointer", "Real shape|Circle|Pointer size|Outline width|Fill colour, red|Outline colour, red"),
+        ("Pointer", "Real shape|Circle|Pointer size|Outline width|Fill colour|Outline colour|Custom colour"),
         ("Picture and text", "Follow speed|Bilinear|Bicubic|Sharp|Smooth edges|Edge threshold|Sharpen text edges|\
                               Strength|Remove colour fringes from text|Redraw text from its font (Brave, Chrome, Edge)"),
-        ("Speech", "Hazel (OneCore)|Volume|Rate|Brief|Normal|Full|Test voice|Stop"),
+        ("Speech", "Hazel|Volume|Rate|Brief|Normal|Full|Test voice|Stop"),
         ("Typing echo", "Off|Characters|Words|Characters and words"),
         ("Mouse echo", "Off|Word|Line|Hover delay"),
         ("Reading", "Word|Line|Sentence|Paragraph|Off|Frame|Underline|Block|\
-                     Highlight thickness|Highlight colour, red"),
+                     Highlight thickness|Highlight colour|Custom colour"),
     ] {
         let mut h = Rig::new(AppState::default()).sized(vec2(look::WIDTH, 2000.0));
         h.state_mut().speech = voices();
@@ -452,14 +482,14 @@ fn every_picture_setting_works_by_keyboard() {
         press(&mut h, key);
     };
     to("Sharpen text edges", Key::Space);
-    to("Strength", Key::ArrowLeft);
+    to("Strength", Key::ArrowDown);
     to("Remove colour fringes from text", Key::Space);
     to("Redraw text from its font (Brave, Chrome, Edge)", Key::Space);
-    to("Follow speed", Key::ArrowRight);
+    to("Follow speed", Key::ArrowUp);
     // Right twice from Bicubic: what is for the others is greyed then, and the edge threshold is not.
     to("Bicubic", Key::ArrowRight);
     to("Sharp", Key::ArrowRight);
-    to("Edge threshold", Key::ArrowRight);
+    to("Edge threshold", Key::ArrowUp);
     let s = h.state().s.clone();
     let want = AppState {
         interpolation: Interpolation::CleanEdge,
@@ -555,13 +585,14 @@ fn the_focus_leaves_a_control_that_is_greyed_and_tab_goes_on() {
 
 #[test]
 fn a_choice_made_by_a_hotkey_takes_the_focus_along() {
-    use cv_core::ColorFilter;
-    let mut h = rig();
-    enter(&mut h, "Colour settings, closed");
-    assert_eq!(focused(&h), "None");
-    h.state_mut().s.color_filter = ColorFilter::Greyscale;
+    use cv_core::Interpolation;
+    let mut h = Rig::new(AppState::default()).sized(vec2(look::WIDTH, 1000.0));
+    enter(&mut h, "Menu, closed");
+    press(&mut h, Key::Enter);
+    assert_eq!(focused(&h), "Bicubic");
+    h.state_mut().s.interpolation = Interpolation::CleanEdge;
     h.run();
-    assert_eq!(focused(&h), "Greyscale");
+    assert_eq!(focused(&h), "Smooth edges");
 }
 
 #[test]
@@ -651,12 +682,10 @@ fn a_typed_number_counts_when_the_focus_leaves() {
 fn a_screen_reader_gets_tidy_numbers_and_each_name_once() {
     let mut h = Rig::new(AppState::default()).sized(vec2(look::WIDTH, 400.0));
     open(&mut h, "Picture and text");
-    for role in [Role::Slider, Role::SpinButton] {
-        let n = h.get_by_role_and_label(role, "Follow speed");
-        let n = n.accesskit_node();
-        assert_eq!((n.numeric_value(), n.min_numeric_value(), n.max_numeric_value()), (Some(0.15), Some(0.01), Some(1.0)));
-        assert_eq!(n.value().as_deref(), Some("0.15"));
-    }
+    let n = h.get_by_role_and_label(Role::SpinButton, "Follow speed");
+    let n = n.accesskit_node();
+    assert_eq!((n.numeric_value(), n.min_numeric_value(), n.max_numeric_value()), (Some(0.15), Some(0.01), Some(1.0)));
+    assert_eq!(n.value().as_deref(), Some("0.15"));
     let names = |role| -> Vec<String> {
         let all = h.root().children_recursive().filter(|n| n.accesskit_node().role() == role && !n.accesskit_node().is_hidden());
         all.filter_map(|n| n.accesskit_node().label().or(n.accesskit_node().value())).collect()
@@ -675,8 +704,8 @@ fn a_screen_reader_gets_tidy_numbers_and_each_name_once() {
     }
 }
 
-/// What the SAPI voices of Windows are called.
-const LONG: &str = "Microsoft Hazel Desktop - English (Great Britain)";
+/// As long as the names of other makers' voices can be.
+const LONG: &str = "Vocalizer Expressive Serena Premium - 22 kilohertz";
 
 #[test]
 fn a_voice_that_stands_in_for_a_missing_one_can_be_chosen() {
@@ -691,11 +720,11 @@ fn a_voice_that_stands_in_for_a_missing_one_can_be_chosen() {
         h.state_mut().speech = one.clone();
         open(&mut h, "Speech");
         if press_it {
-            h.get_by_label("Hazel (OneCore)").focus();
+            h.get_by_label("Hazel").focus();
             h.run();
             press(&mut h, Key::Space);
         } else {
-            click(&mut h, "Hazel (OneCore)");
+            click(&mut h, "Hazel");
         }
         assert_eq!(h.state().s.tts_voice, one.speaking_with);
     }
@@ -762,32 +791,90 @@ fn every_text_comes_into_view_by_tab() {
 
 #[test]
 fn a_group_of_choices_is_one_stop_and_the_arrows_choose() {
-    use cv_core::ColorFilter::*;
-    let start = AppState { color_filter: Greyscale, ..AppState::default() };
+    use cv_core::TypingEchoMode::*;
+    let start = AppState { tts_typing_echo: Words, ..AppState::default() };
     let mut h = Rig::new(start).harness();
-    enter(&mut h, "Colour settings, closed");
-    assert_eq!(focused(&h), "Greyscale", "the chosen one, not the first");
-    for (key, name, filter) in [
-        (Key::ArrowLeft, "Inverted", Inverted),
-        (Key::ArrowDown, "Greyscale", Greyscale),
-        (Key::ArrowRight, "Greyscale inverted", GreyscaleInverted),
-        (Key::ArrowRight, "None", None),
-        (Key::ArrowUp, "Greyscale inverted", GreyscaleInverted),
+    click(&mut h, "Reader");
+    enter(&mut h, "Typing echo settings, closed");
+    assert_eq!(focused(&h), "Words", "the chosen one, not the first");
+    for (key, name, mode) in [
+        (Key::ArrowLeft, "Characters", Characters),
+        (Key::ArrowDown, "Words", Words),
+        (Key::ArrowRight, "Characters and words", Both),
+        (Key::ArrowRight, "Off", Off),
+        (Key::ArrowUp, "Characters and words", Both),
     ] {
         press(&mut h, key);
-        assert_eq!((focused(&h).as_str(), h.state().s.color_filter), (name, filter));
+        assert_eq!((focused(&h).as_str(), h.state().s.tts_typing_echo), (name, mode));
     }
     press(&mut h, Key::Tab);
     assert_eq!(focused(&h), "Menu, closed", "past the whole group");
     // With Shift it comes back to the chosen one.
     h.key_press_modifiers(Modifiers::SHIFT, Key::Tab);
     h.run();
-    assert_eq!(focused(&h), "Greyscale inverted");
+    assert_eq!(focused(&h), "Characters and words");
     // By mouse any of them can be chosen, and has the focus then.
-    click(&mut h, "Inverted");
-    assert_eq!((focused(&h).as_str(), h.state().s.color_filter), ("Inverted", Inverted));
+    click(&mut h, "Characters");
+    assert_eq!((focused(&h).as_str(), h.state().s.tts_typing_echo), ("Characters", Characters));
     press(&mut h, Key::ArrowLeft);
-    assert_eq!(h.state().s.color_filter, None);
+    assert_eq!(h.state().s.tts_typing_echo, Off);
+}
+
+/// ADR 0078: what changes the whole screen is only passed by the arrow keys.
+#[test]
+fn where_space_chooses_the_arrows_change_nothing() {
+    use cv_core::{ColorFilter, DisplayMode, Edge};
+    let chosen = |h: &Harness<Rig>| -> Vec<String> {
+        let radios = h.root().children_recursive().filter(|n| n.accesskit_node().role() == Role::RadioButton);
+        radios.filter(|n| n.accesskit_node().toggled() == Some(Toggled::True)).filter_map(|n| n.accesskit_node().label()).collect()
+    };
+    let bottom = DisplayMode::Docked(Edge::Bottom);
+    let mut start = AppState { color_filter: ColorFilter::Greyscale, display_mode: bottom, ..AppState::default() };
+    start.note_last_used();
+    let filter = AppState { color_filter: ColorFilter::None, ..start.clone() };
+    let place = AppState { display_mode: DisplayMode::Docked(Edge::Right), ..start.clone() };
+    for (area, now, passed, next, after, then) in [
+        ("Colour", "Greyscale", "Greyscale inverted", "None", "Menu, closed", filter),
+        ("Window", "Docked bottom", "Docked left", "Docked right", "Panel size", place),
+    ] {
+        for key in [Key::Space, Key::Enter] {
+            let mut h = Rig::new(start.clone()).harness();
+            enter(&mut h, &format!("{area} settings, closed"));
+            h.get_by_label("Arrow keys move, Space chooses.");
+            assert_eq!(focused(&h), now, "the chosen one");
+            press(&mut h, Key::ArrowRight);
+            assert_eq!((focused(&h).as_str(), chosen(&h)), (passed, vec![now.to_owned()]), "the dot stays");
+            press(&mut h, Key::ArrowDown);
+            press(&mut h, Key::ArrowUp);
+            assert_eq!((focused(&h).as_str(), &h.state().s), (passed, &start), "nothing is remembered either");
+            // Tab leaves it unchosen, and comes back to the chosen one.
+            press(&mut h, Key::Tab);
+            assert_eq!(focused(&h), after, "one stop");
+            h.key_press_modifiers(Modifiers::SHIFT, Key::Tab);
+            h.run();
+            assert_eq!((focused(&h).as_str(), &h.state().s), (now, &start));
+
+            press(&mut h, Key::ArrowRight);
+            press(&mut h, Key::ArrowRight);
+            press(&mut h, key);
+            let mut want = then.clone();
+            want.note_last_used();
+            assert_eq!((focused(&h).as_str(), chosen(&h), &h.state().s), (next, vec![next.to_owned()], &want), "{key:?}");
+            press(&mut h, Key::ArrowRight);
+            press(&mut h, Key::Escape);
+            assert_eq!((&h.state().s, h.state().bar.open), (&want, None), "Esc chooses nothing");
+
+            // By mouse, and by a screen reader, which presses one that does not have the focus.
+            enter(&mut h, &format!("{area} settings, closed"));
+            click(&mut h, passed);
+            assert_eq!((focused(&h).as_str(), chosen(&h)), (passed, vec![passed.to_owned()]));
+            h.get_by_label(now).click_accesskit();
+            h.run();
+            assert_eq!((focused(&h).as_str(), chosen(&h)), (now, vec![now.to_owned()]));
+            press(&mut h, Key::ArrowRight);
+            assert_eq!((focused(&h).as_str(), chosen(&h)), (passed, vec![now.to_owned()]), "from there on");
+        }
+    }
 }
 
 #[test]
@@ -808,17 +895,18 @@ fn menu_and_the_tabs_stay_when_the_rest_scrolls() {
     let mut h = Rig::new(AppState::default()).sized(vec2(look::WIDTH, 300.0));
     click(&mut h, "Menu, closed");
     click(&mut h, "Picture and text");
-    h.get_all_by_label("Follow speed").next().unwrap().focus();
+    h.get_by_role_and_label(Role::SpinButton, "Follow speed").focus();
     h.run();
     let menu = h.get_by_label("Menu, open").rect();
     assert!(menu.top() >= 0.0 && menu.bottom() <= 70.0, "{menu:?}");
-    let last = h.get_by_role_and_label(Role::Slider, "Follow speed").rect();
+    let last = h.get_by_role_and_label(Role::SpinButton, "Follow speed").rect();
     assert!(last.top() >= menu.bottom() && last.bottom() <= 300.0, "{last:?}");
 }
 
 #[test]
 fn nothing_stays_scrolled_when_the_window_grows() {
-    let mut h = Rig::new(AppState::default()).sized(vec2(look::WIDTH, 260.0));
+    let custom = AppState { pointer_outline_colour: [1, 2, 3], ..AppState::default() };
+    let mut h = Rig::new(custom).sized(vec2(look::WIDTH, 260.0));
     enter(&mut h, "Pointer settings, closed");
     let top = |h: &Harness<Rig>| h.get_by_role_and_label(Role::Button, "Magnifier").rect().top();
     h.get_all_by_label("Outline colour, blue").next().unwrap().focus();
@@ -827,34 +915,6 @@ fn nothing_stays_scrolled_when_the_window_grows() {
     h.set_size(vec2(look::WIDTH, 1400.0));
     h.run();
     assert!(top(&h) > 60.0, "{}", top(&h));
-}
-
-/// ADR 0075: the empty part of a slider has an edge of the line's colour, in every palette and every
-/// area.
-#[test]
-fn every_slider_has_an_edge() {
-    for palette in [look::DARK, look::LIGHT, look::CONTRAST] {
-        for area in ["Picture and text", "Pointer", "Window", "Speech", "Mouse echo", "Reading"] {
-            let mut h = Rig { palette, ..Rig::new(AppState::default()) }.sized(vec2(look::WIDTH, 3600.0));
-            open(&mut h, area);
-            let sliders: Vec<_> = h.query_all_by_role(Role::Slider).map(|n| n.rect()).collect();
-            assert!(!sliders.is_empty());
-            let edges: Vec<_> = h
-                .output()
-                .shapes
-                .iter()
-                .filter_map(|s| match &s.shape {
-                    // Of a greyed slider it is fainter, as everything on it.
-                    egui::Shape::Rect(r) if r.fill == egui::Color32::TRANSPARENT && r.stroke.width == 1.5 => Some(r.rect),
-                    _ => None,
-                })
-                .collect();
-            for slider in sliders {
-                let edge = edges.iter().find(|e| (e.center() - slider.center()).length() < 1.0);
-                assert!(edge.is_some_and(|e| e.width() == slider.width()), "{area}: {slider:?}");
-            }
-        }
-    }
 }
 
 #[test]

@@ -13,7 +13,7 @@ use egui::{
 
 use super::icons::{Colours, Icon};
 use super::look::{self, ARROW_WIDTH, BUTTON, GAP, ICON, LABEL, ROUND, SPLIT_GAP, STATE, TAB};
-pub use colour::colour;
+pub use colour::{colour, forget_custom};
 
 /// What a big button shows and tells a screen reader.
 #[derive(Debug, Clone, PartialEq)]
@@ -36,6 +36,17 @@ pub struct Face<'a> {
 /// keyboard focus is kept by id.
 pub fn id(key: &str) -> Id {
     Id::new(("toolbar", key))
+}
+
+/// Says which part of a control has to be seen when the keyboard comes to it: what it is called and how
+/// it is set. The magnified view goes there (ADR 0078). Without it the whole control is shown.
+pub fn words(r: &Response, part: Rect) {
+    r.ctx.data_mut(|d| d.insert_temp(r.id.with("words"), part));
+}
+
+/// The part of the control that has to be seen, where it was drawn last.
+pub fn part_to_see(r: &Response) -> Rect {
+    r.ctx.data(|d| d.get_temp(r.id.with("words"))).unwrap_or(r.rect)
 }
 
 /// Whether `r` was pressed with the keyboard or by a screen reader, and not with the mouse.
@@ -78,12 +89,18 @@ fn frame(ui: &Ui, rect: Rect, round: CornerRadius, fill: Color32) {
     ui.painter().rect(rect, round, fill, line, StrokeKind::Inside);
 }
 
-fn text(ui: &Ui, at: egui::Pos2, text: &str, size: f32, ink: Color32) {
-    ui.painter().text(at, Align2::CENTER_CENTER, text, FontId::proportional(size), ink);
+/// Draws `text` around `at`. Returns where it is.
+fn text(ui: &Ui, at: egui::Pos2, text: &str, size: f32, ink: Color32) -> Rect {
+    ui.painter().text(at, Align2::CENTER_CENTER, text, FontId::proportional(size), ink)
 }
 
 /// A big button without settings. `key` names it for the focus.
 pub fn button(ui: &mut Ui, key: &str, face: &Face) -> Response {
+    button_and_name(ui, key, face).0
+}
+
+/// The button, and where its name is.
+fn button_and_name(ui: &mut Ui, key: &str, face: &Face) -> (Response, Rect) {
     let (rect, r) = press(ui, id(key), BUTTON);
     let enabled = ui.is_enabled();
     r.widget_info(|| match face.on {
@@ -99,9 +116,10 @@ pub fn button(ui: &mut Ui, key: &str, face: &Face) -> Response {
     let x = rect.center().x;
     let icon = Rect::from_center_size(pos2(x, rect.top() + 9.0 + ICON / 2.0), Vec2::splat(ICON));
     face.icon.paint(ui.painter(), icon, c);
-    text(ui, pos2(x, rect.top() + 62.0), face.label, LABEL, c.ink);
-    text(ui, pos2(x, rect.top() + 83.0), face.shown, STATE, c.ink);
-    r
+    let name = text(ui, pos2(x, rect.top() + 62.0), face.label, LABEL, c.ink);
+    let state = text(ui, pos2(x, rect.top() + 83.0), face.shown, STATE, c.ink);
+    words(&r, name.union(state));
+    (r, name)
 }
 
 /// The arrow half's key.
@@ -127,7 +145,7 @@ pub fn split_button(ui: &mut Ui, key: &str, face: &Face, arrow_name: &str, open:
     let size = vec2(SPLIT_WIDTH, BUTTON.y);
     ui.allocate_ui_with_layout(size, egui::Layout::left_to_right(egui::Align::Min), |ui| {
         ui.spacing_mut().item_spacing.x = SPLIT_GAP;
-        let main = button(ui, key, face);
+        let (main, name) = button_and_name(ui, key, face);
         let (rect, arrow) = press(ui, id(&arrow_key(key)), vec2(ARROW_WIDTH, BUTTON.y));
         let enabled = ui.is_enabled();
         arrow.widget_info(|| WidgetInfo::labeled(WidgetType::Button, enabled, arrow_name));
@@ -135,6 +153,10 @@ pub fn split_button(ui: &mut Ui, key: &str, face: &Face, arrow_name: &str, open:
         frame(ui, rect, ROUND, c.ground);
         let icon = Rect::from_center_size(rect.center(), Vec2::splat(ARROW_WIDTH - 12.0));
         Icon::Arrow { open }.paint(ui.painter(), icon, c);
+        // With the button's name, else it can't be told whose arrow it is. Only the middle of the two, which
+        // the view is centred on: put at its left, they would be cut off at the arrow at 14x, and the ring
+        // around the arrow with it.
+        words(&arrow, Rect::from_center_size(pos2(name.left().midpoint(rect.right()), name.center().y), Vec2::splat(2.0)));
         Split { main, arrow }
     })
     .inner
@@ -163,16 +185,17 @@ pub fn icon_button(ui: &mut Ui, key: &str, size: Vec2, icon: Option<Icon>, shown
     r.widget_info(|| WidgetInfo::labeled(WidgetType::Button, enabled, name));
     let c = colours(ui, &r, on);
     frame(ui, rect, ROUND, c.ground);
-    match icon {
+    let text = match icon {
         None => text(ui, rect.center(), shown, LABEL, c.ink),
         Some(icon) => {
             let side = 24.0;
             let square = Rect::from_center_size(pos2(rect.left() + 12.0 + side / 2.0, rect.center().y), Vec2::splat(side));
             icon.paint(ui.painter(), square, c);
             let at = pos2(square.right() + 10.0, rect.center().y);
-            ui.painter().text(at, Align2::LEFT_CENTER, shown, FontId::proportional(LABEL), c.ink);
+            ui.painter().text(at, Align2::LEFT_CENTER, shown, FontId::proportional(LABEL), c.ink)
         }
-    }
+    };
+    words(&r, text);
     r
 }
 
@@ -193,7 +216,7 @@ pub fn tab(ui: &mut Ui, name: &str, at: usize, chosen: bool) -> Response {
     });
     let c = colours(ui, &r, chosen);
     frame(ui, rect, CornerRadius { nw: 8, ne: 8, sw: 0, se: 0 }, c.ground);
-    text(ui, rect.center(), name, LABEL, c.ink);
+    words(&r, text(ui, rect.center(), name, LABEL, c.ink));
     if chosen {
         let bar = Rect::from_min_max(pos2(rect.left() + 12.0, rect.bottom() - 7.0), pos2(rect.right() - 12.0, rect.bottom() - 3.0));
         ui.painter().rect_filled(bar, 0, c.ink);
@@ -269,19 +292,55 @@ const CHOICE_GAP: f32 = 22.0;
 /// One choice out of a few, side by side: `name` in front, then a round button for each. Returns
 /// whether the user chose, also when it was the same one again.
 pub fn choices<T: PartialEq + Copy>(ui: &mut Ui, name: &str, value: &mut T, all: &[(T, &str)]) -> bool {
+    choices_with(ui, name, value, all, Arrows::Choose)
+}
+
+/// The same for a setting that changes the whole screen: the arrow keys only move, and Space, Enter
+/// or a click chooses, which a line above says (ADR 0078).
+pub fn choices_by_space<T: PartialEq + Copy>(ui: &mut Ui, name: &str, value: &mut T, all: &[(T, &str)]) -> bool {
+    ui.label("Arrow keys move, Space chooses.");
+    choices_with(ui, name, value, all, Arrows::Move)
+}
+
+fn choices_with<T: PartialEq + Copy>(ui: &mut Ui, name: &str, value: &mut T, all: &[(T, &str)], arrows: Arrows) -> bool {
     ui.horizontal_wrapped(|ui| {
         named(ui, accesskit::Role::RadioGroup, name);
         beside(ui, name);
         let all: Vec<_> = all.iter().map(|(choice, label)| (*choice, *label, None)).collect();
-        pick(ui, value, &all)
+        pick_with(ui, value, &all, arrows)
     })
     .inner
+}
+
+/// For a control with the focus that takes the arrow keys itself: egui does not move the focus with them in
+/// this frame. Its own filter for that works only from the second frame with the focus on, which is too
+/// late when a key is held down.
+pub fn keep_arrows(ctx: &egui::Context) {
+    let arrows = [Key::ArrowUp, Key::ArrowDown, Key::ArrowLeft, Key::ArrowRight];
+    if ctx.input(|i| arrows.iter().any(|key| i.key_pressed(*key))) {
+        ctx.memory_mut(|m| m.move_focus(egui::FocusDirection::None));
+    }
+}
+
+/// What the arrow keys do in a group of choices.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Arrows {
+    /// Go to the next one and choose it, as in Windows.
+    Choose,
+    /// Only go there.
+    Move,
 }
 
 /// The round buttons of a group, each with its text and, for a colour, a swatch. As in Windows the
 /// group is one stop for Tab, at the chosen one or, when there is none, the first; and the arrow
 /// keys choose the one before or after it (ADR 0074).
 fn pick<T: PartialEq + Copy>(ui: &mut Ui, value: &mut T, all: &[(T, &str, Option<[u8; 3]>)]) -> bool {
+    pick_with(ui, value, all, Arrows::Choose)
+}
+
+/// [`pick`], with a say in what the arrow keys do. Where they only move, the stop is the one they came
+/// to, until the focus leaves the group.
+fn pick_with<T: PartialEq + Copy>(ui: &mut Ui, value: &mut T, all: &[(T, &str, Option<[u8; 3]>)], arrows: Arrows) -> bool {
     ui.spacing_mut().item_spacing.x = CHOICE_GAP;
     set_of(ui, all.len());
     let group = ui.unique_id();
@@ -289,19 +348,25 @@ fn pick<T: PartialEq + Copy>(ui: &mut Ui, value: &mut T, all: &[(T, &str, Option
     let mut picked = false;
     let chosen = |value: &T| all.iter().position(|c| c.0 == *value);
     let mut stop = chosen(value).unwrap_or(0);
-    // A hotkey chose another one while this group had the focus.
-    if (0..all.len()).any(|at| at != stop && ui.memory(|m| m.has_focus(id(at)))) {
-        ui.memory_mut(|m| m.request_focus(id(stop)));
+    if let Some(at) = (0..all.len()).find(|at| *at != stop && ui.memory(|m| m.has_focus(id(*at)))) {
+        match arrows {
+            // A hotkey chose another one while this group had the focus.
+            Arrows::Choose => ui.memory_mut(|m| m.request_focus(id(stop))),
+            Arrows::Move => stop = at,
+        }
     }
     if ui.memory(|m| m.has_focus(id(stop))) {
+        keep_arrows(ui.ctx());
         let steps = ui.input_mut(|i| {
             let mut count = |key| i.count_and_consume_key(Modifiers::NONE, key) as isize;
             count(Key::ArrowRight) + count(Key::ArrowDown) - count(Key::ArrowLeft) - count(Key::ArrowUp)
         });
         if steps != 0 {
             stop = (stop as isize + steps).rem_euclid(all.len() as isize) as usize;
-            *value = all[stop].0;
-            picked = true;
+            if arrows == Arrows::Choose {
+                *value = all[stop].0;
+                picked = true;
+            }
             ui.memory_mut(|m| m.request_focus(id(stop)));
         }
         // Else egui moves the focus with the arrows too.
@@ -349,14 +414,16 @@ fn round(ui: &mut Ui, id: Id, stop: bool, chosen: bool, label: &str, swatch: Opt
         ui.painter().rect(at, 3, Color32::from_rgb(red, green, blue), line, StrokeKind::Outside);
     }
     ui.painter().galley(pos2(rect.left() + before, centre.y - text.size().y / 2.0), text, c.ink);
+    words(&r, without_mark(ui, rect));
     r
 }
 
 /// One line of a list that is only read.
 pub struct Line<'a> {
-    pub head: &'a str,
     pub text: &'a str,
-    /// What is wrong with it, shown below the text.
+    /// Shown below the text, and said before it.
+    pub keys: &'a str,
+    /// What is wrong with it, shown below the keys.
     pub problem: Option<String>,
 }
 
@@ -368,11 +435,12 @@ pub fn lines(ui: &mut Ui, name: &str, all: &[Line]) {
         // Not `List`: AccessKit gives Windows the size of the set only for this one.
         named(ui, accesskit::Role::ListBox, name);
         set_of(ui, all.len());
-        ui.spacing_mut().item_spacing.y = 2.0;
+        ui.spacing_mut().item_spacing.y = 6.0;
         let group = ui.unique_id();
-        let id = |at: usize| group.with(all[at].head);
+        let id = |at: usize| group.with(all[at].keys);
         let mut stop = 0;
         if let Some(at) = (0..all.len()).find(|at| ui.memory(|m| m.has_focus(id(*at)))) {
+            keep_arrows(ui.ctx());
             let last = all.len() - 1;
             stop = ui.input_mut(|i| {
                 let mut count = |key| i.count_and_consume_key(Modifiers::NONE, key);
@@ -387,34 +455,31 @@ pub fn lines(ui: &mut Ui, name: &str, all: &[Line]) {
             });
         }
         let p = look::palette(ui.ctx());
-        let heads: Vec<_> = all
-            .iter()
-            .map(|l| ui.painter().layout_no_wrap(l.head.into(), FontId::proportional(LABEL), p.text))
-            .collect();
-        let column = heads.iter().map(|h| h.size().x).fold(0.0, f32::max) + 24.0;
-        for (at, (line, head)) in all.iter().zip(heads).enumerate() {
-            let room = (ui.available_width() - column).max(80.0);
-            let font = FontId::proportional(LABEL);
-            let text = ui.painter().layout(line.text.to_owned(), font.clone(), p.text, room);
-            let problem = line.problem.as_ref().map(|t| ui.painter().layout(t.clone(), font, p.error, room));
+        let room = (ui.available_width() - 8.0).max(80.0);
+        for (at, line) in all.iter().enumerate() {
+            let lay = |text: &str, size, ink| ui.painter().layout(text.to_owned(), FontId::proportional(size), ink, room);
+            let text = lay(line.text, LABEL, p.text);
+            let keys = lay(line.keys, STATE, p.text);
+            let problem = line.problem.as_ref().map(|t| lay(t, LABEL, p.error));
             let below = problem.as_ref().map_or(0.0, |t| t.size().y);
-            let (_, rect) = ui.allocate_space(vec2(ui.available_width(), text.size().y + below + 6.0));
+            let (_, rect) = ui.allocate_space(vec2(ui.available_width(), text.size().y + keys.size().y + below + 6.0));
             let sense = if at == stop { Sense::focusable_noninteractive() } else { Sense::hover() };
             let r = ui.interact(rect, id(at), sense);
             r.widget_info(|| WidgetInfo::new(WidgetType::Other));
             ui.ctx().accesskit_node_builder(r.id, |n| {
                 n.set_role(accesskit::Role::ListItem);
                 let problem = line.problem.as_ref().map(|t| format!(". {t}")).unwrap_or_default();
-                n.set_label(format!("{}: {}{problem}", line.head, line.text));
+                n.set_label(format!("{}: {}{problem}", line.keys, line.text));
                 n.set_position_in_set(at);
             });
-            let top = rect.min + vec2(4.0, 3.0);
-            let under = top + vec2(column, text.size().y);
-            ui.painter().galley(top, head, p.text);
-            ui.painter().galley(top + vec2(column, 0.0), text, p.text);
+            let first_line = Rect::from_min_size(rect.min + vec2(4.0, 3.0), text.size());
+            let second_line = Rect::from_min_size(first_line.left_bottom(), keys.size());
+            ui.painter().galley(first_line.min, text, p.text);
+            ui.painter().galley(second_line.min, keys, p.text);
             if let Some(problem) = problem {
-                ui.painter().galley(under, problem, p.error);
+                ui.painter().galley(second_line.left_bottom(), problem, p.error);
             }
+            words(&r, first_line.union(second_line));
             if at == stop {
                 first(r);
             }
@@ -425,69 +490,192 @@ pub fn lines(ui: &mut Ui, name: &str, all: &[Line]) {
 /// The side of a colour's square.
 const SWATCH: f32 = 24.0;
 
-/// A slider with its name and a box for typing the number, which counts on Enter or when the focus
-/// leaves.
-pub fn slider<N: emath::Numeric>(ui: &mut Ui, name: &str, value: &mut N, range: RangeInclusive<N>, step: f64, unit: &str) {
-    // In a narrow window the rail gets shorter, else the name behind it would be cut off.
-    let wide = |t: String| ui.painter().layout_no_wrap(t, FontId::proportional(LABEL), Color32::WHITE).size().x;
-    let number = wide(format!("{}{unit}", range.end().to_f64())) + 2.0 * ui.spacing().button_padding.x;
-    let rest = number.max(ui.spacing().interact_size.x) + wide(name.to_owned()) + 2.0 * ui.spacing().item_spacing.x;
-    let width = (ui.available_width() - rest).clamp(100.0, ui.spacing().slider_width);
-    ui.horizontal(|ui| {
-        rail_and_number(ui, name, value, range, step, unit, width);
-        beside(ui, name);
-    });
+/// How a number is set by [`slider`].
+pub struct Number<'a> {
+    /// Its name for a screen reader.
+    pub name: &'a str,
+    /// What stands over the number: the name, or a part of it.
+    pub shown: &'a str,
+    /// What Up and Down, and a screen reader's own "increase" and "decrease", add or take.
+    pub step: f64,
+    /// The same for Page Up and Page Down.
+    pub large: f64,
+    /// Stands after the number, with its space: " ms".
+    pub unit: &'a str,
 }
 
-/// A rail `width` points long and the box with the number, both called `name`.
-fn rail_and_number<N: emath::Numeric>(
-    ui: &mut Ui,
-    name: &str,
-    value: &mut N,
-    range: RangeInclusive<N>,
-    step: f64,
-    unit: &str,
-    width: f32,
-) {
-    ui.spacing_mut().slider_width = width;
-    // egui's rail has no edge, and its empty part is hardly there on the window's colour.
-    let edge = ui.painter().add(egui::Shape::Noop);
-    let rail = ui.add(egui::Slider::new(value, range.clone()).step_by(step).show_value(false));
-    let p = look::palette(ui.ctx());
-    let size = vec2(rail.rect.width(), ui.spacing().slider_rail_height);
-    let line = Stroke::new(1.5, p.line);
-    let around = Rect::from_center_size(rail.rect.center(), size);
-    ui.painter().set(edge, egui::epaint::RectShape::stroke(around, ROUND, line, StrokeKind::Outside));
-    if rail.drag_started() {
-        rail.request_focus();
+impl<'a> Number<'a> {
+    pub fn new(name: &'a str, step: f64, large: f64, unit: &'a str) -> Self {
+        Self { name, shown: name, step, large, unit }
     }
+}
+
+/// From a slider's name to its number. The focus ring around the number fits between them.
+const NAME_GAP: f32 = 5.0;
+/// Lower than other controls: the name and the number fit in the part of the view that shows them, at
+/// 14x in a docked view (ADR 0078).
+const NUMBER_HEIGHT: f32 = 32.0;
+
+/// A number to set (ADR 0078): its name, under it the box with the number, and beside that a bar for the
+/// mouse. The box is the one stop for Tab: type a number, which counts on Enter or when the focus
+/// leaves, or press Up, Down, Page Up and Page Down.
+pub fn slider<N: emath::Numeric>(ui: &mut Ui, value: &mut N, range: RangeInclusive<N>, number: &Number) {
+    let room = ui.available_width() - number_width(ui, &range, number) - ui.spacing().item_spacing.x;
+    let bar = room.clamp(100.0, ui.spacing().slider_width);
+    slider_with_bar(ui, value, range, number, bar);
+}
+
+/// As many as the step has: 0.5 gives one.
+fn decimals(number: &Number) -> usize {
+    (-number.step.log10()).ceil().max(0.0) as usize
+}
+
+/// The box is as wide as the longest number in it, so that the bar beside it stays where it is.
+fn number_width<N: emath::Numeric>(ui: &Ui, range: &RangeInclusive<N>, number: &Number) -> f32 {
+    let longest = format!("{:.*}{}", decimals(number), range.end().to_f64(), number.unit);
+    let text = ui.painter().layout_no_wrap(longest, FontId::proportional(LABEL), Color32::PLACEHOLDER);
+    (text.size().x + 2.0 * ui.spacing().button_padding.x + 4.0).ceil().max(ui.spacing().interact_size.x)
+}
+
+/// A slider with a bar that is `bar` points long.
+fn slider_with_bar<N: emath::Numeric>(ui: &mut Ui, value: &mut N, range: RangeInclusive<N>, number: &Number, bar: f32) {
     let (from, to) = (range.start().to_f64(), range.end().to_f64());
-    // As many as the step has: 0.5 gives one.
-    let decimals = (-step.log10()).ceil().max(0.0) as usize;
-    let number = ui.add(
-        egui::DragValue::new(value)
-            .range(range)
-            .speed(step)
-            .max_decimals(decimals)
-            .suffix(unit)
-            .update_while_editing(false),
-    );
-    // A saved 0.1 is 0.10000000149 in egui's hands, and a screen reader would read all of it.
-    let tidy = |v: f64| (v * 1e4).round() / 1e4;
-    let shown = format!("{:.decimals$}{unit}", value.to_f64());
-    ui.ctx().accesskit_node_builder(rail.id, |n| n.set_value(shown));
-    for r in [rail, number] {
+    let width = number_width(ui, &range, number);
+    // A saved 0.1 is 0.10000000149 in an f64. This takes that away, and nothing that was saved.
+    let tidy = |v: f64| (v * 1e6).round() / 1e6;
+    let held = |v: f64| N::from_f64(tidy(v.clamp(from, to)));
+    ui.vertical(|ui| {
+        let gap = ui.spacing().item_spacing.x;
+        ui.spacing_mut().item_spacing.y = NAME_GAP;
+        beside(ui, number.shown);
+        let over = ui.min_rect();
+        let (_, row) = ui.allocate_space(vec2(width + gap + bar, NUMBER_HEIGHT));
+        let place = Rect::from_min_size(row.min, vec2(width, NUMBER_HEIGHT));
+        let centred = egui::Layout::left_to_right(egui::Align::Center);
+        let mut ui = ui.new_child(egui::UiBuilder::new().max_rect(place).layout(centred));
+        let ui = &mut ui;
+        let id = ui.next_auto_id();
+
+        // The bar comes first, so that the box shows at once what it sets.
+        let rail = Rect::from_min_max(pos2(place.right() + gap, row.top()), row.max);
+        let handle = NUMBER_HEIGHT / 2.5;
+        let track = rail.x_range().shrink(handle);
+        // No stop for Tab, and nothing for a screen reader: the box is both.
+        let r = ui.interact(rail, id.with("bar"), Sense::DRAG);
+        if r.drag_started() {
+            ui.memory_mut(|m| m.request_focus(id));
+        }
+        if let Some(at) = r.interact_pointer_pos() {
+            // The roundest number that is under the pointer.
+            let half = (to - from) / f64::from(track.span()) / 2.0;
+            let exact = emath::remap_clamp(f64::from(at.x), f64::from(track.min)..=f64::from(track.max), from..=to);
+            let round = emath::smart_aim::best_in_range_f64(exact - half, exact + half);
+            *value = held(emath::round_to_decimals(round, decimals(number)));
+        }
+        let steps = steps(ui, id, number);
+        let mut asked = value.to_f64() + steps;
+        if steps != 0.0 {
+            *value = held(asked);
+            if (from..=to).contains(&asked) {
+                asked = value.to_f64();
+            }
+        }
+        paint_bar(ui, rail, &r, emath::lerp(track, emath::remap_clamp(value.to_f64(), from..=to, 0.0..=1.0) as f32));
+
+        ui.spacing_mut().interact_size = place.size();
+        ui.spacing_mut().button_padding.y = 0.0;
+        let as_text = |v: f64| format!("{}{}", emath::round_to_decimals(v, decimals(number)), number.unit);
+        if steps != 0.0 {
+            // What is typed next takes the place of this number, which may be longer than the last one.
+            let mut edit = egui::TextEdit::load_state(ui.ctx(), id).unwrap_or_default();
+            let end = as_text(value.to_f64()).chars().count();
+            let all = egui::text::CCursorRange::two(egui::text::CCursor::default(), egui::text::CCursor::new(end));
+            edit.cursor.set_char_range(Some(all));
+            edit.store(ui.ctx(), id);
+        }
+        let before = *value;
+        let r = ui.add(
+            // At the end of the range it is given more than that, and holds it there. A number that stays the
+            // same would leave what was typed before the step in the box, to count later.
+            egui::DragValue::new(&mut asked)
+                .range(from..=to)
+                // For a drag with the mouse only.
+                .speed(0.1_f64.powi(decimals(number) as i32))
+                .max_decimals(decimals(number))
+                .custom_formatter(|v, _| as_text(v))
+                .custom_parser(parse)
+                .update_while_editing(false),
+        );
+        // The box takes its own text when the focus leaves, which may show less than what is saved.
+        *value = if as_text(before.to_f64()) == as_text(asked) { before } else { held(asked) };
         ui.ctx().accesskit_node_builder(r.id, |n| {
-            n.set_label(name);
+            n.set_label(number.name);
             n.set_numeric_value(tidy(value.to_f64()));
             n.set_min_numeric_value(tidy(from));
             n.set_max_numeric_value(tidy(to));
+            n.set_numeric_value_step(number.step);
         });
+        words(&r, over.union(r.rect));
         first(r);
+    });
+}
+
+/// Whether `id` is a number box in which Page Up and Page Down take a step.
+pub fn takes_pages(ctx: &egui::Context, id: Id) -> bool {
+    ctx.data(|d| d.get_temp(id.with("pages"))).unwrap_or(false)
+}
+
+/// What the keys and a screen reader add to the number in the box `id`. egui's box would round it, so
+/// they are taken before it sees them.
+fn steps(ui: &Ui, id: Id, number: &Number) -> f64 {
+    ui.data_mut(|d| d.insert_temp(id.with("pages"), true));
+    let focused = ui.memory(|m| m.has_focus(id));
+    if focused {
+        keep_arrows(ui.ctx());
     }
+    let (small, large) = ui.input_mut(|i| {
+        use accesskit::Action::{Decrement, Increment};
+        let asked = |action| i.num_accesskit_action_requests(id, action) as f64;
+        let mut small = asked(Increment) - asked(Decrement);
+        i.consume_accesskit_action_requests(id, |r| matches!(r.action, Increment | Decrement));
+        if !focused {
+            return (small, 0.0);
+        }
+        let mut count = |key| i.count_and_consume_key(Modifiers::NONE, key) as f64;
+        small += count(Key::ArrowUp) - count(Key::ArrowDown);
+        (small, count(Key::PageUp) - count(Key::PageDown))
+    });
+    if ui.is_enabled() { small * number.step + large * number.large } else { 0.0 }
+}
+
+/// A slider's bar, filled up to `x`, where its handle is. The empty part is hardly there on the window's
+/// colour, so it has an edge.
+fn paint_bar(ui: &Ui, rect: Rect, r: &Response, x: f32) {
+    let p = look::palette(ui.ctx());
+    let rail = Rect::from_center_size(rect.center(), vec2(rect.width(), ui.spacing().slider_rail_height));
+    ui.painter().rect_filled(rail, ROUND, p.button);
+    ui.painter().rect_filled(rail.with_max_x(x), ROUND, p.on);
+    ui.painter().rect_stroke(rail, ROUND, Stroke::new(1.5, p.line), StrokeKind::Outside);
+    let fill = if r.hovered() || r.dragged() { p.hover } else { p.button };
+    ui.painter().circle(pos2(x, rail.center().y), rect.height() / 2.5, fill, Stroke::new(2.0, p.text));
+}
+
+/// A number as it is shown, with or without its unit, or with a comma.
+fn parse(text: &str) -> Option<f64> {
+    let number = text.trim().trim_end_matches(|c: char| c.is_alphabetic() || c == '%' || c.is_whitespace());
+    number.replace(',', ".").parse().ok().filter(|v: &f64| v.is_finite())
 }
 
 /// A box to tick.
 pub fn check(ui: &mut Ui, name: &str, value: &mut bool) -> Response {
-    first(ui.checkbox(value, name))
+    let r = ui.checkbox(value, name);
+    words(&r, without_mark(ui, r.rect));
+    first(r)
+}
+
+/// `rect` without the round button or the box at its left. The view leaves room before what it goes to,
+/// where that shows too, so more of a long name is in view.
+fn without_mark(ui: &Ui, mut rect: Rect) -> Rect {
+    rect.min.x += ui.spacing().icon_width + ui.spacing().icon_spacing;
+    rect
 }

@@ -1,11 +1,10 @@
 # Next
 
-State: awaiting-approval
-Item: Milestone 18, the toolbar spoken and checked (M10, docs/ROADMAP.md Phase 18), built and waiting for your test ("Verify" below), stacked on milestone 17 (PR #195) and 15 (PR #194), which wait for your test. 6.8, the tester's week, waits for the toolbar (Phases 15, 17 and 18). Yours and open besides: 16.2 (want, later or no for each of the 121 rows under "For 16.2" in docs/prototypes/zoomtext-features.md), and 14.6, a few days of redrawn text in the browser, which decides 14.7 to 14.10. Open bug, does not block: B-025 (minor). The defaults for sharpening (6.9) and fringe removal (6.10) are not picked yet; both are off. Signing and what waits for it (6.5a, 6.5b, 6.6, 6.7, 13.2) are on hold: do not offer them as next.
-Branch: milestone/18-toolbar-spoken
-Yolo run: 15, 17, 18
-ADR: 0077 (auto-accepted under your /flow:yolo on 2027-01-01); 15 and 17 follow 0073, 0074, 0075, 0076 (2026-12-31). Yours: the Status line of 0015 ("partly superseded by 0077")
-Last approved: milestone 16, milestone/16-zoomtext-comparison (PR #189), 2026-12-31, by your word in chat with no notes. Before it: milestone 14, milestone/14-redrawn-text (PR #188), 2026-12-31, by your /flow:approve with no notes. Before it: B-024, fix/B-024-info-box-never-sharp (PR #191), 2026-12-31, by your /flow:approve with no notes. Before it: B-023, fix/B-023-text-stays-blurry (PR #190), 2026-12-31, by your /flow:approve with no notes. Before it: 14.2a, step/14.2a-find-lines (PR #187), 2026-12-28, by your /flow:approve with no notes. Before it: 14.1, step/14.1-text-probe (PR #186), 2026-12-27, by your /flow:approve with no notes. Before it: 6.10, step/6.10-remove-fringes (PR #183), 2026-12-27, by your /flow:approve with no notes. Before it: 6.9, step/6.9-sharpen-text (PR #182), 2026-12-27, by your /flow:approve with no notes. Before it: 6.4, step/6.4-uiaccess-build (PR #180), 2026-12-27, by your /flow:approve with no notes. The signed exe has not been run: docs/STATUS.md "Needs your run", commands in PR #180. Before it: B-012, fix/B-012-dotnet-text-box-timeout (PR #178, merged), 2026-12-27, by your /flow:approve B-012 with no notes; ADR 0054 was accepted with its plan. Still yours: the Status lines of 0008 ("partly superseded by 0052") and of 0028 and 0035 ("partly superseded by 0049").
+State: ready
+Item: 6.8 (you) One week of normal use by the tester instead of ZoomText, together with 18.3, the tester's week with the toolbar. The tester build is plain `cargo build --release`, which needs no certificate. Yours and open besides: 15.10 and 19.7 (use the toolbar for a few days, at 14x); 16.2 (want, later or no for each of the 121 rows under "For 16.2" in docs/prototypes/zoomtext-features.md); 14.6, a few days of redrawn text in the browser, which decides 14.7 to 14.10. Open bug, does not block: B-025 (minor). The defaults for sharpening (6.9) and fringe removal (6.10) are not picked yet; both are off. Signing and what waits for it (6.5a, 6.5b, 6.6, 6.7, 13.2) are on hold: do not offer them as next.
+Branch: none
+ADR: yours to change or ask for: the Status lines of 0012, 0074 and 0076 ("partly superseded by 0078") and of 0015 ("partly superseded by 0077").
+Last approved: milestone 19, milestone/19-high-zoom (PR #197), and with it milestones 15, 17 and 18 (PR #194, #195, #196), 2027-01-01, by your word in chat with no notes, recorded in one commit on milestone/19-high-zoom. Before it: milestone 16, milestone/16-zoomtext-comparison (PR #189), 2026-12-31, by your word in chat with no notes. Before it: milestone 14, milestone/14-redrawn-text (PR #188), 2026-12-31, by your /flow:approve with no notes. Before it: B-024, fix/B-024-info-box-never-sharp (PR #191), 2026-12-31, by your /flow:approve with no notes. Before it: B-023, fix/B-023-text-stays-blurry (PR #190), 2026-12-31, by your /flow:approve with no notes. Before it: 14.2a, step/14.2a-find-lines (PR #187), 2026-12-28, by your /flow:approve with no notes. Before it: 14.1, step/14.1-text-probe (PR #186), 2026-12-27, by your /flow:approve with no notes. Before it: 6.10, step/6.10-remove-fringes (PR #183), 2026-12-27, by your /flow:approve with no notes. Before it: 6.9, step/6.9-sharpen-text (PR #182), 2026-12-27, by your /flow:approve with no notes. Before it: 6.4, step/6.4-uiaccess-build (PR #180), 2026-12-27, by your /flow:approve with no notes. The signed exe has not been run: docs/STATUS.md "Needs your run", commands in PR #180. Before it: B-012, fix/B-012-dotnet-text-box-timeout (PR #178, merged), 2026-12-27, by your /flow:approve B-012 with no notes; ADR 0054 was accepted with its plan. Still yours: the Status lines of 0008 ("partly superseded by 0052") and of 0028 and 0035 ("partly superseded by 0049").
 Stacking: off (your decision, 2026-12-25). It was on from 2026-12-24 on integration/13-speech.
 Integration branch: none
 
@@ -20,6 +19,16 @@ Started fresh on 2026-12-25 (your decision): the unapproved work on B-019, B-018
 Probe run of 2026-12-25 (plan approved in chat; run by Claude at your request with `scripts/verify`, self-test all PASS, 0 `timed out` lines; settings.json restored with the same hash). Numbers and table in docs/prototypes/caret-sources.md "The unit at the end of a web text box". Brave and Edge alike, End and Right at the end of a text input, a textarea and `abc` before a filled or empty password field, 16 of 16 keys: `fit unit-doc 1 1 1 1  caret-doc 1 1  unit-at-doc-end 1 0`. ADR 0047 needs `unit-at-doc-end 0 0`, so the fix was not written. Notepad: `unit-doc 0 1 1 0`, `unit-at-doc-end 0 0`, "blank" as before.
 
 B-019 was built on 2026-12-25 from ADR 0048 and approved the same day (docs/BUGS.md "Fixed", docs/STATUS.md "Works"). The Status lines of 0038 ("partly superseded by 0047 and 0048") and 0047 ("superseded in part by 0048") are still yours to change or ask for.
+
+## Milestone 19
+
+- 19.1: done with the plan, ADR 0078
+- 19.2: built, step/19.2-view-to-words (a settings arrow shows its button's name too: on the milestone branch)
+- 19.3: built, step/19.3-sliders
+- 19.4: built, the colours in step/19.3-sliders, "Space chooses" in step/19.5-voices-menu-choices
+- 19.5: built, step/19.5-voices-menu-choices
+- 19.6: built, step/19.5-voices-menu-choices
+- 19.7 (you): use it at 14x.
 
 ## Milestone 18
 
@@ -49,69 +58,7 @@ B-019 was built on 2026-12-25 from ADR 0048 and approved the same day (docs/BUGS
 
 ## Verify
 
-Milestone 18, on milestone/18-toolbar-spoken, `cargo run --release`. It holds 15 and 17 too; their lists are below. Nothing of it was run on your desktop, and nobody has heard it yet.
-
-1. **Speech on, by keyboard**: Tab through both tabs and open each settings area. You hear the area, the control and its state, and after a press only what changed. Hold an arrow key on Volume: the voice does not stutter, and says the number when you let go.
-2. **Zoom**: type 99 and press Enter: you hear 20x. Esc while typing: the old number.
-3. **Hotkeys while the toolbar is in front**: Ctrl+Alt+Shift+K, M and U, once with the Typing echo settings open. Each is said once and not cut off. Then Ctrl+Alt+Shift+F says where you are with the new state, and +T says Clearview.
-4. **Coming and going**: minimise, Ctrl+Alt+Shift+C, click another program and come back. Each time you hear Clearview and the control, and in the other program its own control again.
-5. **Ctrl on its own** stops it. Test voice and Stop with the mouse: the test is heard whole, and Stop is silent.
-6. **Start**: "Clearview on." is heard whole, then the toolbar.
-7. **Speech switched off**: nothing is said, and the magnifier and toolbar behave as before.
-8. **Narrator**: the checklist in the PR, with our speech off.
-9. Close it with speech on, while it talks: it ends at once and the system cursor is back.
-10. 18.3: the tester's week. M10 is done when that passes.
-
-Known and left as it is:
-
-- A press in the moment "Clearview on." is still spoken can lead to "On" without the name of the button.
-- Minus at 1x says nothing, and neither does Enter in a number box other than Zoom when the number stays as typed.
-- At a slow key repeat a held arrow key says each number, cut off by the next one.
-- A number typed on the toolbar is said as it grows, whatever Typing echo is set to.
-- The mouse resting on the toolbar says nothing, and Ctrl+Alt+Shift+W there says there is nothing to read.
-
-## Verify of milestone 17 (PR #195)
-
-Milestone 17, on milestone/17-reader-tab, `cargo run --release`. Test milestone 15 first (the list after this one). Nothing of this was run on your desktop, and no speech was played.
-
-1. **Speech by keyboard**: Ctrl+Tab to Reader, open the settings of Speech. Choose another voice with the arrow keys, change the rate, press Test voice and Stop. Restart: the voice and rate are kept.
-2. **Echoes**: switch Typing echo, Mouse echo and Caret off and on again and try each in Notepad: the mode you had comes back. Ctrl+Alt+Shift+K and M: the buttons show the new mode at once.
-3. **Reading**: read a page with Ctrl+Alt+Shift+R after changing the step, the highlight and its colour, and with the Reading button off and on.
-4. **A number you typed** in Hover delay counts when you click a tab or press Ctrl+Tab straight away.
-5. **Hotkeys** (Menu): go through the list with the arrow keys, once at 10x. Start Clearview a second time with the first still open: the keys that do not work are marked.
-6. **Every old setting**: tick off the list in the PR.
-7. **Speech switched off**: only Speech can be used on the Reader tab, nothing is said, and the magnifier behaves as before. Restart: still off.
-8. Close it with each tab open: the system cursor is back.
-
-Known and left as it is:
-
-- The arrow keys move Hover delay by 1 ms, as in the old panel. Typing a number is quicker.
-- On this branch alone the toolbar does not speak itself; that comes with 18.1.
-
-## Verify of milestone 15 (PR #194)
-
-Milestone 15, on milestone/15-toolbar, `cargo run --release`. Nothing of it was run on your desktop: the toolbar was only run without a window by its tests, and no screen reader and no speech were tried.
-
-1. **Zoom**: type a number and press Enter, then Up and Down, then − and + with the mouse. 1x, and 1x again: back to the last zoom. Esc while typing drops only the number.
-2. **Keyboard only**: put the mouse aside. Tab through everything; you always see where the focus is. In a group of choices the arrow keys choose, and Tab goes on to the next control. Ctrl+Alt+Shift+S while the focus is on Volume: Tab still works.
-3. **Hold Enter on Magnifier**: it switches once and does not flash.
-4. **Esc and the return hotkey**: Esc closes the settings, then minimises. Click another program and press Ctrl+Alt+Shift+C: the toolbar is back and Tab moves in it without a click. Again with the toolbar open behind another program (it does not move or change size), again at 10x, and once with speech switched off. With a menu open in the other program Windows may refuse; afterwards it works again.
-5. **At 10x, full screen**: reach every button with the keyboard. The view follows, and goes back to where you were when you leave the toolbar.
-6. **Window**: a click docks at the last edge and a click goes back. In its settings all four edges, and the panel size by arrows and by typing. Dock left, go to full screen, restart, click: left again.
-7. **Colour, Pointer, Focus**: Colour twice, then choose Greyscale and click twice. Pointer: size, a named colour, a colour by its sliders, circle and back. Focus on: the view follows Tab in another program.
-8. **Size and contrast** (Menu, "Toolbar size and contrast"): the three sizes by keyboard. The window grows and shrinks, stays on the screen and keeps the focus. Read every label at 1x from your normal distance. Restart at Largest with high contrast on. Automatic with a Windows contrast theme, switched on while the toolbar is minimised.
-9. **All settings**: every setting of the old panel is there and works, and your saved settings are kept.
-10. Drag the window narrower: the buttons wrap and the window ends at the right height.
-11. Close it in every way (the cross, Menu then Exit, Ctrl+C): the system cursor is back.
-12. Use it for a few days (15.10). M8 is done when that passes.
-
-Known and left as it is:
-
-- At Largest on a 1920 wide screen Focus goes to a second row, and long settings (Pointer, All settings) scroll. Menu and the tabs stay in place.
-- 1x goes back to the zoom that the 1x button left, not to one you passed with the hotkeys on the way down.
-- Choosing a colour filter or an edge with the arrow keys passes the ones between.
-- All settings repeats what the buttons have until 17.4.
-- On this branch alone the toolbar does not speak itself; that comes with 18.1.
+Nothing waits for approval. What was not run of milestones 15, 17, 18 and 19 is in docs/STATUS.md "Needs your run".
 
 ## Toolbar plan (2026-12-31)
 

@@ -38,7 +38,7 @@ Speech is **on** the first time you start clear-view. It says: "Clearview speech
 
 ## Toolbar
 
-Tab and Shift+Tab move between the controls. Space or Enter presses one. In a group of choices the arrow keys choose. Ctrl+Tab goes to the other tab. Esc closes what is open, and then minimises the window. Ctrl + Alt + Shift + C brings it back.
+Tab and Shift+Tab move between the controls. Space or Enter presses one. In a group of choices the arrow keys choose, except for the colour filter and the window's place: there they only move, and Space chooses. A number goes up and down with the Up and Down keys, in bigger steps with Page Up and Page Down, or you type it. Ctrl+Tab goes to the other tab. Esc closes what is open, and then minimises the window. Ctrl + Alt + Shift + C brings it back.
 
 Every button switches one thing with a click. Some have an arrow beside them, which opens their settings.
 
@@ -48,7 +48,7 @@ Tab **Magnifier**:
 - **Zoom**: type a number, use Up and Down, or press − and +. **1x** goes to normal size, and back to your last zoom when you press it again.
 - **Window**: full screen, or a magnified panel on one edge of the screen. Settings: which edge, how big the panel is, and whether it moves to the monitor being magnified.
 - **Colour**: no filter, or your last one. Settings: inverted, greyscale, greyscale inverted.
-- **Pointer**: the real pointer shape or a circle. Settings: size, outline and colours.
+- **Pointer**: the real pointer shape or a circle. Settings: size, outline and colours. Custom colour lets you set any colour by its red, green and blue.
 - **Focus**: when it is on, the view goes to the control you move to with the keyboard.
 
 Tab **Reader**:
@@ -62,7 +62,7 @@ Tab **Reader**:
 **Menu**:
 
 - **Picture and text**:
-  - **Interpolation**: how the zoomed picture is smoothed. Bicubic is the default; try Sharp for crisper edges, or Smooth edges for rounded diagonals. With Smooth edges, the Edge threshold slider sets how alike two colours must be to count as one shape.
+  - **Interpolation**: how the zoomed picture is smoothed. Bicubic is the default; try Sharp for crisper edges, or Smooth edges for rounded diagonals. With Smooth edges, the Edge threshold sets how alike two colours must be to count as one shape.
   - **Sharpen text edges**: crisper letters at high zoom, with Bilinear or Bicubic. **Strength** sets how much; turn it down if thin strokes look broken. If letters look coloured with it on, switch on **Remove colour fringes from text** as well.
   - **Remove colour fringes from text**: takes the purple, blue and orange edges off letters. It works with every Interpolation choice. Small coloured details, such as icons, can look a little duller.
   - **Redraw text from its font**: from 2x zoom, text in Brave, Chrome and Edge is drawn again at the zoomed size, so it stays sharp.

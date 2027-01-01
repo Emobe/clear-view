@@ -104,16 +104,52 @@ fn a_settings_area_says_its_name_and_its_groups() {
     t.said();
     t.h.get_by_label("Speech settings, closed").focus();
     t.said();
-    assert_eq!(t.press(Key::Enter), ["Speech settings, Voice, Hazel (OneCore), radio button, checked, 1 of 2"]);
-    assert_eq!(t.press(Key::ArrowRight), ["George (OneCore), radio button, checked, 2 of 2"]);
-    assert_eq!(t.press(Key::Tab), ["Volume, slider, 80"]);
-    assert_eq!(t.press(Key::ArrowRight), ["81"]);
-    assert_eq!(t.press(Key::Tab), ["Volume, edit, 81"]);
+    assert_eq!(t.press(Key::Enter), ["Speech settings, Voice, Hazel, radio button, checked, 1 of 2"]);
+    assert_eq!(t.press(Key::ArrowRight), ["George, radio button, checked, 2 of 2"]);
+    assert_eq!(t.press(Key::Tab), ["Volume, edit, 80"]);
+    assert_eq!(t.press(Key::ArrowUp), ["85"], "only the new number");
+    assert_eq!(t.press(Key::PageDown), ["65"]);
     t.h.event(egui::Event::Text("7".into()));
     assert_eq!(t.said(), ["7"], "as it is typed");
     let esc = t.press(Key::Escape);
-    assert_eq!(esc, ["81"], "dropped");
+    assert_eq!(esc, ["65"], "dropped");
     assert_eq!(t.press(Key::Escape), ["Speech settings, closed, button"]);
+    // A number that has a unit is said with it, like the zoom.
+    click(&mut t.h, "Mouse echo settings, closed");
+    t.said();
+    t.h.get_by_role_and_label(Role::SpinButton, "Hover delay").focus();
+    assert_eq!(t.said(), ["Mouse echo settings, Hover delay, edit, 300 ms"]);
+    assert_eq!(t.press(Key::ArrowUp), ["350 ms"]);
+}
+
+#[test]
+fn more_voices_says_the_first_new_one() {
+    let mut t = spoken();
+    t.h.state_mut().speech = super::reader::sixteen();
+    click(&mut t.h, "Reader");
+    t.h.get_by_label("Speech settings, closed").focus();
+    t.said();
+    assert_eq!(t.press(Key::Enter), ["Speech settings, Voice, George, radio button, checked, 1 of 10"]);
+    assert_eq!(t.press(Key::Tab), ["More voices, 6, button"]);
+    assert_eq!(t.press(Key::Enter), ["More voices, Ayumi, Japanese, radio button, not checked, 1 of 6"]);
+    assert_eq!(t.press(Key::ArrowRight), ["Haruka, Japanese, radio button, checked, 2 of 6"]);
+}
+
+/// ADR 0078: the arrows only move there, which is heard, and choosing says only what changed.
+#[test]
+fn where_space_chooses_moving_says_that_it_is_not_chosen() {
+    let mut t = spoken();
+    t.h.get_by_label("Colour settings, closed").focus();
+    t.said();
+    assert_eq!(t.press(Key::Enter), ["Colour settings, Colour filter, None, radio button, checked, 1 of 4"]);
+    assert_eq!(t.press(Key::ArrowRight), ["Inverted, radio button, not checked, 2 of 4"]);
+    assert_eq!(t.press(Key::ArrowRight), ["Greyscale, radio button, not checked, 3 of 4"]);
+    assert_eq!(t.press(Key::Space), ["checked"]);
+    assert!(t.press(Key::Space).is_empty(), "nothing changed");
+    assert_eq!(t.press(Key::ArrowLeft), ["Inverted, radio button, not checked, 2 of 4"]);
+    t.press(Key::Tab);
+    t.h.key_press_modifiers(Modifiers::SHIFT, Key::Tab);
+    assert_eq!(t.said(), ["Colour settings, Colour filter, Greyscale, radio button, checked, 3 of 4"]);
 }
 
 #[test]
@@ -125,8 +161,9 @@ fn every_kind_of_control_is_said() {
     t.press(Key::Tab);
     assert_eq!(t.press(Key::Tab), ["Hotkeys, button"]);
     assert_eq!(t.press(Key::Enter), ["Hotkeys, Ctrl+Alt+Shift+Z: Magnifier on and off, 1 of 15"]);
-    click(&mut t.h, "Menu, open");
-    click(&mut t.h, "Menu, closed");
+    t.h.get_by_label("Menu, open").focus();
+    assert_eq!(t.said(), ["Menu, open, button"]);
+    assert_eq!(t.press(Key::Enter), ["Menu, Hotkeys, button"], "back to where it was opened");
     click(&mut t.h, "Picture and text");
     t.said();
     t.h.get_by_label("Remove colour fringes from text").focus();
@@ -178,7 +215,7 @@ fn what_a_hotkey_changes_is_not_said_here_and_is_remembered() {
 
     // Mouse echo off greys the delay, and the focus goes back to the arrow.
     click(&mut t.h, "Mouse echo settings, closed");
-    t.h.get_by_role_and_label(Role::Slider, "Hover delay").focus();
+    t.h.get_by_role_and_label(Role::SpinButton, "Hover delay").focus();
     t.said();
     while t.h.state().s.tts_mouse_echo != cv_core::MouseEchoMode::Off {
         hotkey(&mut t, Action::CycleMouseEcho);

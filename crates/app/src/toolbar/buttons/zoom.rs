@@ -63,17 +63,23 @@ fn number(ui: &mut Ui, frame: &mut Frame) {
 
         // Up and Down take the hotkeys' steps, so they are taken before the box sees them.
         let id = ui.next_auto_id();
+        let mut asked = None;
         if ui.memory(|m| m.has_focus(id)) {
             let (up, down) = ui.input_mut(|i| {
                 (i.count_and_consume_key(Modifiers::NONE, Key::ArrowUp), i.count_and_consume_key(Modifiers::NONE, Key::ArrowDown))
             });
+            let before = frame.s.zoom;
             (0..up).for_each(|_| frame.s.step_zoom(1));
             (0..down).for_each(|_| frame.s.step_zoom(-1));
+            // At the end of the range the box is given more than that, and holds it there. A zoom that stays
+            // the same would leave what was typed before the step in the box, to count later.
+            asked = (up != down && frame.s.zoom == before).then_some(if up > down { ZOOM_MAX + 1.0 } else { ZOOM_MIN - 1.0 });
         }
+        let mut zoom = asked.unwrap_or(frame.s.zoom);
         // What a screen reader's own "increase" adds.
         let step = if frame.s.zoom < ZOOM_COARSE_FROM { ZOOM_STEP_FINE } else { ZOOM_STEP_COARSE };
         let r = ui.add(
-            DragValue::new(&mut frame.s.zoom)
+            DragValue::new(&mut zoom)
                 .range(ZOOM_MIN..=ZOOM_MAX)
                 .speed(step)
                 .max_decimals(1)
@@ -84,7 +90,7 @@ fn number(ui: &mut Ui, frame: &mut Frame) {
         );
         ui.ctx().accesskit_node_builder(r.id, |n| n.set_label("Zoom"));
         if r.changed() {
-            frame.s.zoom = (frame.s.zoom * 10.0).round() / 10.0;
+            frame.s.zoom = (zoom * 10.0).round() / 10.0;
         }
     });
 }

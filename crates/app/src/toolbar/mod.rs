@@ -19,6 +19,7 @@ mod tests;
 mod widgets;
 
 use cv_core::toolbar::{Button, Tab};
+use cv_core::voice::VoiceList;
 use cv_core::{AppState, SpeechStatus};
 use egui::{Id, Key, Modifiers, Ui, accesskit};
 
@@ -78,6 +79,9 @@ struct Frame<'a> {
     #[cfg_attr(not(feature = "tts"), allow(dead_code))]
     around: &'a Around<'a>,
     asked: Vec<Request>,
+    /// Which voices the speech settings show first.
+    #[cfg_attr(not(feature = "tts"), allow(dead_code))]
+    voice_list: VoiceList,
 }
 
 /// What stays between two frames.
@@ -106,6 +110,8 @@ pub struct Toolbar {
     next: Option<(Tab, Option<Area>)>,
     /// How many voices there were in the last frame.
     voices: usize,
+    /// Kept while one area is open, and "More voices" with it.
+    voice_list: VoiceList,
 }
 
 impl Default for Toolbar {
@@ -124,6 +130,7 @@ impl Default for Toolbar {
             refocus: false,
             next: None,
             voices: 0,
+            voice_list: VoiceList::default(),
         }
     }
 }
@@ -140,7 +147,7 @@ impl Toolbar {
         let esc = ctx.input(|i| i.key_pressed(Key::Escape));
         self.tab_keys(&ctx);
 
-        let mut frame = Frame { s, around, asked: Vec::new() };
+        let mut frame = Frame { s, around, asked: Vec::new(), voice_list: std::mem::take(&mut self.voice_list) };
         // A hotkey may switch off what an open area belongs to, and then its arrow is greyed too.
         self.open = self.open.filter(|area| !matches!(area, Area::Settings(b) if !buttons::usable(*b, frame.s)));
         self.top_row(ui);
@@ -152,6 +159,7 @@ impl Toolbar {
                 ui.colored_label(look::palette(&ctx).error, format!("Hotkey {line}"));
             }
             // Also with the speech settings closed: the Speech button says On, and nothing is heard.
+            #[cfg(feature = "tts")]
             if let Some(why) = areas::speech::failure(&frame).filter(|_| self.tab == Tab::Reader) {
                 ui.colored_label(look::palette(&ctx).error, why);
             }
@@ -183,6 +191,7 @@ impl Toolbar {
         }
         let clip = if self.in_top_row() { ui.clip_rect() } else { rest.inner_rect };
         look::focus_ring(ui, clip);
+        self.voice_list = frame.voice_list;
         frame.asked
     }
 
@@ -233,9 +242,9 @@ impl Toolbar {
         }
     }
 
-    /// The control with the keyboard focus and where it was drawn.
+    /// The control with the keyboard focus, and where the part of it was drawn that has to be seen.
     pub fn focused(&self, ctx: &egui::Context) -> Option<(Id, egui::Rect)> {
-        ctx.read_response(self.focus).map(|r| (self.focus, r.rect))
+        ctx.read_response(self.focus).map(|r| (self.focus, widgets::part_to_see(&r)))
     }
 
     /// In a window that got another size, or shows everything at another one, what has the focus may be
@@ -251,7 +260,9 @@ impl Toolbar {
         if !self.in_top_row()
             && let Some(r) = ui.ctx().read_response(self.focus)
         {
-            ui.scroll_to_rect(r.rect.expand(look::GAP), None);
+            // The name of a slider stands over the box with the number, which has the focus.
+            let part = r.rect.union(widgets::part_to_see(&r));
+            ui.scroll_to_rect(part.expand(look::GAP), None);
         }
     }
 
@@ -263,7 +274,8 @@ impl Toolbar {
             let name = if open { "Menu, open" } else { "Menu, closed" };
             let menu = widgets::icon_button(ui, MENU, look::MENU, Some(icons::Icon::Menu), "Menu", name, open);
             if menu.clicked() {
-                self.turn(Area::Menu, open, &menu);
+                // From one of its pages back to its entries, and only from those to closed (ADR 0078).
+                self.turn(Area::Menu, self.open == Some(Area::Menu), &menu);
             }
             ui.add_space(look::GAP);
             ui.horizontal(|ui| {
@@ -295,6 +307,7 @@ impl Toolbar {
             // Else egui moves the focus with the arrows as well.
             let filter = egui::EventFilter { horizontal_arrows: true, ..Default::default() };
             ctx.memory_mut(|m| m.set_focus_lock_filter(self.focus, filter));
+            widgets::keep_arrows(ctx);
         }
         let steps = ctx.input_mut(|i| {
             let mut count = |modifiers, key| i.count_and_consume_key(modifiers, key) as isize;
@@ -326,12 +339,19 @@ impl Toolbar {
 
     fn area(&mut self, ui: &mut Ui, frame: &mut Frame) {
         if self.next.is_none() && std::mem::take(&mut self.enter) {
-            widgets::focus_the_first(ui.ctx());
+            // Back from a page of the Menu: the entry of the page that is still on show here.
+            let left = self.shown.filter(|_| self.open == Some(Area::Menu)).and_then(areas::menu::entry);
+            match left {
+                Some(entry) => ui.memory_mut(|m| m.request_focus(entry)),
+                None => widgets::focus_the_first(ui.ctx()),
+            }
         }
         let opened = std::mem::replace(&mut self.shown, self.open) != self.open;
         if opened {
             // Something with the focus may be gone, which shows in the next frame.
             ui.ctx().request_repaint();
+            frame.voice_list = VoiceList::default();
+            widgets::forget_custom(ui.ctx());
         }
         if opened && self.open == Some(Area::Settings(Button::Speech)) {
             // Read when it is opened, not polled.
@@ -359,12 +379,16 @@ impl Toolbar {
 
     /// Notes whether a number box holds something typed that does not count yet.
     fn typing(&mut self, ctx: &egui::Context) {
+        // The zoom has no large step.
+        let pages = widgets::takes_pages(ctx, self.focus);
         let (typed, taken) = ctx.input(|i| {
             let typed = i.events.iter().any(|e| {
                 use egui::Event::{Cut, Key as Pressed, Paste, Text};
                 matches!(e, Text(_) | Paste(_) | Cut | Pressed { key: Key::Backspace | Key::Delete, pressed: true, .. })
             });
-            (typed, i.key_pressed(Key::Enter))
+            // A step in the box takes the place of what was typed there.
+            let taken = [Key::Enter, Key::ArrowUp, Key::ArrowDown].iter().any(|key| i.key_pressed(*key));
+            (typed, taken || pages && (i.key_pressed(Key::PageUp) || i.key_pressed(Key::PageDown)))
         });
         self.typed = !taken && (self.typed || typed && ctx.text_edit_focused());
     }
