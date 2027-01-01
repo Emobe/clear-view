@@ -2,6 +2,8 @@
 
 pub mod all_settings;
 mod colour;
+#[cfg(feature = "tts")]
+mod echo;
 pub mod menu;
 mod pointer;
 pub mod size_contrast;
@@ -22,6 +24,10 @@ pub fn settings(ui: &mut Ui, _bar: &mut Toolbar, button: Button, frame: &mut Fra
         Button::Pointer => pointer::show(ui, frame),
         #[cfg(feature = "tts")]
         Button::Speech => speech::show(ui, frame),
+        #[cfg(feature = "tts")]
+        Button::TypingEcho => echo::typing(ui, frame),
+        #[cfg(feature = "tts")]
+        Button::MouseEcho => echo::mouse(ui, frame),
         // Phase 17 adds the Reader tab's, and the buttons to `buttons::BUILT`.
         _ => debug_assert!(false, "{button:?} has no settings yet"),
     }

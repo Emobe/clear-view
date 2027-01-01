@@ -77,33 +77,22 @@ fn picture(ui: &mut Ui, frame: &mut Frame) {
 
 #[cfg(feature = "tts")]
 fn speech(ui: &mut Ui, frame: &mut Frame) {
-    use cv_core::{
-        HIGHLIGHT_THICKNESS_MAX, HIGHLIGHT_THICKNESS_MIN, HighlightStyle, MOUSE_ECHO_DELAY_MAX, MOUSE_ECHO_DELAY_MIN,
-        MouseEchoMode, ReadUnit, TypingEchoMode,
-    };
+    use cv_core::{HIGHLIGHT_THICKNESS_MAX, HIGHLIGHT_THICKNESS_MIN, HighlightStyle, ReadUnit};
 
     widgets::check(ui, "Speech on", &mut frame.s.tts_enabled);
     super::speech::show(ui, frame);
     ui.add_enabled_ui(frame.s.tts_enabled, |ui| {
+        super::echo::typing(ui, frame);
         let s = &mut *frame.s;
-        // ADR 0020.
-        widgets::choices(ui, "Typing echo", &mut s.tts_typing_echo, &TypingEchoMode::ALL.map(|m| (m, m.label())));
-        ui.label("Ctrl+Alt+Shift+K goes through them.");
         // ADR 0021.
         widgets::check(ui, "Speak caret moves", &mut s.tts_caret_echo);
         ui.label(
             "Arrows, Home, End, Page Up and Page Down say the character, word or line at the caret in a \
              text box. Not in windows run as administrator.",
         );
-        // ADR 0022.
-        widgets::choices(ui, "Mouse echo", &mut s.tts_mouse_echo, &MouseEchoMode::ALL.map(|m| (m, m.label())));
-        ui.label("Says the word, line or item under the pointer when it rests. Ctrl+Alt+Shift+M goes through them.");
-        ui.add_enabled_ui(s.tts_mouse_echo != MouseEchoMode::Off, |ui| {
-            let delays = MOUSE_ECHO_DELAY_MIN..=MOUSE_ECHO_DELAY_MAX;
-            widgets::slider(ui, "Hover delay", &mut s.tts_mouse_echo_delay_ms, delays, 1.0, " ms");
-        });
-        ui.label("The hover delay is how long the pointer rests before mouse echo speaks.");
+        super::echo::mouse(ui, frame);
 
+        let s = &mut *frame.s;
         // ADR 0029.
         widgets::choices(ui, "Reading step", &mut s.tts_read_unit, &ReadUnit::ALL.map(|u| (u, u.label())));
         ui.label("What Ctrl+Alt+Shift+Right and Left move by in a document. Ctrl+Alt+Shift+U goes through them.");

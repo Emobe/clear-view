@@ -20,6 +20,9 @@ const BUILT: &[Button] = &[
     Button::Pointer,
     Button::Focus,
     Button::Speech,
+    Button::TypingEcho,
+    Button::MouseEcho,
+    Button::Caret,
 ];
 
 /// The control that has the focus at the start.
