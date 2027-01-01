@@ -15,13 +15,13 @@ pub fn show(ui: &mut Ui, bar: &mut Toolbar, frame: &mut Frame) {
                 let size = vec2(if text == LOOK { 260.0 } else { 180.0 }, look::STEP.y);
                 widgets::first(widgets::icon_button(ui, &format!("menu {text}"), size, icon, text, text, false))
             };
-            let all = entry(None, "All settings");
-            if all.clicked() {
-                bar.turn(Area::AllSettings, false, &all);
-            }
-            let size_contrast = entry(None, LOOK);
-            if size_contrast.clicked() {
-                bar.turn(Area::SizeContrast, false, &size_contrast);
+            for (text, area) in
+                [("Picture and text", Area::Picture), (LOOK, Area::SizeContrast), ("Hotkeys", Area::Hotkeys)]
+            {
+                let r = entry(None, text);
+                if r.clicked() {
+                    bar.turn(area, false, &r);
+                }
             }
             let minimise = entry(Some(Icon::Minimise), "Minimise");
             if minimise.clicked() {
