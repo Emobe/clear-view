@@ -35,8 +35,8 @@ Option 1.
 
 - It came to the front, by any way: title, groups, control.
 - The focus went to another control, by keyboard, mouse or screen reader: groups it entered, control.
-- The control with the focus changed: only what changed ("On", "3x", "checked"). Only when a key or the mouse did it. What a hotkey changed is not said here, also when it chose another one in the group that has the focus. The echo and reading step hotkeys say themselves what they did, and that must not be cut off. The magnifier and zoom hotkeys are as silent here as in every other program.
-- Once it has stood for 60 ms: opening a settings area changes the arrow's name first and moves the focus after, and a held arrow key would start the voice 30 times a second. While a key is held the number is said when it rests.
+- The control with the focus changed: only what changed ("On", "3x", "checked"). Only when a key or the mouse did it. What a hotkey changed is not said here, also when it moved the focus: to another choice in the group, or off a control it greyed. The echo and reading step hotkeys say themselves what they did, and that must not be cut off. The magnifier and zoom hotkeys are as silent here as in every other program.
+- Once it has stood for 60 ms: opening a settings area changes the arrow's name first and moves the focus after, and a held arrow key would start the voice 30 times a second. While a key repeats faster than that, the number is said when it rests; at a slower repeat each one is said and cut off by the next.
 - Not when the toolbar itself asked speech for something (Test voice, Stop): the name of the button would cut off the test, or break the silence.
 
 What is not said for a hotkey or a request is still published, with `quiet`.

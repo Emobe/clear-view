@@ -59,6 +59,8 @@ struct Say {
     /// What is not said yet, and since when it has been so.
     pending: Option<(Heard, Duration)>,
     touched: Option<Duration>,
+    /// When one of our hotkeys was last held, and nothing touched since.
+    hotkey: Option<Duration>,
 }
 
 impl Say {
@@ -69,9 +71,9 @@ impl Say {
             return Next::Nothing;
         }
         if seen.hotkey {
-            self.touched = None;
+            (self.touched, self.hotkey) = (None, Some(now));
         } else if seen.touched {
-            self.touched = Some(now);
+            (self.touched, self.hotkey) = (Some(now), None);
         }
         if seen.called {
             self.said = None;
@@ -97,17 +99,17 @@ impl Say {
         }
         self.pending = None;
         let before = self.said.replace(heard.clone());
-        let recent = self.touched.is_some_and(|t| now.saturating_sub(t) <= TOUCHED);
+        let lately = |t: Option<Duration>| t.is_some_and(|t| now.saturating_sub(t) <= TOUCHED);
         match before {
             Some(before) if before.id == heard.id => {
-                let quiet = seen.asked || !recent;
+                let quiet = seen.asked || !lately(self.touched);
                 Next::Say { quiet, arrived: false, entered: Vec::new(), control: heard.control, before: Some(before.control) }
             }
             before => {
                 // By name too: another area is drawn in the place of the last one and gets its id.
-                // A hotkey that chooses another one in a group takes the focus there with it.
-                let same = before.as_ref().is_some_and(|b| !b.groups.is_empty() && b.groups == heard.groups);
-                let quiet = seen.asked || (same && !recent);
+                // A hotkey that chooses another one in a group takes the focus there with it, and one
+                // that greys the control with the focus sends it back to the arrow.
+                let quiet = seen.asked || (before.is_some() && lately(self.hotkey));
                 let was_in = |group: &(accesskit::NodeId, String)| before.as_ref().is_some_and(|b| b.groups.contains(group));
                 let entered = heard.groups.into_iter().filter(|group| !was_in(group)).map(|(_, name)| name).collect();
                 Next::Say { quiet, arrived: before.is_none(), entered, control: heard.control, before: None }
@@ -326,9 +328,13 @@ mod tests {
     fn a_hotkey_that_chooses_another_one_in_a_group_is_not_said_here() {
         let (mut s, t) = (Say::default(), T);
         twice(&mut s, t, front(on(1, &["a"], "")));
-        assert!(matches!(twice(&mut s, t, front(on(2, &["a"], ""))), Next::Say { quiet: true, .. }));
+        let hotkey = Seen { hotkey: true, ..front(on(2, &["a"], "")) };
+        assert!(matches!(twice(&mut s, t, hotkey.clone()), Next::Say { quiet: true, .. }));
         let arrow = Seen { touched: true, ..front(on(1, &["a"], "")) };
         assert!(matches!(twice(&mut s, t, arrow), Next::Say { quiet: false, .. }));
+        // The one that brings the toolbar back.
+        let back = Seen { called: true, ..hotkey };
+        assert!(matches!(twice(&mut s, t, back), Next::Say { quiet: false, arrived: true, .. }));
     }
 
     #[test]

@@ -175,6 +175,16 @@ fn what_a_hotkey_changes_is_not_said_here_and_is_remembered() {
     assert_eq!((t.h.state().s.tts_typing_echo, focused(&t.h)), (TypingEchoMode::Words, "Words".into()));
     hotkey(&mut t, Action::CycleTypingEcho);
     assert_eq!(t.again(), ["Characters and words, radio button, checked, 4 of 4"]);
+
+    // Mouse echo off greys the delay, and the focus goes back to the arrow.
+    click(&mut t.h, "Mouse echo settings, closed");
+    t.h.get_by_role_and_label(Role::Slider, "Hover delay").focus();
+    t.said();
+    while t.h.state().s.tts_mouse_echo != cv_core::MouseEchoMode::Off {
+        hotkey(&mut t, Action::CycleMouseEcho);
+        assert!(t.said().is_empty());
+    }
+    assert_eq!(focused(&t.h), "Mouse echo settings, open");
 }
 
 #[test]
