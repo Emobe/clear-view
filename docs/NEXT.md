@@ -1,10 +1,10 @@
 # Next
 
-State: awaiting-approval
-Item: Milestone 15, the toolbar and the Magnifier tab (M8, docs/ROADMAP.md Phase 15), built and waiting for your test ("Verify" below). 6.8, the tester's week, waits for the toolbar (Phases 15, 17 and 18). Yours and open besides: 16.2 (want, later or no for each of the 121 rows under "For 16.2" in docs/prototypes/zoomtext-features.md), and 14.6, a few days of redrawn text in the browser, which decides 14.7 to 14.10. Open bug, does not block: B-025 (minor). The defaults for sharpening (6.9) and fringe removal (6.10) are not picked yet; both are off. Signing and what waits for it (6.5a, 6.5b, 6.6, 6.7, 13.2) are on hold: do not offer them as next.
-Branch: milestone/15-toolbar
+State: in-progress
+Item: Milestone 17, the Reader tab and the Menu pages (M9, docs/ROADMAP.md Phase 17), stacked on milestone 15, which waits for your test (PR #194, branch milestone/15-toolbar). 6.8, the tester's week, waits for the toolbar (Phases 15, 17 and 18). Yours and open besides: 16.2 (want, later or no for each of the 121 rows under "For 16.2" in docs/prototypes/zoomtext-features.md), and 14.6, a few days of redrawn text in the browser, which decides 14.7 to 14.10. Open bug, does not block: B-025 (minor). The defaults for sharpening (6.9) and fringe removal (6.10) are not picked yet; both are off. Signing and what waits for it (6.5a, 6.5b, 6.6, 6.7, 13.2) are on hold: do not offer them as next.
+Branch: milestone/17-reader-tab
 Yolo run: 15, 17, 18
-ADR: 0073, 0074, 0075, 0076 (auto-accepted under your /flow:yolo on 2026-12-31)
+ADR: none new for 17; it follows 0073, 0074, 0075, 0076 (auto-accepted under your /flow:yolo on 2026-12-31)
 Last approved: milestone 16, milestone/16-zoomtext-comparison (PR #189), 2026-12-31, by your word in chat with no notes. Before it: milestone 14, milestone/14-redrawn-text (PR #188), 2026-12-31, by your /flow:approve with no notes. Before it: B-024, fix/B-024-info-box-never-sharp (PR #191), 2026-12-31, by your /flow:approve with no notes. Before it: B-023, fix/B-023-text-stays-blurry (PR #190), 2026-12-31, by your /flow:approve with no notes. Before it: 14.2a, step/14.2a-find-lines (PR #187), 2026-12-28, by your /flow:approve with no notes. Before it: 14.1, step/14.1-text-probe (PR #186), 2026-12-27, by your /flow:approve with no notes. Before it: 6.10, step/6.10-remove-fringes (PR #183), 2026-12-27, by your /flow:approve with no notes. Before it: 6.9, step/6.9-sharpen-text (PR #182), 2026-12-27, by your /flow:approve with no notes. Before it: 6.4, step/6.4-uiaccess-build (PR #180), 2026-12-27, by your /flow:approve with no notes. The signed exe has not been run: docs/STATUS.md "Needs your run", commands in PR #180. Before it: B-012, fix/B-012-dotnet-text-box-timeout (PR #178, merged), 2026-12-27, by your /flow:approve B-012 with no notes; ADR 0054 was accepted with its plan. Still yours: the Status lines of 0008 ("partly superseded by 0052") and of 0028 and 0035 ("partly superseded by 0049").
 Stacking: off (your decision, 2026-12-25). It was on from 2026-12-24 on integration/13-speech.
 Integration branch: none
@@ -20,6 +20,13 @@ Started fresh on 2026-12-25 (your decision): the unapproved work on B-019, B-018
 Probe run of 2026-12-25 (plan approved in chat; run by Claude at your request with `scripts/verify`, self-test all PASS, 0 `timed out` lines; settings.json restored with the same hash). Numbers and table in docs/prototypes/caret-sources.md "The unit at the end of a web text box". Brave and Edge alike, End and Right at the end of a text input, a textarea and `abc` before a filled or empty password field, 16 of 16 keys: `fit unit-doc 1 1 1 1  caret-doc 1 1  unit-at-doc-end 1 0`. ADR 0047 needs `unit-at-doc-end 0 0`, so the fix was not written. Notepad: `unit-doc 0 1 1 0`, `unit-at-doc-end 0 0`, "blank" as before.
 
 B-019 was built on 2026-12-25 from ADR 0048 and approved the same day (docs/BUGS.md "Fixed", docs/STATUS.md "Works"). The Status lines of 0038 ("partly superseded by 0047 and 0048") and 0047 ("superseded in part by 0048") are still yours to change or ask for.
+
+## Milestone 17
+
+- 17.1: pending
+- 17.2: pending
+- 17.3: pending
+- 17.4: pending
 
 ## Milestone 15
 
