@@ -70,7 +70,6 @@ fn number(ui: &mut Ui, frame: &mut Frame) {
         if r.changed() {
             frame.s.zoom = (frame.s.zoom * 10.0).round() / 10.0;
         }
-        widgets::stay_after_enter(&r);
     });
 }
 

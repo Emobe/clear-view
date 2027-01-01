@@ -6,8 +6,6 @@ mod colour;
 
 use std::ops::RangeInclusive;
 
-use egui::text::{CCursor, CCursorRange};
-use egui::text_edit::TextEditState;
 use egui::{
     Align2, Color32, CornerRadius, FontId, Id, Key, Modifiers, PointerButton, Rect, Response, Sense, Stroke, StrokeKind, Ui, Vec2,
     WidgetInfo, WidgetType, accesskit, emath, pos2, vec2,
@@ -376,22 +374,9 @@ fn rail_and_number<N: emath::Numeric>(
             .suffix(unit)
             .update_while_editing(false),
     );
-    stay_after_enter(&number);
     for r in [rail, number] {
         ui.ctx().accesskit_node_builder(r.id, |n| n.set_label(name));
         first(r);
-    }
-}
-
-/// Enter takes the number typed in the box `r`, and egui leaves the box. This keeps the focus there,
-/// with the number marked: egui marks it only when the focus comes from somewhere else, and the next
-/// one typed would go behind it.
-pub fn stay_after_enter(r: &Response) {
-    if r.lost_focus() && r.ctx.input(|i| i.key_pressed(Key::Enter)) {
-        let mut edit = TextEditState::load(&r.ctx, r.id).unwrap_or_default();
-        edit.cursor.set_char_range(Some(CCursorRange::two(CCursor::default(), CCursor::new(usize::MAX))));
-        edit.store(&r.ctx, r.id);
-        r.request_focus();
     }
 }
 
