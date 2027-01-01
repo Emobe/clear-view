@@ -277,3 +277,19 @@ fn window_pictures() {
         tab_to(h, SIZE);
     }), "15.7-window-open-light");
 }
+
+/// ADR 0074: a typed number counts on Enter or when the focus leaves, whatever it leaves for.
+#[test]
+fn a_typed_panel_size_counts_when_another_area_opens() {
+    for leave in ["Menu, closed", "Pointer settings, closed"] {
+        let docked = AppState { display_mode: DisplayMode::Docked(Edge::Top), ..AppState::default() };
+        let mut h = Rig::new(docked).sized(vec2(look::WIDTH, 800.0));
+        click(&mut h, "Window settings, closed");
+        h.get_by_role_and_label(Role::SpinButton, "Panel size").focus();
+        h.run();
+        h.event(egui::Event::Text("35".into()));
+        h.run();
+        click(&mut h, leave);
+        assert_eq!(h.state().s.panel_size, 35, "{leave}");
+    }
+}
