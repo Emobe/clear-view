@@ -397,7 +397,7 @@ fn main() -> eframe::Result {
     #[cfg(feature = "tts")]
     let speech_for_panel = speech.clone();
     let result = eframe::run_native(
-        "Clearview",
+        toolbar::TITLE,
         eframe::NativeOptions {
             viewport: egui::ViewportBuilder::default()
                 // Its size follows what it shows (`ClearViewApp::fit_window`).

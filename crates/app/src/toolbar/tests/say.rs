@@ -1,0 +1,204 @@
+//! What Clearview says about its own toolbar (roadmap 18.1), from the real controls to the words.
+
+use std::sync::Arc;
+use std::sync::mpsc::Receiver;
+
+use cv_core::speech::{SpeechSettings, utterances_for};
+use cv_core::{CoreEvent, EventHub, SharedState, Verbosity};
+
+use super::*;
+use crate::toolbar::say::Voice;
+
+struct Spoken {
+    h: Harness<'static, Rig>,
+    events: Receiver<CoreEvent>,
+    live: SharedState,
+}
+
+impl Spoken {
+    fn new(s: AppState, size: Vec2) -> Self {
+        let live: SharedState = cv_core::shared_from(s.clone());
+        let hub = Arc::new(EventHub::new());
+        let events = hub.subscribe();
+        let mut rig = Rig::new(s);
+        rig.speech = voices();
+        let h = rig.sized(size);
+        h.ctx.add_plugin(Voice::new(crate::toolbar::TITLE, hub, live.clone()));
+        let mut spoken = Self { h, events, live };
+        spoken.front(true);
+        spoken
+    }
+
+    fn front(&mut self, front: bool) {
+        self.h.input_mut().viewports.get_mut(&egui::ViewportId::ROOT).unwrap().focused = Some(front);
+    }
+
+    /// What is said after a few more frames.
+    fn said(&mut self) -> Vec<String> {
+        // A request made after a frame is not in that frame's answer, so `run` may stop too early.
+        self.h.run_steps(4);
+        let settings = SpeechSettings { enabled: true, verbosity: Verbosity::Normal, caret_echo: false };
+        self.events.try_iter().flat_map(|e| utterances_for(&e, &settings)).map(|u| u.text).collect()
+    }
+
+    fn press(&mut self, key: Key) -> Vec<String> {
+        self.h.key_press(key);
+        self.said()
+    }
+}
+
+fn spoken() -> Spoken {
+    Spoken::new(AppState::default(), vec2(look::WIDTH, 1200.0))
+}
+
+#[test]
+fn it_says_each_control_by_its_name_kind_and_state() {
+    let mut t = spoken();
+    assert_eq!(t.said(), ["Clearview", "Magnifier, button, Off"]);
+    assert!(t.said().is_empty());
+    for want in [
+        "Zoom out, button, 2x",
+        "Zoom, edit, 2x",
+        "Zoom in, button, 2x",
+        "Zoom 1x, button, 2x",
+        "Window, full screen, button",
+        "Window settings, closed, button",
+        "Colour, button, None",
+    ] {
+        assert_eq!(t.press(Key::Tab), [want]);
+    }
+    t.h.key_press_modifiers(Modifiers::CTRL, Key::Tab);
+    assert_eq!(t.said(), ["Reader, tab, selected, 2 of 2"]);
+}
+
+#[test]
+fn a_press_says_what_it_changed() {
+    let mut t = spoken();
+    t.said();
+    assert_eq!(t.press(Key::Space), ["On"]);
+    assert_eq!(t.press(Key::Space), ["Off"]);
+    t.press(Key::Tab);
+    t.press(Key::Tab);
+    assert_eq!(t.press(Key::ArrowUp), ["2.5x"]);
+    t.press(Key::Tab);
+    assert_eq!(t.press(Key::Enter), ["3x"]);
+    t.press(Key::Tab);
+    assert_eq!(t.press(Key::Enter), ["1x"]);
+    t.press(Key::Tab);
+    assert_eq!(t.press(Key::Enter), ["Window, docked top"]);
+}
+
+#[test]
+fn a_settings_area_says_its_name_and_its_groups() {
+    let mut t = spoken();
+    click(&mut t.h, "Reader");
+    t.said();
+    t.h.get_by_label("Speech settings, closed").focus();
+    t.said();
+    assert_eq!(t.press(Key::Enter), ["Speech settings, Voice, Hazel (OneCore), radio button, checked, 1 of 2"]);
+    assert_eq!(t.press(Key::ArrowRight), ["George (OneCore), radio button, checked, 2 of 2"]);
+    assert_eq!(t.press(Key::Tab), ["Volume, slider, 80"]);
+    assert_eq!(t.press(Key::ArrowRight), ["81"]);
+    assert_eq!(t.press(Key::Tab), ["Volume, edit, 81"]);
+    t.h.event(egui::Event::Text("7".into()));
+    assert_eq!(t.said(), ["7"], "as it is typed");
+    let esc = t.press(Key::Escape);
+    assert_eq!(esc, ["81"], "dropped");
+    assert_eq!(t.press(Key::Escape), ["Speech settings, closed, button"]);
+}
+
+#[test]
+fn every_kind_of_control_is_said() {
+    let mut t = spoken();
+    t.h.get_by_label("Menu, closed").focus();
+    t.said();
+    assert_eq!(t.press(Key::Enter), ["Menu, Picture and text, button"]);
+    t.press(Key::Tab);
+    assert_eq!(t.press(Key::Tab), ["Hotkeys, button"]);
+    assert_eq!(t.press(Key::Enter), ["Hotkeys, Ctrl+Alt+Shift+Z: Magnifier on and off, 1 of 15"]);
+    click(&mut t.h, "Menu, open");
+    click(&mut t.h, "Menu, closed");
+    click(&mut t.h, "Picture and text");
+    t.said();
+    t.h.get_by_label("Remove colour fringes from text").focus();
+    assert_eq!(t.said(), ["Picture and text, Remove colour fringes from text, check box, not checked"]);
+    assert_eq!(t.press(Key::Space), ["checked"]);
+}
+
+#[test]
+fn leaving_and_coming_back_says_it_again() {
+    let mut t = spoken();
+    t.said();
+    t.front(false);
+    assert!(t.said().is_empty());
+    t.front(true);
+    assert_eq!(t.said(), ["Clearview", "Magnifier, button, Off"]);
+}
+
+/// A hotkey says itself what it did.
+#[test]
+fn what_a_hotkey_changes_is_not_said_here() {
+    let mut t = spoken();
+    t.said();
+    t.h.state_mut().s.enabled = true;
+    t.h.run();
+    assert!(t.said().is_empty());
+}
+
+#[test]
+fn the_button_of_the_voice_test_is_not_said_over_the_test() {
+    let mut t = spoken();
+    click(&mut t.h, "Reader");
+    click(&mut t.h, "Speech settings, closed");
+    t.said();
+    // As app.rs does when the toolbar asks for it.
+    let at = t.h.get_by_label("Test voice").rect().center();
+    for pressed in [true, false] {
+        t.h.event(egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Modifiers::NONE });
+        if !pressed {
+            t.h.ctx.with_plugin(Voice::asked);
+        }
+        t.h.step();
+    }
+    assert_eq!(t.h.state().asked, [Request::RefreshVoices, Request::TestVoice]);
+    assert!(t.said().is_empty());
+    assert_eq!(focused(&t.h), "Test voice");
+}
+
+#[test]
+fn with_speech_off_nothing_is_said_and_no_tree_is_asked_for() {
+    let mut t = Spoken::new(AppState { tts_enabled: false, ..AppState::default() }, vec2(look::WIDTH, 800.0));
+    assert!(t.press(Key::Tab).is_empty());
+    t.live.write().tts_enabled = true;
+    assert_eq!(t.said(), ["Clearview", "Zoom out, button, 2x"], "switched on by its hotkey");
+
+    let ctx = egui::Context::default();
+    let live = cv_core::shared_from(AppState { tts_enabled: false, ..AppState::default() });
+    ctx.add_plugin(Voice::new("", Arc::new(EventHub::new()), live.clone()));
+    let tree = || {
+        let mut drawn = ctx.run_ui(egui::RawInput::default(), |ui| drop(ui.button("one")));
+        drawn.textures_delta.clear();
+        drawn.platform_output.accesskit_update.is_some()
+    };
+    assert_eq!([tree(), tree()], [false, false]);
+    live.write().tts_enabled = true;
+    assert_eq!([tree(), tree()], [false, true]);
+    // As eframe does when a screen reader ends.
+    ctx.disable_accesskit();
+    assert_eq!([tree(), tree()], [false, true]);
+}
+
+/// The longest way round: nothing that Tab reaches is silent or without a name.
+#[test]
+fn nothing_that_tab_reaches_is_silent() {
+    for area in AREAS {
+        let mut t = spoken();
+        open(&mut t.h, area);
+        t.said();
+        for _ in 0..40 {
+            let said = t.press(Key::Tab);
+            assert_eq!(said.len(), 1, "{area}: {said:?} at {}", focused(&t.h));
+            assert!(said[0].contains(&focused(&t.h)), "{area}: {said:?}");
+        }
+    }
+}

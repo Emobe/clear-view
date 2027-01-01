@@ -311,6 +311,53 @@ pub fn describe_dialog_text(pieces: &[String], control_name: Option<&str>) -> St
     cut_at_word(&out, DIALOG_SPOKEN_MAX)
 }
 
+/// What Clearview says about its own toolbar (ADR 0077). `title`: its window came to the front.
+/// `entered`: the groups the keyboard came into, the outermost first. `before`: the same control as it
+/// was last said; then only what changed is said.
+pub fn toolbar_utterances(
+    title: Option<&str>,
+    entered: &[String],
+    control: &Control,
+    before: Option<&Control>,
+    verbosity: Verbosity,
+) -> Vec<Utterance> {
+    let texts = match before {
+        Some(before) => vec![describe_change(before, control, verbosity)],
+        None => {
+            // A group often has the name of the group or the control in it.
+            let mut parts: Vec<String> = Vec::new();
+            for group in entered.iter().map(|g| flatten(g)) {
+                if !group.is_empty() && !parts.last().is_some_and(|last| *last == group) {
+                    parts.push(group);
+                }
+            }
+            if parts.last().is_some_and(|last| *last == flatten(&control.name)) {
+                parts.pop();
+            }
+            parts.push(describe_control(control, verbosity));
+            parts.retain(|part| !part.is_empty());
+            vec![title.map(describe_window).unwrap_or_default(), parts.join(", ")]
+        }
+    };
+    texts.into_iter().filter(|text| !text.is_empty()).map(|text| Utterance::new(Kind::Focus, text)).collect()
+}
+
+/// What is new about a control that still has the focus: its name, state or value.
+fn describe_change(before: &Control, now: &Control, verbosity: Verbosity) -> String {
+    let mut parts = Vec::new();
+    if before.name != now.name {
+        parts.extend(spoken_name(&now.name, false).0);
+    }
+    let (was, is) = (check_and_selected_words(before, verbosity), check_and_selected_words(now, verbosity));
+    if was != is {
+        parts.extend([is.0, is.1].into_iter().flatten().map(str::to_owned));
+    }
+    if before.value != now.value {
+        parts.extend(spoken_value(now));
+    }
+    parts.join(", ")
+}
+
 /// One phrase for a control, or an empty string when there is nothing worth saying.
 pub fn describe_control(c: &Control, verbosity: Verbosity) -> String {
     let password = c.states.password == Password::Yes;
@@ -758,7 +805,60 @@ pub fn step_text(unit: crate::reading::ReadUnit, text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::focus::{FocusSource, States};
+    use crate::focus::{FocusSource, Position, States};
+
+    fn own(name: &str, role: Role, value: &str) -> Control {
+        let mut c = Control::new(name, role, FocusSource::Toolbar);
+        c.states.password = Password::No;
+        if !value.is_empty() {
+            c.value = Value::Text(value.into());
+        }
+        c
+    }
+
+    fn toolbar(title: Option<&str>, entered: &[&str], c: &Control, before: Option<&Control>) -> Vec<String> {
+        let entered: Vec<String> = entered.iter().map(|g| g.to_string()).collect();
+        let said = toolbar_utterances(title, &entered, c, before, Verbosity::Normal);
+        assert!(said.iter().all(|u| u.kind == Kind::Focus));
+        said.into_iter().map(|u| u.text).collect()
+    }
+
+    #[test]
+    fn the_toolbar_says_its_title_the_group_and_the_control() {
+        let c = own("Magnifier", Role::Button, "On");
+        assert_eq!(toolbar(Some("Clearview"), &[], &c, None), ["Clearview", "Magnifier, button, On"]);
+        let mut c = own("Off", Role::RadioButton, "");
+        c.states.checked = Some(Checked::On);
+        c.position = Position::from_raw(1, 3);
+        let said = ["Mouse echo, Say, Off, radio button, checked, 1 of 3"];
+        assert_eq!(toolbar(None, &["Mouse echo", "Say"], &c, None), said);
+    }
+
+    #[test]
+    fn a_group_with_the_name_of_what_is_in_it_is_said_once() {
+        let c = own("Black", Role::RadioButton, "");
+        assert_eq!(toolbar(None, &["Fill colour", "Fill colour"], &c, None), ["Fill colour, Black, radio button"]);
+        let c = own("Reading step", Role::Edit, "");
+        assert_eq!(toolbar(None, &["Reading", "Reading step"], &c, None), ["Reading, Reading step, edit"]);
+    }
+
+    #[test]
+    fn a_change_on_the_toolbar_says_only_what_is_new() {
+        let off = own("Magnifier", Role::Button, "Off");
+        assert_eq!(toolbar(None, &[], &own("Magnifier", Role::Button, "On"), Some(&off)), ["On"]);
+        let docked = own("Window, docked top", Role::Button, "");
+        assert_eq!(toolbar(None, &[], &docked, Some(&own("Window, full screen", Role::Button, ""))), ["Window, docked top"]);
+        let mut ticked = own("Sharpen text edges", Role::CheckBox, "");
+        ticked.states.checked = Some(Checked::Off);
+        let before = ticked.clone();
+        ticked.states.checked = Some(Checked::On);
+        assert_eq!(toolbar(None, &[], &ticked, Some(&before)), ["checked"]);
+        assert!(toolbar(None, &[], &ticked, Some(&ticked)).is_empty());
+        // "Can't tell" counts as a password.
+        let mut secret = own("Key", Role::Edit, "abc");
+        secret.states.password = Password::CantTell;
+        assert!(toolbar(None, &[], &secret, Some(&own("Key", Role::Edit, "ab"))).is_empty());
+    }
 
     #[test]
     fn first_launch_spoken_gives_the_line() {

@@ -314,6 +314,8 @@ pub enum FocusSource {
     Msaa,
     /// Both described the same control and were merged.
     Both,
+    /// Clearview's own toolbar says it itself (ADR 0077).
+    Toolbar,
 }
 
 impl FocusSource {
@@ -323,6 +325,7 @@ impl FocusSource {
             Self::Uia => "uia",
             Self::Msaa => "msaa",
             Self::Both => "uia+msaa",
+            Self::Toolbar => "toolbar",
         }
     }
 }

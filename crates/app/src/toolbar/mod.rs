@@ -12,6 +12,8 @@ pub mod icons;
 pub mod look;
 #[cfg(test)]
 mod picture;
+#[cfg(feature = "tts")]
+pub mod say;
 #[cfg(test)]
 mod tests;
 mod widgets;
@@ -59,6 +61,9 @@ impl Area {
 }
 
 const MENU: &str = "menu";
+
+/// The title of the window, which is also what is said when it comes to the front.
+pub const TITLE: &str = "Clearview";
 
 /// What the toolbar shows besides the settings.
 pub struct Around<'a> {
@@ -255,8 +260,9 @@ impl Toolbar {
             ui.add_space(look::GAP);
             ui.horizontal(|ui| {
                 widgets::named(ui, accesskit::Role::TabList, "Tabs");
-                for tab in buttons::tabs() {
-                    if widgets::tab(ui, tab.label(), self.tab == tab).clicked() {
+                widgets::set_of(ui, buttons::tabs().count());
+                for (at, tab) in buttons::tabs().enumerate() {
+                    if widgets::tab(ui, tab.label(), at, self.tab == tab).clicked() {
                         self.choose(tab);
                     }
                 }
