@@ -338,6 +338,18 @@ Planned 2026-12-31 with Phase 15. After Phase 17.
 18.2 Screen reader pass: every button, tab and setting in one screen reader, Narrator; names, order and states fixed. NVDA is nice to have and holds nothing up (your decision, 2026-12-31). Verify (you): the checklist in the PR.
 18.3 (you) The tester's week with the toolbar, together with 6.8. M10 is done when this passes.
 
+## Phase 19: The toolbar at high zoom (M11)
+
+Planned 2027-01-01 from the review of the whole toolbar, at your request. After Phase 18, before the tester's week (18.3, 6.8).
+
+19.1 (ADR) The toolbar at high zoom: ADR 0078.
+19.2 The view goes to the words of a button, and the hotkeys list has two lines for each hotkey. A test at 14x, docked, for every control.
+19.3 Sliders: name on top, number and bar under it; one stop for Tab, steps for Up and Down, large ones for Page Up and Page Down.
+19.4 Red, green and blue only under "Custom colour"; in Colour and Window settings the arrow keys move and Space chooses.
+19.5 Voices: short names, those in the Windows language first, the rest under "More voices". One field from cv-tts.
+19.6 Menu goes back from a page to its entries.
+19.7 (you) Use it at 14x. M11 is done when this passes.
+
 ## Speech track: later, not planned here
 
 DocReader-style reformatted reading view, Background Reader, Recorder, OCR and camera, Braille, per-app scripting, Linux speech.
