@@ -15,6 +15,7 @@ use egui_kittest::kittest::{NodeT, Queryable};
 
 use super::{Area, Around, Request, Toolbar, look};
 
+mod high_zoom;
 mod size_contrast;
 mod window;
 
