@@ -345,7 +345,8 @@ impl Tracker {
             }
             // Without the setting the view does not follow focus (ADR 0015), and a window read, a
             // typed key, the text at the caret and what lies under the pointer are for speech only
-            // (ADR 0019, 0020, 0021, 0022), as is what the toolbar says (0077): the view follows the caret's own `CaretMoved`.
+            // (ADR 0019, 0020, 0021, 0022), as is what the toolbar says (0077): the view follows the
+            // caret's own `CaretMoved`.
             CoreEvent::FocusChanged { .. }
             | CoreEvent::WindowRead { .. }
             | CoreEvent::KeyTyped { .. }

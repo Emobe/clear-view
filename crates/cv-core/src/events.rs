@@ -137,6 +137,9 @@ pub enum CoreEvent {
         at: Instant,
         /// The title of the toolbar's window.
         title: String,
+        /// Not to be said, only remembered for "say again": a hotkey did it, or the toolbar asked
+        /// speech for something else.
+        quiet: bool,
         /// The toolbar came to the front, or was called there.
         arrived: bool,
         /// The names of the groups around the control that the last one was not in, the outermost

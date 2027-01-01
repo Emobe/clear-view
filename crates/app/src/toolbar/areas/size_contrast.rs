@@ -11,7 +11,7 @@ pub fn show(ui: &mut Ui, frame: &mut Frame) {
         let sizes = ToolbarSize::ALL.map(|s| (s, s.label()));
         widgets::choices(ui, "Size", &mut frame.s.toolbar_size, &sizes);
         let contrasts = ToolbarContrast::ALL.map(|c| (c, c.label()));
+        ui.label("High contrast, Automatic: on while a Windows contrast theme is on.");
         widgets::choices(ui, "High contrast", &mut frame.s.toolbar_contrast, &contrasts);
-        ui.label("Automatic: on while a Windows contrast theme is on.");
     });
 }

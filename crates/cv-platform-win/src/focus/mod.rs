@@ -485,7 +485,10 @@ fn run_loop(hub: &EventHub, state: &SharedState, uia: Option<(&IUIAutomation, &R
             } else {
                 session.filter.finish_forced_read(Instant::now(), reading)
             };
-            if let Some(event) = event {
+            // Our own window raises no WinEvent here, so a read it came in front of is not stale to
+            // the filter. The toolbar says itself where the keyboard is (ADR 0077).
+            let ours = foreground().is_some_and(|f| f.pid == own_pid);
+            if let Some(event) = event.filter(|_| !ours) {
                 log_event(&event);
                 hub.publish(event);
             }

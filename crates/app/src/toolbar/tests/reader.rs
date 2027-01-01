@@ -28,10 +28,10 @@ fn button(h: &Harness<Rig>, name: &str) -> (Option<Toggled>, Option<String>) {
 fn a_click_switches_speech_and_nothing_else() {
     let d = AppState::default();
     let mut h = reader(d.clone());
-    assert_eq!(button(&h, "Speech"), (Some(Toggled::True), Some("On".into())));
+    assert_eq!(button(&h, "Speech"), (Some(Toggled::True), None));
     click(&mut h, "Speech");
     assert_eq!(h.state().s, off());
-    assert_eq!(button(&h, "Speech"), (Some(Toggled::False), Some("Off".into())));
+    assert_eq!(button(&h, "Speech"), (Some(Toggled::False), None));
     press(&mut h, Key::Space);
     assert_eq!(h.state().s, d);
     assert_eq!((h.state().bar.open, h.state().asked.as_slice()), (None, [].as_slice()));
@@ -109,11 +109,11 @@ fn the_echoes_go_off_and_back_to_the_last_mode() {
     assert_eq!(button(&h, "Typing echo"), (Some(Toggled::True), Some("Characters and words".into())));
     click(&mut h, "Typing echo");
     assert_eq!(h.state().s.tts_typing_echo, Typing::Off);
-    assert_eq!(button(&h, "Typing echo"), (Some(Toggled::False), Some("Off".into())));
+    assert_eq!(button(&h, "Typing echo"), (Some(Toggled::False), None));
     press(&mut h, Key::Space);
     assert_eq!(h.state().s.tts_typing_echo, Typing::Both);
     click(&mut h, "Mouse echo");
-    assert_eq!((h.state().s.tts_mouse_echo, button(&h, "Mouse echo").1), (Mouse::Off, Some("Off".into())));
+    assert_eq!((h.state().s.tts_mouse_echo, button(&h, "Mouse echo").1), (Mouse::Off, None));
     press(&mut h, Key::Space);
     assert_eq!(h.state().s.tts_mouse_echo, Mouse::Line);
     click(&mut h, "Speak caret moves");
@@ -190,7 +190,7 @@ fn with_speech_off_the_other_buttons_are_greyed_and_their_settings_close() {
 fn a_click_on_reading_switches_following_the_word_only() {
     let d = AppState::default();
     let mut h = reader(d.clone());
-    assert_eq!(button(&h, "Reading, follow the word"), (Some(Toggled::True), Some("On".into())));
+    assert_eq!(button(&h, "Reading, follow the word"), (Some(Toggled::True), None));
     click(&mut h, "Reading, follow the word");
     assert_eq!(h.state().s, AppState { tts_read_follow: false, ..d.clone() });
     press(&mut h, Key::Space);

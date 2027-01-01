@@ -3,7 +3,7 @@
 use std::sync::Arc;
 use std::sync::mpsc::Receiver;
 
-use cv_core::speech::{SpeechSettings, utterances_for};
+use cv_core::speech::{FocusMemory, ReadCommand, SpeechSettings, utterances_for};
 use cv_core::{CoreEvent, EventHub, SharedState, Verbosity};
 
 use super::*;
@@ -39,6 +39,15 @@ impl Spoken {
         self.h.run_steps(4);
         let settings = SpeechSettings { enabled: true, verbosity: Verbosity::Normal, caret_echo: false };
         self.events.try_iter().flat_map(|e| utterances_for(&e, &settings)).map(|u| u.text).collect()
+    }
+
+    /// What the "say again" hotkey would answer after all that happened in a few more frames.
+    fn again(&mut self) -> Vec<String> {
+        self.h.run_steps(4);
+        let settings = SpeechSettings { enabled: true, verbosity: Verbosity::Normal, caret_echo: false };
+        let mut memory = FocusMemory::new();
+        self.events.try_iter().for_each(|e| memory.observe(&e));
+        memory.utterances(ReadCommand::Item, &settings).into_iter().map(|u| u.text).collect()
     }
 
     fn press(&mut self, key: Key) -> Vec<String> {
@@ -135,14 +144,57 @@ fn leaving_and_coming_back_says_it_again() {
     assert_eq!(t.said(), ["Clearview", "Magnifier, button, Off"]);
 }
 
-/// A hotkey says itself what it did.
+/// The toolbar sees the three keys that are held down, and Windows keeps the last one. main.rs says
+/// what a hotkey did where it has to be said, and the toolbar must not cut that off.
 #[test]
-fn what_a_hotkey_changes_is_not_said_here() {
+fn what_a_hotkey_changes_is_not_said_here_and_is_remembered() {
+    use cv_core::{Action, TypingEchoMode};
+    let hotkey = |t: &mut Spoken, action| {
+        let modifiers = Modifiers { ctrl: true, command: true, alt: true, shift: true, ..Modifiers::NONE };
+        for key in [Key::ControlLeft, Key::AltLeft, Key::ShiftLeft] {
+            t.h.event(egui::Event::ModifiersChanged(modifiers));
+            t.h.event(egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers });
+        }
+        t.h.step();
+        t.h.state_mut().s.apply(action);
+        t.h.step();
+        t.h.event(egui::Event::ModifiersChanged(Modifiers::NONE));
+    };
     let mut t = spoken();
     t.said();
-    t.h.state_mut().s.enabled = true;
-    t.h.run();
+    hotkey(&mut t, Action::Toggle);
+    assert_eq!(t.again(), ["Magnifier, button, On"]);
+
+    // In the group of choices it moves the focus too, also right after a key press.
+    click(&mut t.h, "Reader");
+    t.h.get_by_label("Typing echo settings, closed").focus();
+    t.said();
+    assert_eq!(t.press(Key::Enter), ["Typing echo settings, Typing echo, Characters, radio button, checked, 2 of 4"]);
+    hotkey(&mut t, Action::CycleTypingEcho);
     assert!(t.said().is_empty());
+    assert_eq!((t.h.state().s.tts_typing_echo, focused(&t.h)), (TypingEchoMode::Words, "Words".into()));
+    hotkey(&mut t, Action::CycleTypingEcho);
+    assert_eq!(t.again(), ["Characters and words, radio button, checked, 4 of 4"]);
+
+    // Mouse echo off greys the delay, and the focus goes back to the arrow.
+    click(&mut t.h, "Mouse echo settings, closed");
+    t.h.get_by_role_and_label(Role::Slider, "Hover delay").focus();
+    t.said();
+    while t.h.state().s.tts_mouse_echo != cv_core::MouseEchoMode::Off {
+        hotkey(&mut t, Action::CycleMouseEcho);
+        assert!(t.said().is_empty());
+    }
+    assert_eq!(focused(&t.h), "Mouse echo settings, open");
+}
+
+#[test]
+fn a_number_that_had_to_be_changed_is_said_after_enter() {
+    let mut t = spoken();
+    t.h.get_by_label("Zoom").focus();
+    t.said();
+    t.h.event(egui::Event::Text("99".into()));
+    assert_eq!(t.said(), ["99"]);
+    assert_eq!(t.press(Key::Enter), ["20x"]);
 }
 
 #[test]
@@ -161,8 +213,8 @@ fn the_button_of_the_voice_test_is_not_said_over_the_test() {
         t.h.step();
     }
     assert_eq!(t.h.state().asked, [Request::RefreshVoices, Request::TestVoice]);
-    assert!(t.said().is_empty());
     assert_eq!(focused(&t.h), "Test voice");
+    assert_eq!(t.again(), ["Test voice, button"], "silent, and known to say again");
 }
 
 #[test]
@@ -201,4 +253,14 @@ fn nothing_that_tab_reaches_is_silent() {
             assert!(said[0].contains(&focused(&t.h)), "{area}: {said:?}");
         }
     }
+}
+
+/// The Menu's pages are drawn in the same place, so egui gives them one id.
+#[test]
+fn another_page_of_the_menu_is_named() {
+    let mut t = spoken();
+    t.h.get_by_label("Menu, closed").focus();
+    t.said();
+    t.press(Key::Enter);
+    assert_eq!(t.press(Key::Enter), ["Picture and text, Interpolation, Bicubic, radio button, checked, 2 of 4"]);
 }

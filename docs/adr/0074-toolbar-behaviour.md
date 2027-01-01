@@ -57,7 +57,7 @@ Option 2.
 
 ### For screen readers
 
-- On and off is the button's toggle state, and its name does not change. Window and Pointer switch between two things, so they have no on and off, and the name says which: "Window, docked top". What stands under the name is also the button's description. Reading shows "Follow on" and is called "Reading, follow the word", because reading aloud works with its hotkey either way; its description is On or Off.
+- On and off is the button's toggle state, and its name does not change. Window and Pointer switch between two things, so they have no on and off, and the name says which: "Window, docked top". What stands under the name is also the button's description, unless it only repeats the name or the state. Reading shows "Follow on" and is called "Reading, follow the word", because reading aloud works with its hotkey either way.
 - The tabs are tabs in a tab list, the buttons are in a tool bar with the tab's name, a settings area is a group with its heading as name.
 
 ### Keyboard
