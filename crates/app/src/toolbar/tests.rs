@@ -111,7 +111,7 @@ pub fn enter(h: &mut Harness<Rig>, name: &str) {
     press(h, Key::Enter);
 }
 
-/// In a group of choices that has the focus: presses Right until `name` is chosen.
+/// In a group of choices that has the focus: presses Right until `name` has it.
 pub fn arrow_to(h: &mut Harness<Rig>, name: &str) {
     for _ in 0..12 {
         if focused(h) == name {
@@ -555,13 +555,14 @@ fn the_focus_leaves_a_control_that_is_greyed_and_tab_goes_on() {
 
 #[test]
 fn a_choice_made_by_a_hotkey_takes_the_focus_along() {
-    use cv_core::ColorFilter;
-    let mut h = rig();
-    enter(&mut h, "Colour settings, closed");
-    assert_eq!(focused(&h), "None");
-    h.state_mut().s.color_filter = ColorFilter::Greyscale;
+    use cv_core::Interpolation;
+    let mut h = Rig::new(AppState::default()).sized(vec2(look::WIDTH, 1000.0));
+    enter(&mut h, "Menu, closed");
+    press(&mut h, Key::Enter);
+    assert_eq!(focused(&h), "Bicubic");
+    h.state_mut().s.interpolation = Interpolation::CleanEdge;
     h.run();
-    assert_eq!(focused(&h), "Greyscale");
+    assert_eq!(focused(&h), "Smooth edges");
 }
 
 #[test]
@@ -762,32 +763,90 @@ fn every_text_comes_into_view_by_tab() {
 
 #[test]
 fn a_group_of_choices_is_one_stop_and_the_arrows_choose() {
-    use cv_core::ColorFilter::*;
-    let start = AppState { color_filter: Greyscale, ..AppState::default() };
+    use cv_core::TypingEchoMode::*;
+    let start = AppState { tts_typing_echo: Words, ..AppState::default() };
     let mut h = Rig::new(start).harness();
-    enter(&mut h, "Colour settings, closed");
-    assert_eq!(focused(&h), "Greyscale", "the chosen one, not the first");
-    for (key, name, filter) in [
-        (Key::ArrowLeft, "Inverted", Inverted),
-        (Key::ArrowDown, "Greyscale", Greyscale),
-        (Key::ArrowRight, "Greyscale inverted", GreyscaleInverted),
-        (Key::ArrowRight, "None", None),
-        (Key::ArrowUp, "Greyscale inverted", GreyscaleInverted),
+    click(&mut h, "Reader");
+    enter(&mut h, "Typing echo settings, closed");
+    assert_eq!(focused(&h), "Words", "the chosen one, not the first");
+    for (key, name, mode) in [
+        (Key::ArrowLeft, "Characters", Characters),
+        (Key::ArrowDown, "Words", Words),
+        (Key::ArrowRight, "Characters and words", Both),
+        (Key::ArrowRight, "Off", Off),
+        (Key::ArrowUp, "Characters and words", Both),
     ] {
         press(&mut h, key);
-        assert_eq!((focused(&h).as_str(), h.state().s.color_filter), (name, filter));
+        assert_eq!((focused(&h).as_str(), h.state().s.tts_typing_echo), (name, mode));
     }
     press(&mut h, Key::Tab);
     assert_eq!(focused(&h), "Menu, closed", "past the whole group");
     // With Shift it comes back to the chosen one.
     h.key_press_modifiers(Modifiers::SHIFT, Key::Tab);
     h.run();
-    assert_eq!(focused(&h), "Greyscale inverted");
+    assert_eq!(focused(&h), "Characters and words");
     // By mouse any of them can be chosen, and has the focus then.
-    click(&mut h, "Inverted");
-    assert_eq!((focused(&h).as_str(), h.state().s.color_filter), ("Inverted", Inverted));
+    click(&mut h, "Characters");
+    assert_eq!((focused(&h).as_str(), h.state().s.tts_typing_echo), ("Characters", Characters));
     press(&mut h, Key::ArrowLeft);
-    assert_eq!(h.state().s.color_filter, None);
+    assert_eq!(h.state().s.tts_typing_echo, Off);
+}
+
+/// ADR 0078: what changes the whole screen is only passed by the arrow keys.
+#[test]
+fn where_space_chooses_the_arrows_change_nothing() {
+    use cv_core::{ColorFilter, DisplayMode, Edge};
+    let chosen = |h: &Harness<Rig>| -> Vec<String> {
+        let radios = h.root().children_recursive().filter(|n| n.accesskit_node().role() == Role::RadioButton);
+        radios.filter(|n| n.accesskit_node().toggled() == Some(Toggled::True)).filter_map(|n| n.accesskit_node().label()).collect()
+    };
+    let bottom = DisplayMode::Docked(Edge::Bottom);
+    let mut start = AppState { color_filter: ColorFilter::Greyscale, display_mode: bottom, ..AppState::default() };
+    start.note_last_used();
+    let filter = AppState { color_filter: ColorFilter::None, ..start.clone() };
+    let place = AppState { display_mode: DisplayMode::Docked(Edge::Right), ..start.clone() };
+    for (area, now, passed, next, after, then) in [
+        ("Colour", "Greyscale", "Greyscale inverted", "None", "Menu, closed", filter),
+        ("Window", "Docked bottom", "Docked left", "Docked right", "Panel size", place),
+    ] {
+        for key in [Key::Space, Key::Enter] {
+            let mut h = Rig::new(start.clone()).harness();
+            enter(&mut h, &format!("{area} settings, closed"));
+            h.get_by_label("Arrow keys move, Space chooses.");
+            assert_eq!(focused(&h), now, "the chosen one");
+            press(&mut h, Key::ArrowRight);
+            assert_eq!((focused(&h).as_str(), chosen(&h)), (passed, vec![now.to_owned()]), "the dot stays");
+            press(&mut h, Key::ArrowDown);
+            press(&mut h, Key::ArrowUp);
+            assert_eq!((focused(&h).as_str(), &h.state().s), (passed, &start), "nothing is remembered either");
+            // Tab leaves it unchosen, and comes back to the chosen one.
+            press(&mut h, Key::Tab);
+            assert_eq!(focused(&h), after, "one stop");
+            h.key_press_modifiers(Modifiers::SHIFT, Key::Tab);
+            h.run();
+            assert_eq!((focused(&h).as_str(), &h.state().s), (now, &start));
+
+            press(&mut h, Key::ArrowRight);
+            press(&mut h, Key::ArrowRight);
+            press(&mut h, key);
+            let mut want = then.clone();
+            want.note_last_used();
+            assert_eq!((focused(&h).as_str(), chosen(&h), &h.state().s), (next, vec![next.to_owned()], &want), "{key:?}");
+            press(&mut h, Key::ArrowRight);
+            press(&mut h, Key::Escape);
+            assert_eq!((&h.state().s, h.state().bar.open), (&want, None), "Esc chooses nothing");
+
+            // By mouse, and by a screen reader, which presses one that does not have the focus.
+            enter(&mut h, &format!("{area} settings, closed"));
+            click(&mut h, passed);
+            assert_eq!((focused(&h).as_str(), chosen(&h)), (passed, vec![passed.to_owned()]));
+            h.get_by_label(now).click_accesskit();
+            h.run();
+            assert_eq!((focused(&h).as_str(), chosen(&h)), (now, vec![now.to_owned()]));
+            press(&mut h, Key::ArrowRight);
+            assert_eq!((focused(&h).as_str(), chosen(&h)), (passed, vec![now.to_owned()]), "from there on");
+        }
+    }
 }
 
 #[test]

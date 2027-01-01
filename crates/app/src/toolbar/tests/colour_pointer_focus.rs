@@ -82,6 +82,8 @@ fn the_filter_is_chosen_by_keyboard_and_esc_goes_back_to_the_arrow() {
     ] {
         press(&mut h, Key::ArrowRight);
         assert_eq!(focused(&h), name);
+        assert_ne!(h.state().s.color_filter, filter, "only passed");
+        press(&mut h, Key::Space);
         assert_eq!(h.state().s.color_filter, filter);
         assert_eq!(h.get_by_role_and_label(Role::RadioButton, name).accesskit_node().toggled(), Some(Toggled::True));
     }

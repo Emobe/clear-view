@@ -281,19 +281,45 @@ const CHOICE_GAP: f32 = 22.0;
 /// One choice out of a few, side by side: `name` in front, then a round button for each. Returns
 /// whether the user chose, also when it was the same one again.
 pub fn choices<T: PartialEq + Copy>(ui: &mut Ui, name: &str, value: &mut T, all: &[(T, &str)]) -> bool {
+    choices_with(ui, name, value, all, Arrows::Choose)
+}
+
+/// The same for a setting that changes the whole screen: the arrow keys only move, and Space, Enter
+/// or a click chooses, which a line above says (ADR 0078).
+pub fn choices_by_space<T: PartialEq + Copy>(ui: &mut Ui, name: &str, value: &mut T, all: &[(T, &str)]) -> bool {
+    ui.label("Arrow keys move, Space chooses.");
+    choices_with(ui, name, value, all, Arrows::Move)
+}
+
+fn choices_with<T: PartialEq + Copy>(ui: &mut Ui, name: &str, value: &mut T, all: &[(T, &str)], arrows: Arrows) -> bool {
     ui.horizontal_wrapped(|ui| {
         named(ui, accesskit::Role::RadioGroup, name);
         beside(ui, name);
         let all: Vec<_> = all.iter().map(|(choice, label)| (*choice, *label, None)).collect();
-        pick(ui, value, &all)
+        pick_with(ui, value, &all, arrows)
     })
     .inner
+}
+
+/// What the arrow keys do in a group of choices.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Arrows {
+    /// Go to the next one and choose it, as in Windows.
+    Choose,
+    /// Only go there.
+    Move,
 }
 
 /// The round buttons of a group, each with its text and, for a colour, a swatch. As in Windows the
 /// group is one stop for Tab, at the chosen one or, when there is none, the first; and the arrow
 /// keys choose the one before or after it (ADR 0074).
 fn pick<T: PartialEq + Copy>(ui: &mut Ui, value: &mut T, all: &[(T, &str, Option<[u8; 3]>)]) -> bool {
+    pick_with(ui, value, all, Arrows::Choose)
+}
+
+/// [`pick`], with a say in what the arrow keys do. Where they only move, the stop is the one they came
+/// to, until the focus leaves the group.
+fn pick_with<T: PartialEq + Copy>(ui: &mut Ui, value: &mut T, all: &[(T, &str, Option<[u8; 3]>)], arrows: Arrows) -> bool {
     ui.spacing_mut().item_spacing.x = CHOICE_GAP;
     set_of(ui, all.len());
     let group = ui.unique_id();
@@ -301,9 +327,12 @@ fn pick<T: PartialEq + Copy>(ui: &mut Ui, value: &mut T, all: &[(T, &str, Option
     let mut picked = false;
     let chosen = |value: &T| all.iter().position(|c| c.0 == *value);
     let mut stop = chosen(value).unwrap_or(0);
-    // A hotkey chose another one while this group had the focus.
-    if (0..all.len()).any(|at| at != stop && ui.memory(|m| m.has_focus(id(at)))) {
-        ui.memory_mut(|m| m.request_focus(id(stop)));
+    if let Some(at) = (0..all.len()).find(|at| *at != stop && ui.memory(|m| m.has_focus(id(*at)))) {
+        match arrows {
+            // A hotkey chose another one while this group had the focus.
+            Arrows::Choose => ui.memory_mut(|m| m.request_focus(id(stop))),
+            Arrows::Move => stop = at,
+        }
     }
     if ui.memory(|m| m.has_focus(id(stop))) {
         let steps = ui.input_mut(|i| {
@@ -312,8 +341,10 @@ fn pick<T: PartialEq + Copy>(ui: &mut Ui, value: &mut T, all: &[(T, &str, Option
         });
         if steps != 0 {
             stop = (stop as isize + steps).rem_euclid(all.len() as isize) as usize;
-            *value = all[stop].0;
-            picked = true;
+            if arrows == Arrows::Choose {
+                *value = all[stop].0;
+                picked = true;
+            }
             ui.memory_mut(|m| m.request_focus(id(stop)));
         }
         // Else egui moves the focus with the arrows too.

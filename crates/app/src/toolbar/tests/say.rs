@@ -116,6 +116,23 @@ fn a_settings_area_says_its_name_and_its_groups() {
     assert_eq!(t.press(Key::Escape), ["Speech settings, closed, button"]);
 }
 
+/// ADR 0078: the arrows only move there, which is heard, and choosing says only what changed.
+#[test]
+fn where_space_chooses_moving_says_that_it_is_not_chosen() {
+    let mut t = spoken();
+    t.h.get_by_label("Colour settings, closed").focus();
+    t.said();
+    assert_eq!(t.press(Key::Enter), ["Colour settings, Colour filter, None, radio button, checked, 1 of 4"]);
+    assert_eq!(t.press(Key::ArrowRight), ["Inverted, radio button, not checked, 2 of 4"]);
+    assert_eq!(t.press(Key::ArrowRight), ["Greyscale, radio button, not checked, 3 of 4"]);
+    assert_eq!(t.press(Key::Space), ["checked"]);
+    assert!(t.press(Key::Space).is_empty(), "nothing changed");
+    assert_eq!(t.press(Key::ArrowLeft), ["Inverted, radio button, not checked, 2 of 4"]);
+    t.press(Key::Tab);
+    t.h.key_press_modifiers(Modifiers::SHIFT, Key::Tab);
+    assert_eq!(t.said(), ["Colour settings, Colour filter, Greyscale, radio button, checked, 3 of 4"]);
+}
+
 #[test]
 fn every_kind_of_control_is_said() {
     let mut t = spoken();
