@@ -1,6 +1,6 @@
 # Next
 
-State: in-progress
+State: awaiting-approval
 Item: Milestone 19, the toolbar at high zoom (M11, docs/ROADMAP.md Phase 19), stacked on milestone 18 (PR #196), 17 (PR #195) and 15 (PR #194), which wait for your test. 6.8, the tester's week, waits for the toolbar (Phases 15, 17 and 18). Yours and open besides: 16.2 (want, later or no for each of the 121 rows under "For 16.2" in docs/prototypes/zoomtext-features.md), and 14.6, a few days of redrawn text in the browser, which decides 14.7 to 14.10. Open bug, does not block: B-025 (minor). The defaults for sharpening (6.9) and fringe removal (6.10) are not picked yet; both are off. Signing and what waits for it (6.5a, 6.5b, 6.6, 6.7, 13.2) are on hold: do not offer them as next.
 Branch: milestone/19-high-zoom
 Yolo run: 15, 17, 18
@@ -24,11 +24,11 @@ B-019 was built on 2026-12-25 from ADR 0048 and approved the same day (docs/BUGS
 ## Milestone 19
 
 - 19.1: done with the plan, ADR 0078
-- 19.2: pending
-- 19.3: pending
-- 19.4: pending
-- 19.5: pending
-- 19.6: pending
+- 19.2: built, step/19.2-view-to-words (a settings arrow shows its button's name too: on the milestone branch)
+- 19.3: built, step/19.3-sliders
+- 19.4: built, the colours in step/19.3-sliders, "Space chooses" in step/19.5-voices-menu-choices
+- 19.5: built, step/19.5-voices-menu-choices
+- 19.6: built, step/19.5-voices-menu-choices
 - 19.7 (you): use it at 14x.
 
 ## Milestone 18
@@ -58,6 +58,27 @@ B-019 was built on 2026-12-25 from ADR 0048 and approved the same day (docs/BUGS
 - 15.10 (you): use it for a few days. M8 is done when this passes. 17 and 18 do not wait for it.
 
 ## Verify
+
+Milestone 19, on milestone/19-high-zoom, `cargo run --release`. It holds 15, 17 and 18 too; their lists are below. At 14x, docked, as you use it. The view at 14x was only worked out by a test, with cv-core's own `Tracker`.
+
+1. **The view goes to the words**: Tab through both tabs. On every button you read its name and what it is set to, and on an arrow whose settings it opens. Then Menu, Hotkeys, with the arrow keys: what each does, and under it the keys.
+2. **Numbers**: open the settings of Mouse echo. On Hover delay you see the name and the number. Up and Down go by 50, Page Up and Page Down by 250. Type a number and press Enter. Drag the bar with the mouse. Once more with Pointer size and Volume.
+3. **Colours**: in the settings of Pointer choose a named colour, then Custom colour: Red, Green and Blue come, and the colour stays as it was. Choose a named one: they are gone. Tab from the top to the bottom is 5 stops, 8 with one custom colour.
+4. **Space chooses**: in the settings of Colour and of Window the arrow keys only move, and nothing on the screen changes until Space. Tab away and back: you are on the chosen one.
+5. **Voices**: short names, English first. "More voices" shows the others with their language. Choose one, close and open the settings: it is in the first list.
+6. **Menu**: open Hotkeys from the Menu and press Menu: you are back on Hotkeys in the Menu. Press it again: closed.
+7. **With speech on**, 1 to 6 are said as you see them: "Hover delay, edit, 300 ms", then "350 ms".
+8. **Speech switched off**: nothing is said, and the magnifier behaves as before.
+9. 19.7: use it. M11 is done when that passes.
+
+This changes three points in the lists below: in 15 the arrow keys no longer choose a colour filter or an edge, and there are no colour sliders until you choose Custom colour; in 17 Hover delay no longer goes by 1 ms.
+
+Known and left as it is:
+
+- At 14x a long name is cut at its end, and of a hotkey that does not work the third line, which says so, is partly cut. Over the three colour numbers you see Red, Green or Blue, but not whose colour it is; that is said.
+- Going from Custom colour to a named one loses the numbers you had.
+
+## Verify of milestone 18 (PR #196)
 
 Milestone 18, on milestone/18-toolbar-spoken, `cargo run --release`. It holds 15 and 17 too; their lists are below. Nothing of it was run on your desktop, and nobody has heard it yet.
 
