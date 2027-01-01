@@ -307,6 +307,14 @@ fn esc_drops_a_typed_zoom() {
     h.run();
     press(&mut h, Key::Enter);
     assert_eq!(h.state().s.zoom, 5.0, "the next one starts afresh");
+    type_zoom(&mut h, "99");
+    press(&mut h, Key::Enter);
+    assert_eq!((h.state().s.zoom, shown(&h).as_deref()), (20.0, Some("20x")), "the box shows what it became");
+    h.event(egui::Event::Text("7".into()));
+    h.run();
+    press(&mut h, Key::Enter);
+    assert_eq!(h.state().s.zoom, 7.0);
+    assert_eq!(focused(&h), "Zoom");
 }
 
 #[test]

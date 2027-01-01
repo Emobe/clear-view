@@ -93,9 +93,9 @@ pub struct Toolbar {
     shown: Option<Area>,
     /// Something was typed in the number box with the focus, and not taken yet.
     typed: bool,
-    /// Esc dropped what was typed. The box forgets it only when it gets the focus anew, so it goes
-    /// without for a frame.
-    dropped: bool,
+    /// Esc or Enter ended what was typed in a number box. The box shows the number that counts only
+    /// when it gets the focus anew, so it goes without for a frame.
+    refocus: bool,
     /// The tab and the area to show from the next frame on. Not at once: a number box that is left
     /// takes what was typed in it only while it is still drawn.
     next: Option<(Tab, Option<Area>)>,
@@ -116,7 +116,7 @@ impl Default for Toolbar {
             offset: 0.0,
             shown: None,
             typed: false,
-            dropped: false,
+            refocus: false,
             next: None,
             voices: 0,
         }
@@ -129,7 +129,7 @@ impl Toolbar {
         let ctx = ui.ctx().clone();
         one_press_one_step(&ctx);
         self.typing(&ctx);
-        if std::mem::take(&mut self.dropped) {
+        if std::mem::take(&mut self.refocus) {
             ctx.memory_mut(|m| m.request_focus(self.focus));
         }
         let esc = ctx.input(|i| i.key_pressed(Key::Escape));
@@ -205,7 +205,11 @@ impl Toolbar {
                     self.scroll_to_focus(ui);
                 }
             }
-            None if self.dropped => ctx.request_repaint(),
+            // Only a number box gives the focus away on Enter.
+            None if self.refocus || ctx.input(|i| i.key_pressed(Key::Enter)) => {
+                self.refocus = true;
+                ctx.request_repaint();
+            }
             None => {
                 // egui takes it from a greyed control in every frame.
                 let can = |id: &Id| ctx.read_response(*id).is_some_and(|r| r.enabled() && r.sense.is_focusable());
@@ -359,7 +363,7 @@ impl Toolbar {
     /// window. What has the focus afterwards gets it back from egui, which dropped it.
     fn escape(&mut self, frame: &mut Frame) {
         if std::mem::take(&mut self.typed) {
-            self.dropped = true;
+            self.refocus = true;
             return;
         }
         match self.open.take() {
