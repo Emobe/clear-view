@@ -25,7 +25,7 @@ use egui::{Id, Key, Modifiers, Ui, accesskit};
 pub enum Request {
     TestVoice,
     StopSpeech,
-    /// The voice list was opened: read it again.
+    /// The voices are on show: read the list again.
     RefreshVoices,
     Minimise,
     Exit,
@@ -85,15 +85,25 @@ pub struct Toolbar {
     /// The room in the window, in points. It changes with the toolbar's size too.
     room: egui::Vec2,
     height: f32,
-    /// The voice dropdown was open last frame, so opening it reads the voice list again.
-    #[cfg_attr(not(feature = "tts"), allow(dead_code))]
-    voice_list_open: bool,
+    /// What was open in the last frame.
+    shown: Option<Area>,
+    /// Something was typed in the number box with the focus, and not taken yet.
+    typed: bool,
 }
 
 impl Default for Toolbar {
     fn default() -> Self {
         let focus = widgets::id(&buttons::key(buttons::FIRST));
-        Self { tab: Tab::Magnifier, open: None, enter: false, focus, room: egui::Vec2::ZERO, height: 0.0, voice_list_open: false }
+        Self {
+            tab: Tab::Magnifier,
+            open: None,
+            enter: false,
+            focus,
+            room: egui::Vec2::ZERO,
+            height: 0.0,
+            shown: None,
+            typed: false,
+        }
     }
 }
 
@@ -101,12 +111,14 @@ impl Toolbar {
     /// Draws the toolbar and does what was clicked and pressed. Returns what app has to do.
     pub fn show(&mut self, ui: &mut Ui, s: &mut AppState, around: &Around) -> Vec<Request> {
         let ctx = ui.ctx().clone();
-        // Before anything is drawn: a list that is open closes itself on Esc.
-        let list_open = egui::Popup::is_any_open(&ctx);
+        one_press_one_step(&ctx);
+        self.typing(&ctx);
         let esc = ctx.input(|i| i.key_pressed(Key::Escape));
         self.tab_keys(&ctx);
 
         let mut frame = Frame { s, around, asked: Vec::new() };
+        // A hotkey may switch off what an open area belongs to, and then its arrow is greyed too.
+        self.open = self.open.filter(|area| !matches!(area, Area::Settings(b) if !buttons::usable(*b, frame.s)));
         self.top_row(ui);
         let above = ui.cursor().top() - ui.max_rect().top();
         // When the window can't be tall enough the rest scrolls, and Menu and the tabs stay.
@@ -117,7 +129,7 @@ impl Toolbar {
             }
             self.area(ui, &mut frame);
             if esc {
-                self.escape(&mut frame, list_open);
+                self.escape(&mut frame);
             }
             self.keep_focus(ui);
             self.keep_focus_in_view(ui);
@@ -143,21 +155,26 @@ impl Toolbar {
     }
 
     /// Something always has the keyboard focus: at the start the first button; after egui took it on
-    /// Esc, what had it before; and after a control went away, what opened the area that is showing.
+    /// Esc, what had it before; and after a control went away or was greyed, what opened the area that
+    /// is showing, or else the tab's first button.
     fn keep_focus(&mut self, ui: &Ui) {
         let ctx = ui.ctx();
         match ctx.memory(|m| m.focused()) {
             Some(id) => {
                 let moved = std::mem::replace(&mut self.focus, id) != id;
                 if moved {
+                    self.typed = false;
                     // egui does not scroll to what Tab reaches.
                     self.scroll_to_focus(ui);
                 }
             }
             None => {
-                if ctx.read_response(self.focus).is_none() {
-                    // What had it is not drawn any more.
-                    self.focus = self.open.map_or(Self::default().focus, Area::opener);
+                // egui takes it from a greyed control in every frame.
+                let can = |id: &Id| ctx.read_response(*id).is_some_and(|r| r.enabled() && r.sense.is_focusable());
+                if !can(&self.focus) {
+                    let first = || buttons::on(self.tab).next().unwrap_or(buttons::FIRST);
+                    let opener = self.open.map(Area::opener).filter(can);
+                    self.focus = opener.unwrap_or_else(|| widgets::id(&buttons::key(first())));
                 }
                 ctx.memory_mut(|m| m.request_focus(self.focus));
                 ctx.request_repaint();
@@ -260,10 +277,15 @@ impl Toolbar {
         if std::mem::take(&mut self.enter) {
             widgets::focus_the_first(ui.ctx());
         }
+        let opened = std::mem::replace(&mut self.shown, self.open) != self.open;
+        if opened && self.open == Some(Area::AllSettings) && cfg!(feature = "tts") {
+            // Read when it is opened, not polled.
+            frame.asked.push(Request::RefreshVoices);
+        }
         match self.open {
             None => {}
             Some(Area::Menu) => areas::menu::show(ui, self, frame),
-            Some(Area::AllSettings) => areas::all_settings::show(ui, self, frame),
+            Some(Area::AllSettings) => areas::all_settings::show(ui, frame),
             Some(Area::SizeContrast) => areas::size_contrast::show(ui, frame),
             Some(Area::Settings(button)) => {
                 widgets::area(ui, &button.settings_title(), |ui| areas::settings(ui, self, button, frame));
@@ -283,10 +305,23 @@ impl Toolbar {
         self.enter = !open && widgets::by_keyboard(by);
     }
 
-    /// One press, one step (ADR 0074): the open list, then the settings area, then the window. What
-    /// has the focus afterwards gets it back from egui, which dropped it.
-    fn escape(&mut self, frame: &mut Frame, list_open: bool) {
-        if list_open {
+    /// Notes whether a number box holds something typed that does not count yet.
+    fn typing(&mut self, ctx: &egui::Context) {
+        let (typed, taken) = ctx.input(|i| {
+            let typed = i.events.iter().any(|e| {
+                use egui::Event::{Cut, Key as Pressed, Paste, Text};
+                matches!(e, Text(_) | Paste(_) | Cut | Pressed { key: Key::Backspace | Key::Delete, pressed: true, .. })
+            });
+            (typed, i.key_pressed(Key::Enter))
+        });
+        self.typed = !taken && (self.typed || typed && ctx.text_edit_focused());
+    }
+
+    /// One press, one step (ADR 0074): the number being typed, then the settings area, then the
+    /// window. What has the focus afterwards gets it back from egui, which dropped it.
+    fn escape(&mut self, frame: &mut Frame) {
+        if std::mem::take(&mut self.typed) {
+            // The box has dropped it.
             return;
         }
         match self.open.take() {
@@ -294,4 +329,15 @@ impl Toolbar {
             None => frame.asked.push(Request::Minimise),
         }
     }
+}
+
+/// A key held down repeats, and egui counts each as a press. Held on a button that would switch it on
+/// and off many times a second, which with the magnifier or a colour filter flashes the whole screen;
+/// and Esc would go through all its steps. The arrows, Tab and typing go on repeating.
+fn one_press_one_step(ctx: &egui::Context) {
+    ctx.input_mut(|i| {
+        i.events.retain(|e| {
+            !matches!(e, egui::Event::Key { key: Key::Enter | Key::Space | Key::Escape, repeat: true, pressed: true, .. })
+        });
+    });
 }

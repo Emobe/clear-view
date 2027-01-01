@@ -72,15 +72,13 @@ fn rig() -> Harness<'static, Rig> {
     Rig::new(AppState::default()).harness()
 }
 
-const CONTROLS: [Role; 8] = [
+const CONTROLS: [Role; 6] = [
     Role::Button,
     Role::Tab,
     Role::SpinButton,
     Role::CheckBox,
     Role::RadioButton,
-    Role::ComboBox,
     Role::Slider,
-    Role::ColorWell,
 ];
 
 /// Every control a screen reader finds, as "Role name", in the order it is drawn.
@@ -244,6 +242,18 @@ fn zoom_by_buttons_and_arrows_takes_the_hotkeys_steps() {
     assert_eq!(focused(&h), "Zoom");
 }
 
+#[test]
+fn the_zoom_box_stands_in_line_with_minus_and_plus() {
+    let mut h = rig();
+    for _ in 0..2 {
+        let all = ["Zoom out", "Zoom", "Zoom in"].map(|name| h.get_by_label(name).rect().y_range());
+        assert_eq!(all, [all[0]; 3]);
+        // And while typing.
+        h.get_by_label("Zoom").focus();
+        h.run();
+    }
+}
+
 fn type_zoom(h: &mut Harness<Rig>, text: &str) {
     h.get_by_label("Zoom").focus();
     h.run();
@@ -334,24 +344,10 @@ fn all_settings_opens_from_the_menu_and_esc_goes_back_to_menu() {
     enter(&mut h, "Menu, closed");
     press(&mut h, Key::Enter);
     assert_eq!(h.state().bar.open, Some(Area::AllSettings));
-    assert_eq!(focused(&h), "Off", "its first control, the magnifier's old button");
+    assert_eq!(focused(&h), "Magnifier on", "its first control");
     h.get_by_label("Menu, open");
     press(&mut h, Key::Escape);
     assert_eq!((h.state().bar.open, focused(&h).as_str()), (None, "Menu, closed"));
-}
-
-#[test]
-fn esc_closes_an_open_list_and_leaves_the_settings_open() {
-    let mut h = Rig::new(AppState::default()).sized(vec2(look::WIDTH, 2600.0));
-    click(&mut h, "Menu, closed");
-    click(&mut h, "All settings");
-    let detail = h.state().s.tts_verbosity.label();
-    h.query_all_by_role(Role::ComboBox).find(|n| n.value().as_deref() == Some(detail)).expect("Detail").click();
-    h.run();
-    press(&mut h, Key::Escape);
-    assert_eq!(h.state().bar.open, Some(Area::AllSettings));
-    press(&mut h, Key::Escape);
-    assert_eq!(h.state().bar.open, None);
 }
 
 #[test]
@@ -370,23 +366,150 @@ fn all_settings_has_the_old_panels_controls() {
         interpolation: cv_core::Interpolation::CleanEdge,
         ..AppState::default()
     })
-    .sized(vec2(look::WIDTH, 2600.0));
+    .sized(vec2(look::WIDTH, 3600.0));
+    h.state_mut().speech = voices();
     click(&mut h, "Menu, closed");
     click(&mut h, "All settings");
     let all = controls(&h).join("\n");
     for name in [
-        "Zoom", "Follow speed", "Fullscreen", "Top", "Bottom", "Left", "Right", "Panel size (%)",
-        "Move the panel to the monitor being magnified", "None", "Inverted", "Greyscale", "Grey+Inv", "Bilinear",
-        "Bicubic", "Sharp", "Smooth edges", "Edge threshold", "Sharpen text edges", "Strength",
-        "Remove colour fringes from text", "Redraw text from its font", "Draw the real pointer shape", "Pointer size",
-        "Outline width (px)", "Follow keyboard focus", "Volume", "Rate", "Speak caret moves", "Hover delay",
-        "Follow the word being read", "Highlight thickness (px)", "Test voice", "Stop",
+        "Magnifier on", "Zoom", "Follow speed", "Full screen", "Docked top", "Docked bottom", "Docked left",
+        "Docked right", "Panel size", "Move the panel to the monitor being magnified", "None", "Inverted", "Greyscale",
+        "Greyscale inverted", "Bilinear", "Bicubic", "Sharp", "Smooth edges", "Edge threshold", "Sharpen text edges",
+        "Strength", "Remove colour fringes from text", "Redraw text from its font", "Real shape", "Circle",
+        "Pointer size", "Outline width", "Fill colour, red", "Outline colour, red", "Follow keyboard focus",
+        "Speech on", "Hazel", "Volume", "Rate", "Brief", "Test voice", "Stop", "Characters", "Speak caret moves",
+        "Word", "Hover delay", "Sentence", "Follow the word being read", "Frame", "Highlight thickness",
+        "Highlight colour, red",
     ] {
         assert!(all.contains(name), "{name} is not in\n{all}");
     }
-    assert_eq!(all.matches("ColorWell").count(), 3, "fill, outline and highlight colour");
-    // Voice, detail, typing echo, mouse echo, step, highlight.
-    assert_eq!(all.matches("ComboBox").count(), 6);
+}
+
+/// Speech is on, with two voices.
+fn voices() -> SpeechStatus {
+    use cv_core::voice::{Engine, SpeechState, VoiceId, VoiceInfo};
+    let voice = |name: &str| VoiceInfo {
+        id: VoiceId { engine: Engine::OneCore, id: name.into() },
+        name: name.into(),
+        language: "en-GB".into(),
+    };
+    SpeechStatus { state: SpeechState::On, voices: vec![voice("Hazel"), voice("George")], ..SpeechStatus::default() }
+}
+
+/// Presses `key` and never lets go: what Windows sends then.
+fn hold(h: &mut Harness<Rig>, key: Key) {
+    for _ in 0..8 {
+        h.event(egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE });
+        h.run();
+    }
+}
+
+#[test]
+fn a_key_held_down_is_one_press() {
+    for key in [Key::Enter, Key::Space] {
+        let mut h = rig();
+        hold(&mut h, key);
+        assert!(h.state().s.enabled, "{key:?}: once, not on and off");
+    }
+    let mut h = rig();
+    click(&mut h, "Colour settings, closed");
+    hold(&mut h, Key::Escape);
+    assert_eq!((h.state().bar.open, h.state().asked.len()), (None, 0), "the area and not the window");
+}
+
+/// What a hotkey does while the toolbar is in front.
+#[test]
+fn the_focus_leaves_a_control_that_is_greyed_and_tab_goes_on() {
+    for name in ["Stop", "Volume", "Test voice"] {
+        let mut h = Rig::new(AppState::default()).sized(vec2(look::WIDTH, 3600.0));
+        click(&mut h, "Menu, closed");
+        click(&mut h, "All settings");
+        h.get_all_by_label(name).next().unwrap().focus();
+        h.run();
+        h.state_mut().s.tts_enabled = false;
+        // Panics when it goes on asking for frames.
+        h.run();
+        assert_eq!(focused(&h), "Menu, open", "after {name}");
+        press(&mut h, Key::Tab);
+        assert_eq!(focused(&h), "Magnifier");
+    }
+}
+
+#[test]
+fn a_choice_made_by_a_hotkey_takes_the_focus_along() {
+    use cv_core::ColorFilter;
+    let mut h = rig();
+    enter(&mut h, "Colour settings, closed");
+    assert_eq!(focused(&h), "None");
+    h.state_mut().s.color_filter = ColorFilter::Greyscale;
+    h.run();
+    assert_eq!(focused(&h), "Greyscale");
+}
+
+#[test]
+fn esc_drops_a_typed_number_and_nothing_else() {
+    let mut h = rig();
+    type_zoom(&mut h, "12");
+    press(&mut h, Key::Escape);
+    assert_eq!((h.state().asked.len(), focused(&h).as_str()), (0, "Zoom"));
+    press(&mut h, Key::Escape);
+    assert_eq!(h.state().asked, [Request::Minimise]);
+    // A number that Enter took is not in the way.
+    let mut h = rig();
+    type_zoom(&mut h, "12");
+    press(&mut h, Key::Enter);
+    press(&mut h, Key::Escape);
+    assert_eq!((h.state().s.zoom, h.state().asked.as_slice()), (12.0, [Request::Minimise].as_slice()));
+}
+
+#[test]
+fn a_slow_click_that_moves_a_little_counts() {
+    let mut h = rig();
+    let at = h.get_by_role_and_label(Role::Button, "Magnifier").rect().center();
+    let button = |pos, pressed| egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: Modifiers::NONE,
+    };
+    h.hover_at(at);
+    h.event(button(at, true));
+    h.step();
+    // Each step is a quarter of a second.
+    for _ in 0..12 {
+        h.step();
+    }
+    let to = at + vec2(12.0, 3.0);
+    h.hover_at(to);
+    h.step();
+    h.event(button(to, false));
+    h.run();
+    assert!(h.state().s.enabled);
+}
+
+#[test]
+fn minimised_by_keyboard_the_focus_waits_on_menu() {
+    let mut h = rig();
+    enter(&mut h, "Menu, closed");
+    h.get_by_label("Minimise").focus();
+    h.run();
+    press(&mut h, Key::Enter);
+    assert_eq!((h.state().asked.as_slice(), focused(&h).as_str()), ([Request::Minimise].as_slice(), "Menu, closed"));
+}
+
+#[test]
+fn a_voice_is_chosen_with_the_arrows_and_the_list_is_read_once() {
+    let mut h = Rig::new(AppState::default()).sized(vec2(look::WIDTH, 3600.0));
+    h.state_mut().speech = voices();
+    click(&mut h, "Menu, closed");
+    click(&mut h, "All settings");
+    assert_eq!(h.state().asked, [Request::RefreshVoices]);
+    h.get_by_label("Hazel (OneCore)").focus();
+    h.run();
+    press(&mut h, Key::ArrowRight);
+    assert_eq!(focused(&h), "George (OneCore)");
+    assert_eq!(h.state().s.tts_voice, Some(voices().voices[1].id.clone()));
+    assert_eq!(h.state().asked, [Request::RefreshVoices]);
 }
 
 #[test]
@@ -451,7 +574,7 @@ fn menu_and_the_tabs_stay_when_the_rest_scrolls() {
 fn every_slider_has_an_edge() {
     for palette in [look::DARK, look::LIGHT, look::CONTRAST] {
         for area in ["All settings", "Pointer settings, closed", "Window settings, closed"] {
-            let mut h = Rig { palette, ..Rig::new(AppState::default()) }.sized(vec2(look::WIDTH, 2600.0));
+            let mut h = Rig { palette, ..Rig::new(AppState::default()) }.sized(vec2(look::WIDTH, 3600.0));
             if area == "All settings" {
                 click(&mut h, "Menu, closed");
             }
@@ -503,6 +626,31 @@ fn a_narrow_window_wraps_the_buttons() {
     }
 }
 
+/// Text and controls of every area stay inside the smallest window, beside its scroll bar.
+#[test]
+fn no_area_is_cut_off_in_the_smallest_window() {
+    for area in ["Menu", "All settings", "Toolbar size and contrast", "Window", "Colour", "Pointer"] {
+        let mut h = Rig::new(AppState::default()).sized(vec2(look::MIN_SIZE.x, 400.0));
+        h.state_mut().speech = voices();
+        if ["Window", "Colour", "Pointer"].contains(&area) {
+            click(&mut h, &format!("{area} settings, closed"));
+        } else {
+            click(&mut h, "Menu, closed");
+            if area != "Menu" {
+                click(&mut h, area);
+            }
+        }
+        for n in h.root().children_recursive() {
+            let node = n.accesskit_node();
+            if node.role() == Role::Label || CONTROLS.contains(&node.role()) {
+                let r = n.rect();
+                let text = node.label().or(node.value());
+                assert!(r.left() >= 0.0 && r.right() <= look::MIN_SIZE.x - 20.0, "{area}: {text:?} at {r:?}");
+            }
+        }
+    }
+}
+
 /// Pictures for the owner, off screen, in the folder `CV_SHOTS` names:
 /// `CV_SHOTS=<folder> cargo test -p app pictures -- --ignored`.
 mod pictures {
@@ -526,8 +674,8 @@ mod pictures {
         open(&mut h);
         h.remove_cursor();
         h.run();
-        // `fit_window`'s sum.
-        let height = h.state().bar.height() + 18.0;
+        // `fit_window`'s sum, and the margin that egui_kittest adds.
+        let height = h.state().bar.height() + 18.0 + 16.0;
         h.set_size(vec2(room.x, height.max(look::MIN_SIZE.y).min(room.y)));
         h
     }

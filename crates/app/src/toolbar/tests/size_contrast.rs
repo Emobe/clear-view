@@ -155,12 +155,9 @@ fn pictures_of_size_and_contrast() {
         h.get_by_label("Zoom").focus();
         h.run();
     });
-    // egui's own controls, greyed ones and an open list too.
-    shot("15.9-high-contrast-controls", vec2(look::WIDTH, 2000.0), &contrast, &|h| {
+    // Every kind of control, and greyed ones.
+    shot("15.9-high-contrast-controls", vec2(look::WIDTH, 2700.0), &contrast, &|h| {
         click(h, "Menu, closed");
         click(h, "All settings");
-        let detail = h.state().s.tts_verbosity.label();
-        h.query_all_by_role(Role::ComboBox).find(|n| n.value().as_deref() == Some(detail)).expect("Detail").click();
-        h.run();
     });
 }

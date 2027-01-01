@@ -3,7 +3,7 @@
 use egui::{Ui, vec2};
 
 use crate::toolbar::icons::Icon;
-use crate::toolbar::{Area, Frame, Request, Toolbar, look, widgets};
+use crate::toolbar::{Area, Frame, MENU, Request, Toolbar, look, widgets};
 
 const LOOK: &str = "Toolbar size and contrast";
 
@@ -23,8 +23,11 @@ pub fn show(ui: &mut Ui, bar: &mut Toolbar, frame: &mut Frame) {
             if size_contrast.clicked() {
                 bar.turn(Area::SizeContrast, false, &size_contrast);
             }
-            if entry(Some(Icon::Minimise), "Minimise").clicked() {
+            let minimise = entry(Some(Icon::Minimise), "Minimise");
+            if minimise.clicked() {
                 bar.open = None;
+                // Where it is when the toolbar comes back: this entry is gone then.
+                minimise.ctx.memory_mut(|m| m.request_focus(widgets::id(MENU)));
                 frame.asked.push(Request::Minimise);
             }
             if entry(Some(Icon::Exit), "Exit").clicked() {

@@ -89,7 +89,7 @@ pub const DISABLED: f32 = 0.72;
 pub const ROUND: CornerRadius = CornerRadius::same(6);
 /// The window's width at the start: one row of the Magnifier tab's buttons, also beside a scroll bar.
 pub const WIDTH: f32 = 1090.0;
-pub const MIN_SIZE: Vec2 = vec2(420.0, 190.0);
+pub const MIN_SIZE: Vec2 = vec2(440.0, 190.0);
 
 /// The palette for the Windows app theme. egui says `None` when Windows does not tell.
 pub fn for_theme(theme: Option<Theme>) -> Palette {
@@ -116,6 +116,12 @@ pub fn apply(ctx: &egui::Context, p: Palette) {
         return;
     }
     ctx.data_mut(|d| d.insert_temp(palette_id(), p));
+    ctx.options_mut(|o| {
+        // egui takes no click that is held for 0.8 s or moves 6 points. Windows' own buttons do, and a
+        // slow or shaking hand needs it.
+        o.input_options.max_click_duration = f64::INFINITY;
+        o.input_options.max_click_dist = 30.0;
+    });
     let mut v = if p.dark { egui::Visuals::dark() } else { egui::Visuals::light() };
     // No `override_text_color`: it would also colour the text on what is chosen in a list, which stands
     // on `on`. The text colours below reach everything else.

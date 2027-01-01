@@ -157,6 +157,8 @@ impl eframe::App for ClearViewApp {
     /// Also runs while the window is minimised, when `ui` does not.
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         if !in_front(ctx) {
+            // `ui` does not run while the window is minimised.
+            self.in_front = false;
             let seen = Seen::away(Instant::now(), self.panel.called.swap(false, Ordering::Relaxed));
             self.show_focus(seen);
         }

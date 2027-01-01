@@ -39,7 +39,8 @@ pub fn show(ui: &mut Ui, frame: &mut Frame) {
 fn number(ui: &mut Ui, frame: &mut Frame) {
     ui.push_id("zoom", |ui| {
         ui.spacing_mut().interact_size = look::ZOOM_BOX;
-        ui.spacing_mut().button_padding.x = 8.0;
+        // No higher than minus and plus.
+        ui.spacing_mut().button_padding = vec2(8.0, 0.0);
         let big = TextStyle::Name("zoom".into());
         ui.style_mut().text_styles.insert(big.clone(), FontId::new(look::NUMBER, FontFamily::Proportional));
         ui.style_mut().drag_value_text_style = big;

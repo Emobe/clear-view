@@ -271,6 +271,10 @@ fn pick<T: PartialEq + Copy>(ui: &mut Ui, value: &mut T, all: &[(T, &str, Option
     let id = |at: usize| group.with(all[at].1);
     let chosen = |value: &T| all.iter().position(|c| c.0 == *value);
     let mut stop = chosen(value).unwrap_or(0);
+    // A hotkey chose another one while this group had the focus.
+    if (0..all.len()).any(|at| at != stop && ui.memory(|m| m.has_focus(id(at)))) {
+        ui.memory_mut(|m| m.request_focus(id(stop)));
+    }
     if ui.memory(|m| m.has_focus(id(stop))) {
         let steps = ui.input_mut(|i| {
             let mut count = |key| i.count_and_consume_key(Modifiers::NONE, key) as isize;

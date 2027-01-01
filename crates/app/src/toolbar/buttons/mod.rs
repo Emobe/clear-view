@@ -53,7 +53,7 @@ pub fn icon(button: Button, s: &AppState) -> Icon {
 }
 
 /// Whether `button` can be used now: with speech off, the other Reader buttons do nothing (ADR 0074).
-fn usable(button: Button, s: &AppState) -> bool {
+pub fn usable(button: Button, s: &AppState) -> bool {
     match button {
         Button::TypingEcho | Button::MouseEcho | Button::Caret | Button::Reading => s.tts_enabled,
         _ => true,

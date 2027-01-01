@@ -220,11 +220,11 @@ fn comes_back(mut h: Harness<Rig>, edge: Edge, how: &str) {
 
 #[test]
 fn the_edge_is_remembered_and_saved_wherever_it_was_chosen() {
-    for (place, old_place, edge) in [
-        ("Docked top", "Top", Edge::Top),
-        ("Docked bottom", "Bottom", Edge::Bottom),
-        ("Docked left", "Left", Edge::Left),
-        ("Docked right", "Right", Edge::Right),
+    for (place, edge) in [
+        ("Docked top", Edge::Top),
+        ("Docked bottom", Edge::Bottom),
+        ("Docked left", Edge::Left),
+        ("Docked right", Edge::Right),
     ] {
         // Another one first, so that no edge comes back by chance.
         let other = if edge == Edge::Top { Edge::Left } else { Edge::Top };
@@ -240,13 +240,6 @@ fn the_edge_is_remembered_and_saved_wherever_it_was_chosen() {
         click(&mut h, place);
         click(&mut h, "Full screen");
         comes_back(h, edge, "chosen and left in the settings");
-
-        let mut h = start();
-        click(&mut h, "Menu, closed");
-        click(&mut h, "All settings");
-        click(&mut h, old_place);
-        click(&mut h, "Fullscreen");
-        comes_back(h, edge, "chosen and left with the old panel's controls");
     }
 }
 
