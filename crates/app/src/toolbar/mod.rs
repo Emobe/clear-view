@@ -85,6 +85,8 @@ pub struct Toolbar {
     /// The room in the window, in points. It changes with the toolbar's size too.
     room: egui::Vec2,
     height: f32,
+    /// How far the part under the tabs is scrolled.
+    offset: f32,
     /// What was open in the last frame.
     shown: Option<Area>,
     /// Something was typed in the number box with the focus, and not taken yet.
@@ -101,6 +103,7 @@ impl Default for Toolbar {
             focus,
             room: egui::Vec2::ZERO,
             height: 0.0,
+            offset: 0.0,
             shown: None,
             typed: false,
         }
@@ -135,6 +138,11 @@ impl Toolbar {
             self.keep_focus_in_view(ui);
         });
         self.height = above + rest.content_size.y;
+        let offset = rest.state.offset.y;
+        if std::mem::replace(&mut self.offset, offset) != offset {
+            // In a window that grew, egui takes back what was scrolled too far only after drawing.
+            ctx.request_repaint();
+        }
         let clip = if self.in_top_row() { ui.clip_rect() } else { rest.inner_rect };
         look::focus_ring(ui, clip);
         frame.asked
@@ -278,7 +286,8 @@ impl Toolbar {
             widgets::focus_the_first(ui.ctx());
         }
         let opened = std::mem::replace(&mut self.shown, self.open) != self.open;
-        if opened && self.open == Some(Area::AllSettings) && cfg!(feature = "tts") {
+        let voices = matches!(self.open, Some(Area::AllSettings | Area::Settings(Button::Speech)));
+        if opened && voices && cfg!(feature = "tts") {
             // Read when it is opened, not polled.
             frame.asked.push(Request::RefreshVoices);
         }

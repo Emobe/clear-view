@@ -12,8 +12,15 @@ use super::widgets::{self, Face};
 use super::{Area, Frame, Toolbar, look};
 
 /// The buttons that are finished. A tab without any stays hidden (PRODUCT.md: no dead buttons).
-const BUILT: &[Button] =
-    &[Button::Magnifier, Button::Zoom1x, Button::Window, Button::Colour, Button::Pointer, Button::Focus];
+const BUILT: &[Button] = &[
+    Button::Magnifier,
+    Button::Zoom1x,
+    Button::Window,
+    Button::Colour,
+    Button::Pointer,
+    Button::Focus,
+    Button::Speech,
+];
 
 /// The control that has the focus at the start.
 pub const FIRST: Button = Button::Magnifier;
