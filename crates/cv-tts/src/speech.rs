@@ -724,10 +724,11 @@ fn voice_status(
     match taken {
         Some(voice) => SpeechStatus {
             state: SpeechState::On,
+            refused: refused.first().map(|first| voice_label(first, &voices)),
             voices,
             speaking_with: Some(voice.id.clone()),
             saved_missing,
-            refused: refused.first().map(voice_label),
+            display_language: display_language(),
         },
         None => SpeechStatus { state: SpeechState::NoUsableVoice, ..SpeechStatus::default() },
     }
@@ -773,7 +774,7 @@ mod tests {
         let status = voice_status(list.to_vec(), taken.as_ref(), &refused, false);
         assert_eq!(status.state, SpeechState::On);
         assert_eq!(status.speaking_with, Some(voice("c").id));
-        assert_eq!(status.refused.as_deref(), Some("a (SAPI)"));
+        assert_eq!(status.refused.as_deref(), Some("a"));
         assert_eq!(status.voices.len(), 4);
     }
 

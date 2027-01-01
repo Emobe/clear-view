@@ -143,8 +143,10 @@ fn every_place_can_be_chosen_by_keyboard_and_only_that_changes() {
         tab_to(&mut h, "Window settings, closed");
         press(&mut h, Key::Enter);
         arrow_to(&mut h, place);
-        // The last one it came by on the way.
-        let last_edge = if let DisplayMode::Docked(edge) = mode { edge } else { h.state().s.last_edge };
+        assert_eq!(h.state().s, start, "only passed");
+        press(&mut h, Key::Space);
+        // Not the last one it came by on the way.
+        let last_edge = if let DisplayMode::Docked(edge) = mode { edge } else { start.last_edge };
         assert_eq!(h.state().s, AppState { display_mode: mode, last_edge, ..start }, "{place}");
         assert_eq!((h.state().bar.open, focused(&h).as_str()), (OPEN, place));
     }

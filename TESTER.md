@@ -38,7 +38,7 @@ Speech is **on** the first time you start clear-view. It says: "Clearview speech
 
 ## Toolbar
 
-Tab and Shift+Tab move between the controls. Space or Enter presses one. In a group of choices the arrow keys choose. Ctrl+Tab goes to the other tab. Esc closes what is open, and then minimises the window. Ctrl + Alt + Shift + C brings it back.
+Tab and Shift+Tab move between the controls. Space or Enter presses one. In a group of choices the arrow keys choose, except for the colour filter and the window's place: there they only move, and Space chooses. Ctrl+Tab goes to the other tab. Esc closes what is open, and then minimises the window. Ctrl + Alt + Shift + C brings it back.
 
 Every button switches one thing with a click. Some have an arrow beside them, which opens their settings.
 

@@ -14,7 +14,7 @@ const PLACES: [DisplayMode; 5] = [
 ];
 
 pub fn show(ui: &mut Ui, frame: &mut Frame) {
-    widgets::choices(ui, "Place", &mut frame.s.display_mode, &PLACES.map(|p| (p, p.label())));
+    widgets::choices_by_space(ui, "Place", &mut frame.s.display_mode, &PLACES.map(|p| (p, p.label())));
     // Greyed and not hidden in full screen, so nothing moves when the place changes.
     ui.add_enabled_ui(frame.s.display_mode != DisplayMode::Fullscreen, |ui| {
         widgets::slider(ui, "Panel size", &mut frame.s.panel_size, PANEL_SIZE_MIN..=PANEL_SIZE_MAX, 1.0, "%");

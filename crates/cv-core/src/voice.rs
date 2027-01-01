@@ -191,15 +191,138 @@ pub struct SpeechStatus {
     /// The engine would not take the first voice tried, so a later one speaks: that first voice,
     /// as the panel names it (ADR 0041). The saved setting is kept.
     pub refused: Option<String>,
+    /// The Windows display language, a BCP-47 tag. Empty when Windows does not say, or speech is
+    /// off.
+    pub display_language: String,
 }
 
-/// How the panel names a voice: "Hazel (OneCore)", "Hazel (SAPI)" (ADR 0012).
-pub fn voice_label(voice: &VoiceInfo) -> String {
+/// How the toolbar names a voice out of `all` that are installed: "Hazel", and for SAPI's "Hazel
+/// Desktop" (ADR 0078). The engine is added only when another one would have the same name: "Hazel
+/// (OneCore)".
+pub fn voice_label(voice: &VoiceInfo, all: &[VoiceInfo]) -> String {
+    let name = short_name(voice);
+    if !all.iter().any(|other| other.id != voice.id && short_name(other) == name) {
+        return name.into();
+    }
     let engine = match voice.id.engine {
         Engine::OneCore => "OneCore",
         Engine::Sapi => "SAPI",
     };
-    format!("{} ({engine})", voice.name)
+    format!("{name} ({engine})")
+}
+
+/// The same for the toolbar's list, where a voice of another language than Windows' own says which:
+/// "Haruka, Japanese".
+pub fn voice_list_label(voice: &VoiceInfo, status: &SpeechStatus) -> String {
+    let label = voice_label(voice, &status.voices);
+    let own = primary_tag(&status.display_language);
+    if own.is_empty() || voice.language.is_empty() || primary_tag(&voice.language) == own {
+        return label;
+    }
+    format!("{label}, {}", language_name(&voice.language).unwrap_or(&voice.language))
+}
+
+/// The voice's name without "Microsoft" in front and without the language SAPI's names end in, such
+/// as "Microsoft Hazel Desktop - English (Great Britain)". A tail that is not the voice's language is
+/// kept: it may be all that tells two voices apart.
+fn short_name(voice: &VoiceInfo) -> &str {
+    let full = voice.name.trim();
+    let name = full.strip_prefix("Microsoft ").unwrap_or(full).trim_start();
+    let is_language = |tail: &str| {
+        let rest = language_name(&voice.language).and_then(|language| tail.strip_prefix(language));
+        rest.is_some_and(|rest| rest.is_empty() || rest.starts_with(" ("))
+    };
+    match name.rsplit_once(" - ") {
+        Some((name, tail)) if !name.trim().is_empty() && is_language(tail) => name.trim_end(),
+        _ => name,
+    }
+}
+
+/// The voices as the toolbar lists them while its speech settings are open (ADR 0078): first those in
+/// the Windows display language, with the one that is chosen and the one that speaks, and the rest
+/// after a press on "More voices". Made anew each time the settings are opened.
+///
+/// What is in the first part stays there. Else a voice of another language would be gone from under
+/// the arrow keys as soon as the next one is chosen, and one chosen from the rest would change places.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct VoiceList {
+    first: Vec<VoiceId>,
+    /// "More voices" was pressed.
+    pub more: bool,
+}
+
+impl VoiceList {
+    /// The places in `status.voices` of the first part and of the rest. All are in the first part when
+    /// none speaks the display language.
+    pub fn parts(&mut self, status: &SpeechStatus, chosen: Option<&VoiceId>) -> (Vec<usize>, Vec<usize>) {
+        let voices = &status.voices;
+        let own = primary_tag(&status.display_language);
+        let is_own = |v: &VoiceInfo| !own.is_empty() && primary_tag(&v.language) == own;
+        let all = !voices.iter().any(is_own);
+        // After the press only the rest may grow.
+        for v in voices.iter().filter(|_| !self.more) {
+            let used = Some(&v.id) == chosen || Some(&v.id) == status.speaking_with.as_ref();
+            if (all || used || is_own(v)) && !self.first.contains(&v.id) {
+                self.first.push(v.id.clone());
+            }
+        }
+        let first = self.first.iter().filter_map(|id| voices.iter().position(|v| v.id == *id)).collect();
+        let rest = (0..voices.len()).filter(|at| !self.first.contains(&voices[*at].id)).collect();
+        (first, rest)
+    }
+}
+
+/// The part of a BCP-47 tag that names the language, in lower case: "en" of "en-GB".
+fn primary_tag(tag: &str) -> String {
+    tag.split('-').next().unwrap_or("").to_ascii_lowercase()
+}
+
+/// The English name of a tag's language, for the languages that Windows has voices for.
+fn language_name(tag: &str) -> Option<&'static str> {
+    Some(match primary_tag(tag).as_str() {
+        "ar" => "Arabic",
+        "bg" => "Bulgarian",
+        "ca" => "Catalan",
+        "cs" => "Czech",
+        "cy" => "Welsh",
+        "da" => "Danish",
+        "de" => "German",
+        "el" => "Greek",
+        "en" => "English",
+        "es" => "Spanish",
+        "et" => "Estonian",
+        "fi" => "Finnish",
+        "fr" => "French",
+        "ga" => "Irish",
+        "he" => "Hebrew",
+        "hi" => "Hindi",
+        "hr" => "Croatian",
+        "hu" => "Hungarian",
+        "id" => "Indonesian",
+        "it" => "Italian",
+        "ja" => "Japanese",
+        "ko" => "Korean",
+        "lt" => "Lithuanian",
+        "lv" => "Latvian",
+        "ms" => "Malay",
+        "nb" | "nn" | "no" => "Norwegian",
+        "nl" => "Dutch",
+        "pl" => "Polish",
+        "pt" => "Portuguese",
+        "ro" => "Romanian",
+        "ru" => "Russian",
+        "sk" => "Slovak",
+        "sl" => "Slovenian",
+        "sv" => "Swedish",
+        "ta" => "Tamil",
+        "te" => "Telugu",
+        "th" => "Thai",
+        "tr" => "Turkish",
+        "uk" => "Ukrainian",
+        "vi" => "Vietnamese",
+        "zh" => "Chinese",
+        _ => return None,
+    })
 }
 
 /// The line the panel shows under the voice picker, or None when there is nothing to say.
@@ -221,7 +344,7 @@ pub fn voice_note(status: &SpeechStatus) -> Option<String> {
                     .speaking_with
                     .as_ref()
                     .and_then(|id| status.voices.iter().find(|v| &v.id == id))
-                    .map_or_else(|| "the default voice".to_string(), voice_label)
+                    .map_or_else(|| "the default voice".to_string(), |v| voice_label(v, &status.voices))
             };
             // A missing saved voice is said first: it is the user's own choice that is gone.
             if status.saved_missing {
@@ -235,15 +358,14 @@ pub fn voice_note(status: &SpeechStatus) -> Option<String> {
 
 fn sapi_for_language<'a>(voices: &'a [VoiceInfo], language: &str) -> Option<&'a VoiceInfo> {
     let sapi = || voices.iter().filter(|v| v.id.engine == Engine::Sapi);
-    let primary = |tag: &str| tag.split('-').next().unwrap_or("").to_ascii_lowercase();
     sapi()
         .find(|v| v.language.eq_ignore_ascii_case(language))
         .or_else(|| {
-            let want = primary(language);
+            let want = primary_tag(language);
             if want.is_empty() {
                 return None;
             }
-            sapi().find(|v| primary(&v.language) == want)
+            sapi().find(|v| primary_tag(&v.language) == want)
         })
 }
 
@@ -468,9 +590,144 @@ mod tests {
     }
 
     #[test]
-    fn labels_name_the_engine() {
-        assert_eq!(voice_label(&voice(Engine::OneCore, "Hazel", "en-GB")), "Hazel (OneCore)");
-        assert_eq!(voice_label(&voice(Engine::Sapi, "Hazel", "en-GB")), "Hazel (SAPI)");
+    fn the_engine_is_named_only_for_two_of_one_name() {
+        let two = [voice(Engine::OneCore, "Microsoft Hazel", "en-GB"), voice(Engine::Sapi, "Hazel - English", "en-GB")];
+        assert_eq!(voice_label(&two[0], &two), "Hazel (OneCore)");
+        assert_eq!(voice_label(&two[1], &two), "Hazel (SAPI)");
+        assert_eq!(voice_label(&two[0], &two[..1]), "Hazel");
+    }
+
+    /// The sixteen voices of the PC that ADR 0078 was written on.
+    fn sixteen() -> SpeechStatus {
+        let onecore = [
+            ("George", "en-GB"),
+            ("David", "en-US"),
+            ("Susan", "en-GB"),
+            ("Hazel", "en-GB"),
+            ("Zira", "en-US"),
+            ("Ayumi", "ja-JP"),
+            ("Haruka", "ja-JP"),
+            ("Paulina", "pl-PL"),
+            ("Ichiro", "ja-JP"),
+            ("Adam", "en-GB"),
+            ("Mark", "en-US"),
+        ];
+        let sapi = [
+            ("Hazel Desktop - English (Great Britain)", "en-GB"),
+            ("David Desktop - English (United States)", "en-US"),
+            ("Zira Desktop - English (United States)", "en-US"),
+            ("Haruka Desktop - Japanese", "ja-JP"),
+            ("Paulina Desktop - Polish", "pl-PL"),
+        ];
+        let all = |engine, names: &[(&str, &str)]| -> Vec<VoiceInfo> {
+            names.iter().map(|(name, language)| voice(engine, &format!("Microsoft {name}"), language)).collect()
+        };
+        let voices = [all(Engine::OneCore, &onecore), all(Engine::Sapi, &sapi)].concat();
+        let speaking_with = Some(voices[0].id.clone());
+        let display_language = "en-GB".into();
+        SpeechStatus { state: SpeechState::On, voices, speaking_with, display_language, ..SpeechStatus::default() }
+    }
+
+    fn labels(s: &SpeechStatus, places: &[usize]) -> Vec<String> {
+        places.iter().map(|at| voice_list_label(&s.voices[*at], s)).collect()
+    }
+
+    const ENGLISH: [&str; 10] =
+        ["George", "David", "Susan", "Hazel", "Zira", "Adam", "Mark", "Hazel Desktop", "David Desktop", "Zira Desktop"];
+
+    #[test]
+    fn first_the_voices_of_the_display_language_and_the_rest_with_theirs() {
+        let s = sixteen();
+        let mut list = VoiceList::default();
+        for more in [false, true] {
+            list.more = more;
+            let (first, rest) = list.parts(&s, None);
+            assert_eq!(labels(&s, &first), ENGLISH);
+            assert_eq!(
+                labels(&s, &rest),
+                [
+                    "Ayumi, Japanese",
+                    "Haruka, Japanese",
+                    "Paulina, Polish",
+                    "Ichiro, Japanese",
+                    "Haruka Desktop, Japanese",
+                    "Paulina Desktop, Polish"
+                ]
+            );
+        }
+        let polish = SpeechStatus { display_language: "PL".into(), speaking_with: None, ..sixteen() };
+        let (first, rest) = VoiceList::default().parts(&polish, None);
+        assert_eq!((labels(&polish, &first), rest.len()), (vec!["Paulina".into(), "Paulina Desktop".into()], 14));
+    }
+
+    #[test]
+    fn a_used_voice_of_another_language_is_in_the_first_part_and_stays() {
+        let mut s = sixteen();
+        let id = |name: &str| sixteen().voices.into_iter().find(|v| v.name.ends_with(name)).unwrap().id;
+        s.speaking_with = Some(id("Ichiro"));
+        let mut list = VoiceList::default();
+        let (first, rest) = list.parts(&s, Some(&id("Paulina")));
+        assert_eq!((first.len(), rest.len()), (12, 4));
+        assert!(labels(&s, &first).contains(&"Paulina, Polish".into()) && labels(&s, &first).contains(&"Ichiro, Japanese".into()));
+        // Another one is chosen and speaks: nothing moves.
+        s.speaking_with = Some(id("George"));
+        assert_eq!(list.parts(&s, Some(&id("George"))), (first.clone(), rest.clone()));
+        // Nor when one of the rest is chosen after "More voices".
+        list.more = true;
+        s.speaking_with = Some(id("Ayumi"));
+        assert_eq!(list.parts(&s, Some(&id("Ayumi"))), (first, rest));
+        // Opened anew, only what is used now.
+        assert_eq!(VoiceList::default().parts(&s, Some(&id("Ayumi"))).0.len(), 11);
+    }
+
+    #[test]
+    fn without_a_voice_of_the_display_language_all_are_listed() {
+        for (language, label) in [("de-DE", "George, English"), ("", "George")] {
+            let s = SpeechStatus { display_language: language.into(), ..sixteen() };
+            let (first, rest) = VoiceList::default().parts(&s, None);
+            assert_eq!((first, rest), ((0..16).collect(), vec![]), "{language:?}");
+            assert_eq!(voice_list_label(&s.voices[0], &s), label);
+        }
+        assert_eq!(VoiceList::default().parts(&SpeechStatus::default(), None), (vec![], vec![]));
+    }
+
+    #[test]
+    fn a_voice_that_is_gone_leaves_the_list() {
+        let mut s = sixteen();
+        let mut list = VoiceList::default();
+        list.parts(&s, None);
+        s.voices.remove(1);
+        let (first, rest) = list.parts(&s, None);
+        assert_eq!((first.len(), rest.len()), (9, 6));
+        assert!(!labels(&s, &first).contains(&"David".into()));
+    }
+
+    #[test]
+    fn only_the_language_is_cut_off_a_name() {
+        for (name, language, short) in [
+            ("Microsoft Hazel Desktop - English (Great Britain)", "en-GB", "Hazel Desktop"),
+            ("Microsoft Aria Online (Natural) - English (United States)", "en-US", "Aria Online (Natural)"),
+            ("Microsoft Huihui Desktop - Chinese (Simplified)", "zh-CN", "Huihui Desktop"),
+            // Not its language, or none that is known.
+            ("Amy - Child", "en-GB", "Amy - Child"),
+            ("Amy - Englishman", "en-GB", "Amy - Englishman"),
+            ("Anna - English", "xx-YY", "Anna - English"),
+            // Nothing would be left.
+            ("Microsoft ", "en-GB", "Microsoft"),
+            ("English - English", "en-GB", "English"),
+            ("MicrosoftVoice", "en-GB", "MicrosoftVoice"),
+        ] {
+            let v = voice(Engine::Sapi, name, language);
+            assert_eq!(voice_label(&v, std::slice::from_ref(&v)), short);
+        }
+    }
+
+    #[test]
+    fn a_language_without_a_name_gives_its_tag() {
+        let mut s = sixteen();
+        s.voices[1].language = "xx-YY".into();
+        s.voices[2].language = String::new();
+        assert_eq!(labels(&s, &[1, 2]), ["David, xx-YY", "Susan"]);
     }
 
     fn status(state: SpeechState, saved_missing: bool) -> SpeechStatus {
@@ -480,6 +737,7 @@ mod tests {
             speaking_with: Some(id(Engine::OneCore, "oc-george")),
             saved_missing,
             refused: None,
+            display_language: "en-GB".into(),
         }
     }
 
@@ -554,13 +812,13 @@ mod tests {
 
     #[test]
     fn a_refused_voice_is_named_with_the_voice_that_speaks() {
-        let s = SpeechStatus { refused: Some("sapi-david (SAPI)".into()), ..status(SpeechState::On, false) };
-        assert_eq!(voice_note(&s).unwrap(), "sapi-david (SAPI) could not be used. Speaking with oc-george (OneCore).");
+        let s = SpeechStatus { refused: Some("sapi-david".into()), ..status(SpeechState::On, false) };
+        assert_eq!(voice_note(&s).unwrap(), "sapi-david could not be used. Speaking with oc-george.");
     }
 
     #[test]
     fn a_missing_saved_voice_is_said_before_a_refused_one() {
-        let s = SpeechStatus { refused: Some("oc-hazel (OneCore)".into()), ..status(SpeechState::On, true) };
+        let s = SpeechStatus { refused: Some("oc-hazel".into()), ..status(SpeechState::On, true) };
         let note = voice_note(&s).unwrap();
         assert!(note.contains("not installed"));
         assert!(!note.contains("could not be used"));
@@ -585,7 +843,7 @@ mod tests {
     fn a_missing_saved_voice_names_the_voice_that_speaks() {
         let note = voice_note(&status(SpeechState::On, true)).unwrap();
         assert!(note.contains("not installed"));
-        assert!(note.contains("oc-george (OneCore)"));
+        assert!(note.ends_with("Speaking with oc-george."));
     }
 
     #[test]
