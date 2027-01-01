@@ -16,6 +16,7 @@ use egui_kittest::kittest::{NodeT, Queryable};
 use super::{Area, Around, Request, Toolbar, look};
 
 mod size_contrast;
+mod sliders;
 mod window;
 
 pub struct Rig {
@@ -411,14 +412,14 @@ fn every_setting_of_the_old_panel_has_a_place() {
         ("Window", "Full screen|Docked top|Docked bottom|Docked left|Docked right|Panel size|\
                     Move the panel to the monitor being magnified"),
         ("Colour", "None|Inverted|Greyscale|Greyscale inverted"),
-        ("Pointer", "Real shape|Circle|Pointer size|Outline width|Fill colour, red|Outline colour, red"),
+        ("Pointer", "Real shape|Circle|Pointer size|Outline width|Fill colour|Outline colour|Custom colour"),
         ("Picture and text", "Follow speed|Bilinear|Bicubic|Sharp|Smooth edges|Edge threshold|Sharpen text edges|\
                               Strength|Remove colour fringes from text|Redraw text from its font (Brave, Chrome, Edge)"),
         ("Speech", "Hazel (OneCore)|Volume|Rate|Brief|Normal|Full|Test voice|Stop"),
         ("Typing echo", "Off|Characters|Words|Characters and words"),
         ("Mouse echo", "Off|Word|Line|Hover delay"),
         ("Reading", "Word|Line|Sentence|Paragraph|Off|Frame|Underline|Block|\
-                     Highlight thickness|Highlight colour, red"),
+                     Highlight thickness|Highlight colour|Custom colour"),
     ] {
         let mut h = Rig::new(AppState::default()).sized(vec2(look::WIDTH, 2000.0));
         h.state_mut().speech = voices();
@@ -452,14 +453,14 @@ fn every_picture_setting_works_by_keyboard() {
         press(&mut h, key);
     };
     to("Sharpen text edges", Key::Space);
-    to("Strength", Key::ArrowLeft);
+    to("Strength", Key::ArrowDown);
     to("Remove colour fringes from text", Key::Space);
     to("Redraw text from its font (Brave, Chrome, Edge)", Key::Space);
-    to("Follow speed", Key::ArrowRight);
+    to("Follow speed", Key::ArrowUp);
     // Right twice from Bicubic: what is for the others is greyed then, and the edge threshold is not.
     to("Bicubic", Key::ArrowRight);
     to("Sharp", Key::ArrowRight);
-    to("Edge threshold", Key::ArrowRight);
+    to("Edge threshold", Key::ArrowUp);
     let s = h.state().s.clone();
     let want = AppState {
         interpolation: Interpolation::CleanEdge,
@@ -651,12 +652,10 @@ fn a_typed_number_counts_when_the_focus_leaves() {
 fn a_screen_reader_gets_tidy_numbers_and_each_name_once() {
     let mut h = Rig::new(AppState::default()).sized(vec2(look::WIDTH, 400.0));
     open(&mut h, "Picture and text");
-    for role in [Role::Slider, Role::SpinButton] {
-        let n = h.get_by_role_and_label(role, "Follow speed");
-        let n = n.accesskit_node();
-        assert_eq!((n.numeric_value(), n.min_numeric_value(), n.max_numeric_value()), (Some(0.15), Some(0.01), Some(1.0)));
-        assert_eq!(n.value().as_deref(), Some("0.15"));
-    }
+    let n = h.get_by_role_and_label(Role::SpinButton, "Follow speed");
+    let n = n.accesskit_node();
+    assert_eq!((n.numeric_value(), n.min_numeric_value(), n.max_numeric_value()), (Some(0.15), Some(0.01), Some(1.0)));
+    assert_eq!(n.value().as_deref(), Some("0.15"));
     let names = |role| -> Vec<String> {
         let all = h.root().children_recursive().filter(|n| n.accesskit_node().role() == role && !n.accesskit_node().is_hidden());
         all.filter_map(|n| n.accesskit_node().label().or(n.accesskit_node().value())).collect()
@@ -808,17 +807,18 @@ fn menu_and_the_tabs_stay_when_the_rest_scrolls() {
     let mut h = Rig::new(AppState::default()).sized(vec2(look::WIDTH, 300.0));
     click(&mut h, "Menu, closed");
     click(&mut h, "Picture and text");
-    h.get_all_by_label("Follow speed").next().unwrap().focus();
+    h.get_by_role_and_label(Role::SpinButton, "Follow speed").focus();
     h.run();
     let menu = h.get_by_label("Menu, open").rect();
     assert!(menu.top() >= 0.0 && menu.bottom() <= 70.0, "{menu:?}");
-    let last = h.get_by_role_and_label(Role::Slider, "Follow speed").rect();
+    let last = h.get_by_role_and_label(Role::SpinButton, "Follow speed").rect();
     assert!(last.top() >= menu.bottom() && last.bottom() <= 300.0, "{last:?}");
 }
 
 #[test]
 fn nothing_stays_scrolled_when_the_window_grows() {
-    let mut h = Rig::new(AppState::default()).sized(vec2(look::WIDTH, 260.0));
+    let custom = AppState { pointer_outline_colour: [1, 2, 3], ..AppState::default() };
+    let mut h = Rig::new(custom).sized(vec2(look::WIDTH, 260.0));
     enter(&mut h, "Pointer settings, closed");
     let top = |h: &Harness<Rig>| h.get_by_role_and_label(Role::Button, "Magnifier").rect().top();
     h.get_all_by_label("Outline colour, blue").next().unwrap().focus();
@@ -827,34 +827,6 @@ fn nothing_stays_scrolled_when_the_window_grows() {
     h.set_size(vec2(look::WIDTH, 1400.0));
     h.run();
     assert!(top(&h) > 60.0, "{}", top(&h));
-}
-
-/// ADR 0075: the empty part of a slider has an edge of the line's colour, in every palette and every
-/// area.
-#[test]
-fn every_slider_has_an_edge() {
-    for palette in [look::DARK, look::LIGHT, look::CONTRAST] {
-        for area in ["Picture and text", "Pointer", "Window", "Speech", "Mouse echo", "Reading"] {
-            let mut h = Rig { palette, ..Rig::new(AppState::default()) }.sized(vec2(look::WIDTH, 3600.0));
-            open(&mut h, area);
-            let sliders: Vec<_> = h.query_all_by_role(Role::Slider).map(|n| n.rect()).collect();
-            assert!(!sliders.is_empty());
-            let edges: Vec<_> = h
-                .output()
-                .shapes
-                .iter()
-                .filter_map(|s| match &s.shape {
-                    // Of a greyed slider it is fainter, as everything on it.
-                    egui::Shape::Rect(r) if r.fill == egui::Color32::TRANSPARENT && r.stroke.width == 1.5 => Some(r.rect),
-                    _ => None,
-                })
-                .collect();
-            for slider in sliders {
-                let edge = edges.iter().find(|e| (e.center() - slider.center()).length() < 1.0);
-                assert!(edge.is_some_and(|e| e.width() == slider.width()), "{area}: {slider:?}");
-            }
-        }
-    }
 }
 
 #[test]

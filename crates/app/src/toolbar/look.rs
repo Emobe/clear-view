@@ -133,7 +133,6 @@ pub fn apply(ctx: &egui::Context, p: Palette) {
     v.faint_bg_color = p.button;
     v.selection.bg_fill = p.on;
     v.selection.stroke = Stroke::new(2.0, p.on_text);
-    v.slider_trailing_fill = true;
     v.warn_fg_color = p.error;
     v.error_fg_color = p.error;
     v.disabled_alpha = DISABLED;

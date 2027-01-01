@@ -106,14 +106,20 @@ fn a_settings_area_says_its_name_and_its_groups() {
     t.said();
     assert_eq!(t.press(Key::Enter), ["Speech settings, Voice, Hazel (OneCore), radio button, checked, 1 of 2"]);
     assert_eq!(t.press(Key::ArrowRight), ["George (OneCore), radio button, checked, 2 of 2"]);
-    assert_eq!(t.press(Key::Tab), ["Volume, slider, 80"]);
-    assert_eq!(t.press(Key::ArrowRight), ["81"]);
-    assert_eq!(t.press(Key::Tab), ["Volume, edit, 81"]);
+    assert_eq!(t.press(Key::Tab), ["Volume, edit, 80"]);
+    assert_eq!(t.press(Key::ArrowUp), ["85"], "only the new number");
+    assert_eq!(t.press(Key::PageDown), ["65"]);
     t.h.event(egui::Event::Text("7".into()));
     assert_eq!(t.said(), ["7"], "as it is typed");
     let esc = t.press(Key::Escape);
-    assert_eq!(esc, ["81"], "dropped");
+    assert_eq!(esc, ["65"], "dropped");
     assert_eq!(t.press(Key::Escape), ["Speech settings, closed, button"]);
+    // A number that has a unit is said with it, like the zoom.
+    click(&mut t.h, "Mouse echo settings, closed");
+    t.said();
+    t.h.get_by_role_and_label(Role::SpinButton, "Hover delay").focus();
+    assert_eq!(t.said(), ["Mouse echo settings, Hover delay, edit, 300 ms"]);
+    assert_eq!(t.press(Key::ArrowUp), ["350 ms"]);
 }
 
 #[test]
@@ -178,7 +184,7 @@ fn what_a_hotkey_changes_is_not_said_here_and_is_remembered() {
 
     // Mouse echo off greys the delay, and the focus goes back to the arrow.
     click(&mut t.h, "Mouse echo settings, closed");
-    t.h.get_by_role_and_label(Role::Slider, "Hover delay").focus();
+    t.h.get_by_role_and_label(Role::SpinButton, "Hover delay").focus();
     t.said();
     while t.h.state().s.tts_mouse_echo != cv_core::MouseEchoMode::Off {
         hotkey(&mut t, Action::CycleMouseEcho);

@@ -251,7 +251,9 @@ impl Toolbar {
         if !self.in_top_row()
             && let Some(r) = ui.ctx().read_response(self.focus)
         {
-            ui.scroll_to_rect(r.rect.expand(look::GAP), None);
+            // The name of a slider stands over the box with the number, which has the focus.
+            let part = r.rect.union(widgets::part_to_see(&r));
+            ui.scroll_to_rect(part.expand(look::GAP), None);
         }
     }
 
@@ -332,6 +334,7 @@ impl Toolbar {
         if opened {
             // Something with the focus may be gone, which shows in the next frame.
             ui.ctx().request_repaint();
+            widgets::forget_custom(ui.ctx());
         }
         if opened && self.open == Some(Area::Settings(Button::Speech)) {
             // Read when it is opened, not polled.
@@ -364,7 +367,9 @@ impl Toolbar {
                 use egui::Event::{Cut, Key as Pressed, Paste, Text};
                 matches!(e, Text(_) | Paste(_) | Cut | Pressed { key: Key::Backspace | Key::Delete, pressed: true, .. })
             });
-            (typed, i.key_pressed(Key::Enter))
+            // A step in the box takes the place of what was typed there.
+            let taken = [Key::Enter, Key::ArrowUp, Key::ArrowDown, Key::PageUp, Key::PageDown];
+            (typed, taken.iter().any(|key| i.key_pressed(*key)))
         });
         self.typed = !taken && (self.typed || typed && ctx.text_edit_focused());
     }

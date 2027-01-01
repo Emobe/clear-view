@@ -16,7 +16,7 @@ const PLACES: [(&str, DisplayMode); 5] = [
 const SIZE: &str = "Panel size";
 const FOLLOW: &str = "Move the panel to the monitor being magnified";
 /// What is greyed in full screen.
-const OF_THE_PANEL: [(Role, &str); 3] = [(Role::Slider, SIZE), (Role::SpinButton, SIZE), (Role::CheckBox, FOLLOW)];
+const OF_THE_PANEL: [(Role, &str); 2] = [(Role::SpinButton, SIZE), (Role::CheckBox, FOLLOW)];
 const OPEN: Option<Area> = Some(Area::Settings(Button::Window));
 
 fn docked(edge: Edge) -> AppState {
@@ -121,7 +121,6 @@ fn the_settings_have_names_and_roles() {
             "RadioButton Docked bottom",
             "RadioButton Docked left",
             "RadioButton Docked right",
-            "Slider Panel size",
             "SpinButton Panel size",
             "CheckBox Move the panel to the monitor being magnified",
         ]
@@ -151,18 +150,16 @@ fn every_place_can_be_chosen_by_keyboard_and_only_that_changes() {
 }
 
 #[test]
-fn the_panel_size_by_keyboard_goes_in_steps_of_one_and_stays_in_range() {
+fn the_panel_size_by_keyboard_goes_in_steps_and_stays_in_range() {
     let start = AppState { panel_size: 40, ..docked(Edge::Top) };
     let mut h = Rig::new(start.clone()).harness();
     enter(&mut h, "Window settings, closed");
-    // The slider and its box have the same name; the slider comes first.
     tab_to(&mut h, SIZE);
-    for key in [Key::ArrowRight, Key::ArrowRight, Key::ArrowLeft] {
+    for key in [Key::ArrowUp, Key::ArrowUp, Key::ArrowDown] {
         press(&mut h, key);
     }
-    assert_eq!(h.state().s, AppState { panel_size: 41, ..start });
+    assert_eq!(h.state().s, AppState { panel_size: 45, ..start });
 
-    press(&mut h, Key::Tab);
     for (typed, size) in [("55", 55), ("5", 10), ("95", 90)] {
         // Still there after Enter, and what is typed takes the place of the last number.
         assert!(h.get_by_role_and_label(Role::SpinButton, SIZE).is_focused(), "before {typed}");
@@ -244,7 +241,7 @@ fn the_edge_is_remembered_and_saved_wherever_it_was_chosen() {
 }
 
 /// The button and the choices go to the next line in a narrow window, and nothing is cut off, the
-/// text beside the slider included.
+/// name of the slider included.
 #[test]
 fn a_narrow_window_cuts_nothing_off() {
     let mut h = Rig::new(docked(Edge::Top)).sized(vec2(look::MIN_SIZE.x, 700.0));
