@@ -404,7 +404,7 @@ fn main() -> eframe::Result {
 
     // Settings saver thread: writes settings.json when AppState changes
     let settings_shutdown = Arc::new(AtomicBool::new(false));
-    let settings_handle = settings::spawn_saver(shared.clone(), settings_shutdown.clone());
+    let settings_handle = settings::spawn_saver(shared.clone(), loaded.unknown, settings_shutdown.clone());
 
     // The toolbar on the main thread (ADR 0073).
     let state_for_egui = shared.clone();
