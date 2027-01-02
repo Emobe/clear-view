@@ -14,6 +14,17 @@ pub fn lerp_toward(current: f32, target: f32, alpha: f32) -> f32 {
     current + (target - current) * alpha
 }
 
+/// The part of the view on each side in which the pointer never is while the view follows it (ADR
+/// 0081). At 10x in full screen on 1920x1080 it is as big as a pointer of the default size.
+pub const KEEP_IN: f32 = 0.1;
+
+/// The view's centre on one axis, moved just far enough that `pointer` is at least `margin` of the
+/// view away from its edge (ADR 0081). `view` is the view's size in the same pixels.
+pub fn keep_in_view(centre: f32, pointer: f32, view: f32, margin: f32) -> f32 {
+    let reach = view * (0.5 - margin);
+    centre.clamp(pointer - reach, pointer + reach)
+}
+
 /// Convert a virtual-screen coordinate to monitor-local (DXGI frame) space.
 pub fn to_monitor_local(virtual_coord: f32, monitor_origin: i32) -> f32 {
     virtual_coord - monitor_origin as f32
@@ -261,6 +272,39 @@ mod tests {
         let a = lerp_toward(0.0, 100.0, smooth_alpha(speed, 1.0 / 60.0));
         let two = lerp_toward(a, 100.0, smooth_alpha(speed, 1.0 / 60.0));
         assert!(approx(one, two));
+    }
+
+    #[test]
+    fn a_pointer_inside_the_margin_leaves_the_view_alone() {
+        for pointer in [60.0, 100.0, 140.0] {
+            assert_eq!(keep_in_view(100.0, pointer, 100.0, KEEP_IN), 100.0, "{pointer}");
+        }
+    }
+
+    #[test]
+    fn a_pointer_past_the_margin_takes_the_view_along() {
+        // 40 from the centre is as far as it may be in a view of 100.
+        assert_eq!(keep_in_view(100.0, 150.0, 100.0, KEEP_IN), 110.0);
+        assert_eq!(keep_in_view(100.0, 50.0, 100.0, KEEP_IN), 90.0);
+        assert_eq!(keep_in_view(100.0, 5000.0, 100.0, KEEP_IN), 4960.0);
+    }
+
+    #[test]
+    fn a_margin_of_half_the_view_centres() {
+        assert_eq!(keep_in_view(100.0, 130.0, 100.0, 0.5), 130.0);
+    }
+
+    #[test]
+    fn at_the_edge_of_the_screen_the_pointer_stays_in_the_crop() {
+        for zoom in [1.0, 1.5, 4.0, 20.0] {
+            for (px, py) in [(0.0, 0.0), (1919.0, 1079.0), (3.0, 540.0), (960.0, 1079.0)] {
+                let view = compute_crop(960.0, 540.0, 1920, 1080, zoom, 1920.0, 1080.0);
+                let cx = keep_in_view(960.0, px, view.src_w, KEEP_IN);
+                let cy = keep_in_view(540.0, py, view.src_h, KEEP_IN);
+                let crop = compute_crop(cx, cy, 1920, 1080, zoom, 1920.0, 1080.0);
+                assert!(pointer_in_output(px, py, &crop, 1920, 1080).is_some(), "{px},{py} at {zoom}x");
+            }
+        }
     }
 
     #[test]
