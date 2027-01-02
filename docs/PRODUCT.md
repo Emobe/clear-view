@@ -85,6 +85,15 @@ v1 is done when the tester uses Clearview instead of ZoomText for a full week of
 - **M11 Toolbar at high zoom**: every control can be read and set at 14x. Done when you have used it there.
 - **M12 Toolbar before the tester**: plain words, Picture and text on the Magnifier tab, a reset that can be undone, and a version number. Done when you have approved it.
 
+The plan for 2027 (your decision, 2027-01-02), Phases 21 to 26 in docs/ROADMAP.md. Each is done when you have tried it.
+
+- **M13 Never a stuck screen**: no frozen or black picture without a way out, the pointer always in view, settings that survive, and starting with Windows.
+- **M14 Speech for the window, controls and typing**: alerts and tooltips, say again, spelling, selections, lock keys and capitals.
+- **M15 Following at 10x**: edge or centred, the pointer brought into view, 1x and back, a look at the whole screen.
+- **M16 Colours and marks**: a key for your colours, invert brightness, contrast, two colours, and marks on the text cursor, pointer and focus.
+- **M17 Keys**: hotkeys you can change, a ZoomText-like set, plain keys while reading, and wheel zoom.
+- **M18 Reading in more places**: Word, Outlook and PDFs, reading from the mouse, and reading with speech off.
+
 ## Toolbar (M8 to M12)
 
 A toolbar replaces the settings panel. It is laid out like ZoomText's, without copying its icons, branding or artwork. It is built before the tester's week (your decision, 2026-12-31). The numbered plan is Phases 15 and 17 to 20 in docs/ROADMAP.md.

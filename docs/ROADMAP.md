@@ -1,6 +1,6 @@
 # ROADMAP
 
-Windows v1 only. Read docs/PRODUCT.md first: it says what v1 is and what it isn't, and it wins if this file disagrees with it. Speech (v1.1) is planned in "Speech track (v1.1)" below, and redrawn text (M7) in Phase 14. The toolbar that replaces the settings panel is planned in Phases 15, 17 and 18 (M8 to M10), and Phase 16 compares Clearview with ZoomText. Other work after v1 is listed under "Later" in PRODUCT.md and is not planned here.
+Windows v1 only. Read docs/PRODUCT.md first: it says what v1 is and what it isn't, and it wins if this file disagrees with it. Speech (v1.1) is planned in "Speech track (v1.1)" below, and redrawn text (M7) in Phase 14. The toolbar that replaces the settings panel is planned in Phases 15, 17 and 18 (M8 to M10), and Phase 16 compares Clearview with ZoomText. The plan for 2027 is Phases 21 to 26 (M13 to M18). Other work after v1 is listed under "Later" in PRODUCT.md and is not planned here.
 
 Numbered items. Commands take the number: `/flow:step 1.3`, `/flow:adr 2.1`. Status lives in docs/STATUS.md, decisions in docs/adr/. Each phase ends in a state that builds, runs and does not regress the one before. Items marked (ADR first) need an Accepted ADR before any code. Items marked (you) are done by you, not the agent: `/flow:next` tells you what to do, and you run `/flow:approve` with that number once it's done.
 
@@ -10,7 +10,7 @@ Numbered items. Commands take the number: `/flow:step 1.3`, `/flow:adr 2.1`. Sta
 
 ## Rules for every step
 
-- No speech work unless the step names it. Steps in the speech track (Phases 8 to 13) follow "Rules for speech steps" below. cv-tts stays behind its feature flag and is not touched unless a step names it.
+- No speech work unless the step names it. Steps in the speech track (Phases 8 to 13), in Phases 22 and 26, and 23.3c follow "Rules for speech steps" below. cv-tts stays behind its feature flag and is not touched unless a step names it.
 - Any step that uses a Windows API or a crate API checks the current Microsoft docs and the docs for the pinned crate version before writing code. Don't rely on memory. Record what was checked, with links, in the PR description.
 - One step, one branch, one PR. If a step turns out bigger than expected, stop and propose sub-items in docs/NEXT.md instead of carrying on.
 - Every step ends with a short "Verify" list for you to run by hand on Windows. Nothing goes in STATUS "Works" until you've run it.
@@ -360,6 +360,82 @@ Planned 2027-01-01 from what the review of the whole toolbar left, at your reque
 20.4 With speech off, the buttons that need it say so and don't look switched on.
 20.5 Menu > Reset settings, with Undo reset. M12 is done when 20.2 to 20.6 are approved.
 20.6 Menu > About: version and build.
+
+## Phase 21: Never leave a stuck screen (M13)
+
+Phases 21 to 26 were planned 2027-01-02 from the research in docs/research/ (summary: docs/research/PLAN_2027.md), at your request. They don't wait for the tester. How to build each, with sources: docs/research/08-how-to-build-windows.md.
+
+21.1 (ADR first) Giving up and coming back. When capture gives errors and no good picture for about 2 s, or no first picture for 3 s: hide the overlay, show the system cursor, say why in speech and on the toolbar, and come back at the next good picture. A still screen is not a failure. Quiet on the lock screen and admin prompts. A dev switch makes capture fail, so it can be tried. The ADR also covers 21.2.
+21.2 Recover when the graphics device is lost: rebuild the drawing side, at most three times with a pause between, never flashing, then give up as in 21.1. Today every failed draw counts as a resize, and wgpu's default error handler panics.
+21.3 A value this version doesn't know resets that one setting, not the whole settings file. Unknown settings are kept when the file is saved. Comes before any step that adds a new saved value (24.1, 24.2).
+21.4 (ADR first) The pointer never leaves the view, whatever the follow speed. At 10x on 1920x1080 with the default speed it can leave at about 570 pixels a second up or down (worked out from the code, not seen). The ADR also decides edge or centred following for 23.1.
+21.5 (ADR first) One running copy (starting it again brings up the toolbar of the first), a log file, no console window. The ADR also covers 21.6.
+21.6 Switches for "Start with Windows" and "Start magnified", both off by default. It magnifies only after the first good picture.
+21.7 (you) A forced picture failure, fast circles at 10x, sleep and wake, lock and unlock, an admin prompt, a resolution change, a screen turned to portrait. M13 is done when this passes.
+
+## Phase 22: Speech for the window, controls and typing (M14)
+
+Speech steps: "Rules for speech steps" applies.
+
+22.1 (you) The hand tests still owed for 9.6c2, 9.6c3, 9.7, 9.8a and 9.8b2 (docs/STATUS.md "Needs your run"). What fails becomes a bug.
+22.2 (ADR first, after 22.2a) The window: alerts, pop-ups and tooltips.
+22.2a Probe, dev only, on a hidden desktop: which alerts, pop-ups, live regions and tooltips raise a WinEvent, and what can be read from each. No UIA event handler.
+22.2b Speak alerts and pop-ups that don't take the focus, each once.
+22.2c Speak tooltips, with a switch.
+22.3 (ADR first) Controls: hearing it again, and hearing it only when asked.
+22.3a Say again: a key repeats the last thing spoken.
+22.3b Speak only when asked: nothing is said by itself, and the say and read keys still work.
+22.4 (ADR first) Typing: in Words mode Backspace says the character it removed from the word, Caps Lock says "on" and "off", and capitals sound different. Changes ADR 0020 in part. Password fields stay silent.
+22.5 (ADR first) Words and selections.
+22.5a Say the word at the caret; press again to spell it, and again for "Alpha, Bravo".
+22.5b Say what is selected and unselected, and a key for the whole selection. Behind the same password guard as caret text (ADR 0021, 0038).
+22.6 Speech rate on Ctrl+Alt+Shift+PageUp and PageDown, and how much it says on V. ADR 0014 keeps these keys.
+22.7 (you) A web alert, a form, typing in Notepad, and silence in a password box. M14 is done when this passes.
+
+## Phase 23: Following at 10x (M15)
+
+23.1 Edge or centred, with a margin (the ADR of 21.4).
+23.1a For the mouse and the text cursor, each with its own choice.
+23.1b For the focused control, and whether following it is on by default.
+23.2 (ADR first) Touching the mouse brings the pointer into the view. Has a switch, never acts while a button is down. The first code that moves the pointer.
+23.3 Finding your way.
+23.3a A key for 1x and back. Colours and following stay on.
+23.3b A quick look: zoom out to the whole screen, then back in where the mouse comes to rest.
+23.3c Say the zoom level when a key changes it, with a switch (speech step).
+23.4 (you) Reading, typing and tabbing at 10x, also in Firefox, where the view must not jump between the text cursor and the whole box. M15 is done when this passes.
+
+## Phase 24: Colours and marks (M16)
+
+Needs 21.3.
+
+24.1 (ADR first) Colours.
+24.1a A key between normal and your chosen colours, with a shortest time between changes so it can't flash.
+24.1b Invert brightness (the hues stay), and brightness and contrast.
+24.1c Two colours: pick the text and the background.
+24.2 (ADR first) Marks drawn in the magnified view.
+24.2a On the text cursor.
+24.2b On the pointer: a ring or a crosshair.
+24.2c On the focused control, for 1.5 s after it changes. Needs the focus position with speech off, which changes ADR 0015.
+24.3 (you) A white page, a photo, blue links, and finding the text cursor in a full page. M16 is done when this passes.
+
+## Phase 25: Keys (M17)
+
+25.1 (ADR first) Change any hotkey from the toolbar. Changes ADR 0005 and 0014.
+25.1a Hotkeys saved in the settings and changed from the toolbar, by keyboard and spoken. A clash is refused and said. One reset always works.
+25.1b "What does this key do": press a hotkey and hear its name.
+25.2 (ADR first) A ready-made set like ZoomText's, with Caps Lock as the key. Off by default. Needs a keyboard hook with a watchdog, so it reverses part of ADR 0014.
+25.3a (ADR first) Plain keys while reading: Enter pauses, arrows move, Esc stops. At any other time they are untouched. Reverses part of ADR 0014 and 0029.
+25.3b (ADR first) Zoom with a key and the mouse wheel. Not researched in depth; it probably needs a mouse hook.
+25.4 (you) Change a key, restart, read a page and stop it with Esc, then type at once. M17 is done when this passes.
+
+## Phase 26: Reading in more places (M18)
+
+Speech steps: "Rules for speech steps" applies.
+
+26.1 Measure what Word, both versions of Outlook, and PDFs in Edge and Acrobat give. This is what 12.6 left open for Word and email. Each program that is close gets its own step here.
+26.2 Start reading at the word under the mouse, in any window.
+26.3 (ADR first) Reading with speech off: only the mark and the view move.
+26.4 (you) One document in each program. M18 is done when this passes.
 
 ## Speech track: later, not planned here
 
