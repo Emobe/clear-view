@@ -1,6 +1,6 @@
 # 0079: The toolbar before the tester: names, Picture, Speech off, reset and About
 
-Status: Proposed
+Status: Accepted (by the owner's word in chat, 2027-01-02)
 Date: 2027-01-01
 Item: 20.1 (Phase 20, M12)
 Supersedes: in 0074, the rows Caret and Reading of the table, "Reading shows "Follow on" and is called "Reading, follow the word"", and Picture and text as an entry of the Menu. The rest stays
