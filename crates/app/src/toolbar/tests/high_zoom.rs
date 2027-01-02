@@ -236,7 +236,8 @@ fn busy_rig(s: AppState) -> Rig {
     let speaking_with = Some(voices[0].id.clone());
     let speech = SpeechStatus { state: SpeechState::On, voices, speaking_with, display_language, ..SpeechStatus::default() };
     let failures = vec!["Ctrl+Alt+Shift+Up: in use by another program".into()];
-    Rig { speech, failures, trouble: Some(cv_core::picture::Trouble::Capture), ..Rig::new(s) }
+    let autostart = cv_core::toolbar::Autostart::SwitchedOffInWindows;
+    Rig { speech, failures, autostart, trouble: Some(cv_core::picture::Trouble::Capture), ..Rig::new(s) }
 }
 
 /// Opens `area` by keyboard, on whichever tab or in the Menu. "": nothing is open.
@@ -248,7 +249,7 @@ fn go(h: &mut Harness<Rig>, tab: &str, area: &str) {
         "" => {}
         "Menu" => enter(h, "Menu, closed"),
         "Picture and text" => enter(h, "Picture and text, closed"),
-        "Toolbar size and contrast" | "Hotkeys" | "Reset settings" | "About" => {
+        "Toolbar size and contrast" | "Hotkeys" | "Starting" | "Reset settings" | "About" => {
             enter(h, "Menu, closed");
             enter(h, area);
         }
@@ -259,7 +260,7 @@ fn go(h: &mut Harness<Rig>, tab: &str, area: &str) {
 /// Everything there is to open, by tab.
 fn places() -> Vec<(&'static str, &'static str)> {
     let mut all: Vec<_> = [
-        "", "Menu", "Picture and text", "Toolbar size and contrast", "Hotkeys", "Reset settings", "About", "Window", "Colour",
+        "", "Menu", "Picture and text", "Toolbar size and contrast", "Hotkeys", "Starting", "Reset settings", "About", "Window", "Colour",
         "Pointer",
     ]
         .map(|area| ("Magnifier", area))
@@ -356,6 +357,7 @@ fn pictures_of_19_2() {
         ("menu", "Magnifier", "", "Menu, closed"),
         ("picture", "Magnifier", "", "Picture and text, closed"),
         ("reset", "Magnifier", "Reset settings", "Reset now"),
+        ("start-with-windows", "Magnifier", "Starting", "Start with Windows"),
         ("about", "Magnifier", "About", "Version: Clearview 0.1.0"),
         ("menu-entry", "Magnifier", "Menu", "Toolbar size and contrast"),
         ("hotkey", "Magnifier", "Hotkeys", "Ctrl+Alt+Shift+Z: Magnifier on and off"),

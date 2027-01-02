@@ -3,11 +3,12 @@
 //! placement, cursor hiding, clean exit), the caret thread (ADR 0008), the focus thread
 //! (ADR 0015), the hover thread (mouse echo, ADR 0022), the reader thread (reading a document,
 //! ADR 0028), the text thread (redrawn text, ADR 0061 to 0069), bringing the panel window to the
-//! front (ADR 0074), and the one running copy and its log file (ADR 0082).
+//! front (ADR 0074), and the one running copy, its log file and starting with Windows (ADR 0082).
 //! Empty on other targets, so a `--workspace` build elsewhere still resolves.
 #![cfg(windows)]
 
 mod appearance;
+mod autostart;
 mod capture;
 mod caret;
 mod display;
@@ -30,6 +31,7 @@ pub mod text;
 mod watched;
 
 pub use appearance::{contrast_theme_on, free_area_at, ui_font};
+pub use autostart::{autostart, set_autostart};
 pub use capture::{Capturer, enumerate_outputs};
 pub use caret::{CaretHandle, spawn_caret_source};
 pub use dpi::set_dpi_awareness;

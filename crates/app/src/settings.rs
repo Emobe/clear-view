@@ -1,7 +1,8 @@
 //! Settings persistence: JSON in the user config dir.
 //!
 //! `cv-core` owns the shape of the data (serde derives, `sanitize`); this module owns the file.
-//! `enabled` is never written (see `AppState`), so the magnifier always starts off.
+//! `enabled` is never written (see `AppState`): the magnifier starts off, or on when `start_magnified`
+//! says so (ADR 0082).
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -72,6 +73,7 @@ fn load_from(path: &Path) -> Loaded {
     match parse(&text) {
         Ok((mut state, unknown)) => {
             state.sanitize();
+            state.enabled = state.start_magnified;
             Loaded { state, fresh: false, unknown }
         }
         Err(e) => {
@@ -261,6 +263,19 @@ mod tests {
     }
 
     /// Invariant 6 (ADR 0039): a saved choice is kept, and a file without the key loads speech on.
+    #[test]
+    fn it_starts_magnified_only_when_asked_to() {
+        assert!(!load_text("start-old", r#"{"zoom": 3.0}"#).enabled);
+        assert!(!load_text("start-off", r#"{"start_magnified": false, "enabled": true}"#).enabled);
+        assert!(load_text("start-on", r#"{"start_magnified": true}"#).enabled);
+
+        // Switched off later, it still starts magnified the next time.
+        let dir = TempDir::new("start-saved");
+        let state = AppState { start_magnified: true, enabled: false, ..AppState::default() };
+        save_to(&dir.file(), &state, &Settings::new()).unwrap();
+        assert!(load_from(&dir.file()).state.enabled);
+    }
+
     #[test]
     fn saved_speech_off_stays_off() {
         let dir = TempDir::new("speech-off");

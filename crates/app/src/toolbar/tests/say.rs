@@ -291,6 +291,20 @@ fn nothing_that_tab_reaches_is_silent() {
     }
 }
 
+/// What Windows does not allow is said with the switch (ADR 0082).
+#[test]
+fn a_start_with_windows_that_is_refused_is_said() {
+    let mut t = spoken();
+    click(&mut t.h, "Menu, closed");
+    t.h.get_by_label("Starting").focus();
+    t.said();
+    assert_eq!(t.press(Key::Enter), ["Starting, Start with Windows, check box, not checked"]);
+    t.h.state_mut().autostart_answer = Some(Autostart::Refused);
+    assert_eq!(t.press(Key::Space), ["Windows did not allow the change."]);
+    t.h.state_mut().autostart_answer = Some(Autostart::On);
+    assert_eq!(t.press(Key::Space), ["checked"]);
+}
+
 /// What a reset did is said, and where the keyboard went.
 #[test]
 fn a_reset_and_its_undoing_are_said() {
