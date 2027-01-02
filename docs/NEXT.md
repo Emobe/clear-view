@@ -88,6 +88,17 @@ Milestone 21, never run on your desktop. Use the tester build: `cargo build --re
 
 Also read ADR 0080, 0081 and 0082: the yolo run accepted them for you.
 
+### Verify run of milestone 21, 2027-01-02 (by Claude, at your request)
+
+Release build of 8593414, `scripts/verify/t-21.ps1`, your settings with a few changed, muted; settings.json restored with the same hash, the `Run` value and the second monitor as before. Gate run again first: 1782 tests, 0 warnings. First run 54 of 58; the four that failed were mistakes of the script (it looked for the full path on the About page; Windows had moved the pointer to the main monitor at each mode change, so the second monitor was not the magnified one). One that passed proved nothing (the pan window was not up). Those parts were corrected and run again: 17 of 17.
+
+- **1, 9: pass.** Capture failing: the magnifier's window goes about 2 s later and is back within a second of the picture, once each, full screen and docked with the pan window up. The toolbar says why; both lines go to speech, none with speech off. Not seen: the mouse pointer itself, because `GetCursorInfo` says "shown" also while it is hidden.
+- **2: pass.** One device lost: away for about 3 s. Four lost: it gives up after about 14 s and says so; off and on brings it back in about 2.5 s.
+- **3: part.** Another resolution, and portrait, where it steps aside and says so, and back: pass, on the second monitor. Yours: sleep and wake, lock and unlock, an admin prompt.
+- **4: yours.** The view can't be captured. Unit tests only.
+- **5, 6, 8: pass.** A redirect of the log too. Nothing typed or read was in the log.
+- **7: part.** Both switches, the `Run` value, and a start by that value, magnified after about 4 s: pass. Yours: signing out and in.
+
 What was not run of milestones 15, 17, 18, 19 and 20 is in docs/STATUS.md "Needs your run".
 
 ## Toolbar plan (2026-12-31)
