@@ -2,6 +2,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
+use cv_core::toolbar::Autostart;
 use cv_core::{AppState, CoreEvent, EventHub, ScreenRect, SharedState, picture::Trouble};
 use eframe::egui;
 
@@ -93,6 +94,8 @@ pub struct ClearViewApp {
     zoom: f32,
     /// A Windows contrast theme is on. Read at the start and when the toolbar comes to the front.
     contrast_theme: bool,
+    /// Read when Menu > Starting opens, and after each change (ADR 0082).
+    autostart: Autostart,
     in_front: bool,
 }
 
@@ -156,6 +159,7 @@ impl ClearViewApp {
             fit: Fit::default(),
             zoom,
             contrast_theme: crate::platform::contrast_theme_on(),
+            autostart: Autostart::default(),
             in_front: false,
         }
     }
@@ -194,7 +198,7 @@ impl eframe::App for ClearViewApp {
         #[cfg(not(feature = "tts"))]
         let speech = cv_core::SpeechStatus::default();
         let trouble = self.panel.trouble.lock().ok().and_then(|t| *t);
-        let around = Around { failures: &failures, trouble, speech: &speech };
+        let around = Around { failures: &failures, trouble, speech: &speech, autostart: self.autostart };
 
         let mut asked = Vec::new();
         egui::CentralPanel::default().show(ui, |ui| asked = self.toolbar.show(ui, &mut s, &around));
@@ -339,6 +343,11 @@ impl ClearViewApp {
     }
 
     /// What the toolbar asked for, besides settings.
+    fn show_autostart(&mut self, ctx: &egui::Context, now: Autostart) {
+        self.autostart = now;
+        ctx.request_repaint();
+    }
+
     fn answer(&mut self, ctx: &egui::Context, request: Request) {
         #[cfg(feature = "tts")]
         if matches!(request, Request::TestVoice | Request::StopSpeech) {
@@ -346,6 +355,8 @@ impl ClearViewApp {
         }
         match request {
             Request::Minimise => ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true)),
+            Request::ReadAutostart => self.show_autostart(ctx, crate::platform::autostart()),
+            Request::StartWithWindows(on) => self.show_autostart(ctx, crate::platform::set_autostart(on)),
             Request::Exit => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
             #[cfg(feature = "tts")]
             Request::TestVoice => self.speech.say(cv_core::Utterance::new(cv_core::Kind::Test, TEST_SENTENCE)),
@@ -401,6 +412,7 @@ pub(crate) fn apply_changes(live: &mut AppState, before: &AppState, after: &AppS
         tts_rate_neutral,
         tts_verbosity,
         follow_focus,
+        start_magnified,
         tts_typing_echo,
         tts_caret_echo,
         tts_mouse_echo,

@@ -8,7 +8,7 @@ Double-click `clear-view.exe`. The **toolbar** ("Clearview") opens and stays on 
 
 Start it again while it runs, and it only brings the toolbar back to the front.
 
-The magnifier always starts **off**. Turn it on with the hotkey below or the Magnifier button.
+The magnifier starts **off**. Turn it on with the hotkey below or the Magnifier button. To have it on from the start, see **Starting** in the Menu.
 
 ## Hotkeys
 
@@ -68,6 +68,7 @@ Tab **Reader**:
 
 - **Toolbar size and contrast**: Large and Largest make everything on the toolbar bigger. High contrast makes it black with yellow.
 - **Hotkeys**: all of them, and whether one does not work because another program uses it.
+- **Starting**: two switches, both off at first. **Start with Windows** starts clear-view some seconds after you sign in. If you move `clear-view.exe`, switch it on again. **Start magnified** puts the magnifier on as soon as clear-view starts, at the zoom you used last.
 - **Reset settings**: puts the settings back to how they were at first. The view goes to full screen and speech comes on. Your zoom, colour filter, and toolbar size and contrast stay; your own pointer and word colours go back too. **Undo reset** brings yours back, until you exit Clearview.
 - **About**: the version and the build. Please send both when you report something. It also names the folder with the log files.
 - **Minimise** and **Exit**.

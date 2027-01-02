@@ -8,8 +8,13 @@ use crate::toolbar::{Area, Frame, MENU, Request, Toolbar, look, widgets};
 const LOOK: &str = "Toolbar size and contrast";
 
 /// The entries that open a page.
-const PAGES: [(&str, Area); 4] =
-    [(LOOK, Area::SizeContrast), ("Hotkeys", Area::Hotkeys), (super::reset::TITLE, Area::Reset), ("About", Area::About)];
+const PAGES: [(&str, Area); 5] = [
+    (LOOK, Area::SizeContrast),
+    ("Hotkeys", Area::Hotkeys),
+    (super::starting::TITLE, Area::Starting),
+    (super::reset::TITLE, Area::Reset),
+    ("About", Area::About),
+];
 
 fn key(entry: &str) -> String {
     format!("menu {entry}")

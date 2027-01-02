@@ -231,6 +231,39 @@ impl Button {
     }
 }
 
+/// Whether Windows starts Clearview when the user signs in (ADR 0082). Kept by Windows, not in our
+/// settings.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Autostart {
+    #[default]
+    Off,
+    On,
+    /// On, but off in Windows' own list of startup apps, which wins.
+    SwitchedOffInWindows,
+    /// Asked for, and off: Windows takes no command as long as the exe's path.
+    PathTooLong,
+    /// Windows did not let it be changed.
+    Refused,
+}
+
+impl Autostart {
+    pub fn is_on(self) -> bool {
+        matches!(self, Self::On | Self::SwitchedOffInWindows)
+    }
+
+    /// Why it does not do what was asked.
+    pub fn problem(self) -> Option<&'static str> {
+        match self {
+            Self::Off | Self::On => None,
+            Self::SwitchedOffInWindows => {
+                Some("Switched off in Windows. Switch it on in Windows Settings, under Apps, Startup.")
+            }
+            Self::PathTooLong => Some("Not possible: the path of the folder Clearview is in is too long."),
+            Self::Refused => Some("Windows did not allow the change."),
+        }
+    }
+}
+
 impl AppState {
     /// Every setting as it is in `other`, except what a person needs to go on seeing the screen: the
     /// magnifier on or off, the zoom, the colour filter, and the toolbar's size and contrast (ADR 0079).
@@ -474,6 +507,7 @@ mod tests {
             tts_voice: Some(crate::VoiceId { engine: crate::Engine::Sapi, id: "v".into() }),
             tts_verbosity: Verbosity::Full,
             follow_focus: true,
+            start_magnified: true,
             tts_typing_echo: TypingEchoMode::Both,
             tts_caret_echo: false,
             tts_mouse_echo: MouseEchoMode::Line,
