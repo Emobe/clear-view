@@ -1,6 +1,6 @@
 # Next
 
-State: in-progress
+State: awaiting-approval
 Item: milestone 21 (Phase 21, M13), Never leave a stuck screen. Yours and open, blocking nothing: 6.8 (you) One week of normal use by the tester instead of ZoomText, together with 18.3, the tester's week with the toolbar. The tester build is plain `cargo build --release`, which needs no certificate. Also yours: 15.10 and 19.7 (use the toolbar for a few days, at 14x); 16.2 (want, later or no for each of the 121 rows under "For 16.2" in docs/prototypes/zoomtext-features.md); 14.6, a few days of redrawn text in the browser, which decides 14.7 to 14.10. Open bug, does not block: B-025 (minor). The defaults for sharpening (6.9) and fringe removal (6.10) are not picked yet; both are off. Signing and what waits for it (6.5a, 6.5b, 6.6, 6.7, 13.2) are on hold: do not offer them as next.
 Branch: milestone/21-never-a-stuck-screen
 Yolo run: 21
@@ -74,7 +74,21 @@ B-019 was built on 2026-12-25 from ADR 0048 and approved the same day (docs/BUGS
 
 ## Verify
 
-Nothing is waiting for a Verify run. What was not run of milestones 15, 17, 18, 19 and 20 is in docs/STATUS.md "Needs your run".
+Milestone 21, never run on your desktop. Use the tester build: `cargo build --release`, then `target\release\clear-view.exe`. Close a running Clearview first. Set the two `CV_FAIL_` variables in the window you start it from. This list is 21.7 too.
+
+1. **No stuck screen (21.1).** Start with `CV_FAIL_CAPTURE=10,8`, magnifier on. About 2 s after second 10 the desktop and the mouse pointer are back, speech and the toolbar say why, and about 8 s later the magnifier returns by itself. Once more docked.
+2. **Graphics device lost (21.2).** Start with `CV_FAIL_GRAPHICS=10`, magnifier on. The desktop is back at once, and the magnifier returns after a few seconds without blinking. With `CV_FAIL_GRAPHICS=10,4` it gives up and says so; off and on brings it back.
+3. **Real life.** With the magnifier on: sleep and wake, lock and unlock, an admin prompt. Each time it is back after it, and it says nothing on the lock screen or at the prompt. Then a resolution change, and a screen turned to portrait, where it says that there is no picture.
+4. **The pointer stays in view (21.4).** Fast circles at 10x with the default follow speed, then with the slowest: the pointer is always there and the view does not shake. Small moves glide as before. After typing, move the mouse: the pointer is in view at once. Is that too abrupt?
+5. **One copy (21.5).** No black window. Start it again with the toolbar minimised: the same toolbar comes to the front, and there is no second voice. Close it and start it again straight away: it runs.
+6. **The log (21.5).** Menu > About names the folder. `clear-view.log` there has lines, and nothing you typed or had read to you. `clear-view.exe 2> log.txt` in a command window fills log.txt instead.
+7. **Starting (21.6).** Menu > Starting, by keyboard too. Both switches are off. Switch both on, sign out and in: Clearview starts, magnified at your last zoom, with no black picture first. How many seconds does it take? Switch Start with Windows off: after the next sign-in it does not start.
+8. **Settings (21.3).** With Clearview closed, set `"color_filter"` to `"Sepia"` in settings.json and add `"mine": 1`. Start it: only the colour filter is back to its default. Change a setting: `"mine"` is still in the file.
+9. **Speech off.** Switch speech off and do 1 again: nothing is spoken, and the toolbar still says why.
+
+Also read ADR 0080, 0081 and 0082: the yolo run accepted them for you.
+
+What was not run of milestones 15, 17, 18, 19 and 20 is in docs/STATUS.md "Needs your run".
 
 ## Toolbar plan (2026-12-31)
 
