@@ -11,6 +11,14 @@ use std::time::Duration;
 
 use cv_core::voice::neutral_rate_from_legacy;
 use cv_core::{AppState, SharedState};
+use serde_json::{Map, Value};
+
+/// Settings by their name in the file.
+pub type Settings = Map<String, Value>;
+
+/// Names of older versions that mean nothing any more: dropped, where any other name we don't know is
+/// kept. `tts_rate`: see `parse`. `enabled` was never written, and must not be kept if someone did.
+const DROPPED: [&str; 3] = ["tts_rate", "tts_hover_enabled", "enabled"];
 
 const DIR_NAME: &str = "clear-view";
 const FILE_NAME: &str = "settings.json";
@@ -29,11 +37,14 @@ pub struct Loaded {
     /// read, or an invalid file. False whenever a file was parsed. app says the first-launch line
     /// from it.
     pub fresh: bool,
+    /// Settings in the file that this version does not know, from a newer one. `spawn_saver` writes
+    /// them back, so that going back a version loses nothing.
+    pub unknown: Settings,
 }
 
 impl Loaded {
     fn fresh() -> Self {
-        Self { state: AppState::default(), fresh: true }
+        Self { state: AppState::default(), fresh: true, unknown: Settings::new() }
     }
 }
 
@@ -59,9 +70,9 @@ fn load_from(path: &Path) -> Loaded {
     };
 
     match parse(&text) {
-        Ok(mut state) => {
+        Ok((mut state, unknown)) => {
             state.sanitize();
-            Loaded { state, fresh: false }
+            Loaded { state, fresh: false, unknown }
         }
         Err(e) => {
             // Keep the unreadable file instead of overwriting it with defaults.
@@ -82,31 +93,63 @@ fn load_from(path: &Path) -> Loaded {
     }
 }
 
-/// Reads a settings file, moving values written by older versions to where they live now.
+/// Reads a settings file. One that is no JSON object is an error. Within one, a value that can't be
+/// read, such as a choice of a newer version, resets that one setting and nothing else. Its name is
+/// logged, never its value. Returns the settings with unknown names apart.
 ///
-/// Before roadmap 8.9 the speech rate was `tts_rate`, SAPI's -10 to 10. It is now the neutral
-/// `tts_rate_neutral`, 0 to 100 (ADR 0012): the old value becomes `(old + 10) × 5`. A file that
+/// Values written by older versions are moved to where they live now: before roadmap 8.9 the speech
+/// rate was `tts_rate`, SAPI's -10 to 10. It is now the neutral `tts_rate_neutral`, 0 to 100 (ADR 0012): the old value becomes `(old + 10) × 5`. A file that
 /// already has the new key keeps it. The old key is dropped either way, so it is never written
 /// again. A `tts_rate` that is not a whole number is ignored and the default applies.
-fn parse(text: &str) -> serde_json::Result<AppState> {
-    let mut value: serde_json::Value = serde_json::from_str(text)?;
-    if let Some(map) = value.as_object_mut()
-        && let Some(old) = map.remove("tts_rate")
-        && !map.contains_key("tts_rate_neutral")
-        && let Some(old) = old.as_i64()
+fn parse(text: &str) -> serde_json::Result<(AppState, Settings)> {
+    let Value::Object(mut read) = serde_json::from_str(text)? else {
+        return Err(serde::de::Error::custom("not a list of settings"));
+    };
+    if let Some(old) = read.get("tts_rate").and_then(Value::as_i64)
+        && !read.contains_key("tts_rate_neutral")
     {
         let old = old.clamp(-10, 10) as i32;
-        map.insert("tts_rate_neutral".into(), neutral_rate_from_legacy(old).into());
+        read.insert("tts_rate_neutral".into(), neutral_rate_from_legacy(old).into());
     }
-    serde_json::from_value(value)
+    // Every name this version writes.
+    let known = serde_json::to_value(AppState::default())?;
+    let (mut good, mut unknown) = (Settings::new(), Settings::new());
+    for (name, value) in read {
+        if known.get(&name).is_none() {
+            if !DROPPED.contains(&name.as_str()) {
+                unknown.insert(name, value);
+            }
+            continue;
+        }
+        let alone = Settings::from_iter([(name.clone(), value.clone())]);
+        if serde_json::from_value::<AppState>(alone.into()).is_ok() {
+            good.insert(name, value);
+        } else {
+            eprintln!("[settings] the value of {name} can't be read; it goes back to its default");
+        }
+    }
+    if !unknown.is_empty() {
+        let names: Vec<_> = unknown.keys().map(String::as_str).collect();
+        eprintln!("[settings] not known to this version, and kept: {}", names.join(", "));
+    }
+    Ok((serde_json::from_value(good.into())?, unknown))
+}
+
+/// The file as it is written.
+#[derive(serde::Serialize)]
+struct File<'a> {
+    #[serde(flatten)]
+    state: &'a AppState,
+    #[serde(flatten)]
+    unknown: &'a Settings,
 }
 
 /// Write via a temp file and rename, so a kill mid-write cannot leave a half-written file.
-fn save_to(path: &Path, state: &AppState) -> io::Result<()> {
+fn save_to(path: &Path, state: &AppState, unknown: &Settings) -> io::Result<()> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
-    let json = serde_json::to_string_pretty(state).map_err(io::Error::other)?;
+    let json = serde_json::to_string_pretty(&File { state, unknown }).map_err(io::Error::other)?;
     let tmp = path.with_extension("json.tmp");
     std::fs::write(&tmp, json)?;
     std::fs::rename(&tmp, path)
@@ -120,8 +163,8 @@ fn persisted_view(state: &SharedState) -> AppState {
 }
 
 /// Saver thread: every `POLL`, writes the state if it differs from what was last written,
-/// and once more after `shutdown` is set. Join it from `main` after the UI returns.
-pub fn spawn_saver(state: SharedState, shutdown: Arc<AtomicBool>) -> JoinHandle<()> {
+/// and once more after `shutdown` is set. `unknown`: [`Loaded::unknown`]. Join it from `main` after the UI returns.
+pub fn spawn_saver(state: SharedState, unknown: Settings, shutdown: Arc<AtomicBool>) -> JoinHandle<()> {
     std::thread::spawn(move || {
         let Some(path) = config_path() else { return };
 
@@ -133,7 +176,7 @@ pub fn spawn_saver(state: SharedState, shutdown: Arc<AtomicBool>) -> JoinHandle<
             let stop = shutdown.load(Ordering::Relaxed);
             let now = persisted_view(&state);
             if last.as_ref() != Some(&now) {
-                if let Err(e) = save_to(&path, &now) {
+                if let Err(e) = save_to(&path, &now, &unknown) {
                     eprintln!("[settings] cannot save {}: {e}", path.display());
                 }
                 // Recorded even on failure, so a persistent error logs once per change, not per tick.
@@ -174,6 +217,10 @@ mod tests {
         }
     }
 
+    fn save(path: &Path, state: &AppState) -> io::Result<()> {
+        save_to(path, state, &Settings::new())
+    }
+
     #[test]
     fn missing_file_gives_defaults() {
         let dir = TempDir::new("missing");
@@ -184,14 +231,14 @@ mod tests {
     #[test]
     fn a_missing_file_is_fresh() {
         let dir = TempDir::new("fresh-missing");
-        assert_eq!(load_from(&dir.file()), Loaded { state: AppState::default(), fresh: true });
+        assert_eq!(load_from(&dir.file()), Loaded::fresh());
     }
 
     #[test]
     fn an_invalid_file_is_fresh() {
         let dir = TempDir::new("fresh-invalid");
         std::fs::write(dir.file(), "{ not json").unwrap();
-        assert_eq!(load_from(&dir.file()), Loaded { state: AppState::default(), fresh: true });
+        assert_eq!(load_from(&dir.file()), Loaded::fresh());
     }
 
     /// A path that exists but cannot be read as a file (here a directory) also gives defaults.
@@ -199,7 +246,7 @@ mod tests {
     fn an_unreadable_file_is_fresh() {
         let dir = TempDir::new("fresh-unreadable");
         std::fs::create_dir_all(dir.file()).unwrap();
-        assert_eq!(load_from(&dir.file()), Loaded { state: AppState::default(), fresh: true });
+        assert_eq!(load_from(&dir.file()), Loaded::fresh());
     }
 
     #[test]
@@ -209,7 +256,7 @@ mod tests {
             std::fs::write(dir.file(), text).unwrap();
             assert!(!load_from(&dir.file()).fresh, "{text}");
         }
-        save_to(&dir.file(), &AppState::default()).unwrap();
+        save(&dir.file(), &AppState::default()).unwrap();
         assert!(!load_from(&dir.file()).fresh, "a file the saver wrote");
     }
 
@@ -222,7 +269,7 @@ mod tests {
         assert!(!loaded.state.tts_enabled);
         assert!(!loaded.fresh);
         // As the saver writes it, with every field.
-        save_to(&dir.file(), &AppState { tts_enabled: false, ..AppState::default() }).unwrap();
+        save(&dir.file(), &AppState { tts_enabled: false, ..AppState::default() }).unwrap();
         assert!(!load_from(&dir.file()).state.tts_enabled);
         std::fs::write(dir.file(), r#"{"zoom": 3.0}"#).unwrap();
         assert!(load_from(&dir.file()).state.tts_enabled, "no key: the default");
@@ -242,7 +289,7 @@ mod tests {
             last_filter: ColorFilter::Greyscale,
             ..AppState::default()
         };
-        save_to(&dir.file(), &state).unwrap();
+        save(&dir.file(), &state).unwrap();
         assert_eq!(load_from(&dir.file()).state, state);
         assert!(!dir.0.join("settings.json.tmp").exists());
     }
@@ -251,7 +298,7 @@ mod tests {
     fn save_creates_missing_directory() {
         let dir = TempDir::new("mkdir");
         let path = dir.0.join("nested").join(FILE_NAME);
-        save_to(&path, &AppState::default()).unwrap();
+        save(&path, &AppState::default()).unwrap();
         assert!(path.exists());
     }
 
@@ -287,7 +334,7 @@ mod tests {
             pointer_outline_colour: [0, 0, 0],
             ..AppState::default()
         };
-        save_to(&dir.file(), &state).unwrap();
+        save(&dir.file(), &state).unwrap();
         assert_eq!(load_from(&dir.file()).state, state);
     }
 
@@ -361,7 +408,7 @@ mod tests {
         let dir = TempDir::new("oldkeys");
         std::fs::write(dir.file(), r#"{"tts_rate": 4, "tts_hover_enabled": true}"#).unwrap();
         let state = load_from(&dir.file()).state;
-        save_to(&dir.file(), &state).unwrap();
+        save(&dir.file(), &state).unwrap();
         let text = std::fs::read_to_string(dir.file()).unwrap();
         assert!(!text.contains("\"tts_rate\""), "{text}");
         assert!(!text.contains("tts_hover_enabled"), "{text}");
@@ -381,7 +428,7 @@ mod tests {
             last_typing_echo: cv_core::TypingEchoMode::Words,
             ..AppState::default()
         };
-        save_to(&dir.file(), &state).unwrap();
+        save(&dir.file(), &state).unwrap();
         assert_eq!(load_from(&dir.file()).state, state);
     }
 
@@ -389,7 +436,7 @@ mod tests {
     fn following_keyboard_focus_is_kept_across_a_save_and_load() {
         let dir = TempDir::new("follow-focus");
         let state = AppState { follow_focus: true, ..AppState::default() };
-        save_to(&dir.file(), &state).unwrap();
+        save(&dir.file(), &state).unwrap();
         assert!(load_from(&dir.file()).state.follow_focus);
         assert!(!load_text("nofollow", r#"{"zoom": 3.0}"#).follow_focus);
     }
@@ -419,16 +466,79 @@ mod tests {
             toolbar_contrast: cv_core::ToolbarContrast::Off,
             ..AppState::default()
         };
-        save_to(&dir.file(), &state).unwrap();
+        save(&dir.file(), &state).unwrap();
         assert_eq!(load_from(&dir.file()).state, state);
+    }
+
+    /// Roadmap 21.3: the file of a newer version.
+    #[test]
+    fn a_value_we_do_not_know_resets_that_setting_only() {
+        let s = load_text(
+            "newer",
+            r#"{"zoom": 7.0, "color_filter": "Sepia", "display_mode": {"Lens": 300}, "tts_volume": "loud",
+                "pointer_fill": [1, 2], "tts_enabled": false, "pointer_size": 3.0}"#,
+        );
+        let want = AppState { zoom: 7.0, tts_enabled: false, pointer_size: 3.0, ..AppState::default() };
+        assert_eq!(s, want);
+    }
+
+    #[test]
+    fn a_bad_value_neither_moves_the_file_nor_counts_as_a_first_start() {
+        let dir = TempDir::new("bad-value");
+        std::fs::write(dir.file(), r#"{"zoom": "big", "tts_enabled": false}"#).unwrap();
+        let loaded = load_from(&dir.file());
+        assert!(!loaded.fresh && !loaded.state.tts_enabled);
+        assert!(dir.file().exists() && !dir.0.join("settings.json.bad").exists());
+    }
+
+    #[test]
+    fn every_setting_can_be_bad_by_itself() {
+        let Value::Object(all) = serde_json::to_value(AppState::default()).unwrap() else { panic!() };
+        for name in all.keys() {
+            let (good, want) = match name.as_str() {
+                "zoom" => ("panel_size", AppState { panel_size: 9, ..AppState::default() }),
+                _ => ("zoom", AppState { zoom: 9.0, ..AppState::default() }),
+            };
+            let text = format!(r#"{{"{name}": {{"no": "such"}}, "{good}": {}}}"#, if good == "zoom" { "9.0" } else { "9" });
+            let (state, unknown) = parse(&text).unwrap();
+            assert_eq!(state, want, "{name}");
+            assert!(unknown.is_empty(), "{name}");
+        }
+    }
+
+    #[test]
+    fn settings_we_do_not_know_are_written_back() {
+        let dir = TempDir::new("unknown");
+        std::fs::write(dir.file(), r#"{"zoom": 3.0, "lens_width": 300, "a_new_one": {"x": [1, null]}}"#).unwrap();
+        let loaded = load_from(&dir.file());
+        assert_eq!(loaded.unknown.len(), 2);
+        let state = AppState { zoom: 4.0, ..loaded.state };
+        save_to(&dir.file(), &state, &loaded.unknown).unwrap();
+        let again = load_from(&dir.file());
+        assert_eq!((again.state.zoom, &again.unknown), (4.0, &loaded.unknown));
+        assert_eq!(again.unknown["a_new_one"], serde_json::json!({"x": [1, null]}));
+    }
+
+    #[test]
+    fn a_file_that_is_no_list_of_settings_is_put_aside() {
+        for (i, text) in ["[1, 2]", "3", "null", ""].into_iter().enumerate() {
+            let dir = TempDir::new(&format!("no-object-{i}"));
+            std::fs::write(dir.file(), text).unwrap();
+            assert!(load_from(&dir.file()).fresh, "{text}");
+            assert!(dir.0.join("settings.json.bad").exists(), "{text}");
+        }
     }
 
     #[test]
     fn enabled_is_not_saved_or_loaded() {
         let dir = TempDir::new("enabled");
-        save_to(&dir.file(), &AppState { enabled: true, ..AppState::default() }).unwrap();
+        save(&dir.file(), &AppState { enabled: true, ..AppState::default() }).unwrap();
         // Exact key: "tts_enabled" legitimately appears in the file.
         assert!(!std::fs::read_to_string(dir.file()).unwrap().contains("\"enabled\""));
         assert!(!load_from(&dir.file()).state.enabled);
+        // Written by hand it is not taken for a setting of a newer version either.
+        std::fs::write(dir.file(), r#"{"enabled": true}"#).unwrap();
+        let loaded = load_from(&dir.file());
+        assert!(!loaded.state.enabled && loaded.unknown.is_empty());
     }
 }
