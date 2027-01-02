@@ -5,6 +5,7 @@
 mod capture;
 mod fault;
 mod gfx;
+mod gpu;
 mod host;
 mod magnifier;
 pub mod perf;

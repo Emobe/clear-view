@@ -610,6 +610,7 @@ pub fn picture_spoken(news: crate::picture::News) -> Option<&'static str> {
         News::Gone(Trouble::Capture) => {
             Some("No picture of the screen. The magnifier will be back when there is one.")
         }
+        News::Gone(why) => Some(picture_shown(why)),
         News::Back => Some("The magnifier is back."),
         News::Off => None,
     }
@@ -622,6 +623,11 @@ pub fn picture_shown(why: crate::picture::Trouble) -> &'static str {
         Trouble::Capture => {
             "No picture of the screen from Windows. The magnifier will be back when there is one."
         }
+        Trouble::Graphics => "The graphics card stopped. Starting the magnifier again.",
+        Trouble::GraphicsGone => {
+            "The graphics card does not work. Switch the magnifier off and on to try again."
+        }
+        Trouble::Stopped => "The magnifier has stopped. Exit Clearview and start it again.",
     }
 }
 
@@ -907,6 +913,9 @@ mod tests {
         );
         assert_eq!(picture_spoken(News::Back), Some("The magnifier is back."));
         assert_eq!(picture_spoken(News::Off), None);
+        for why in [Trouble::Graphics, Trouble::GraphicsGone, Trouble::Stopped] {
+            assert_eq!(picture_spoken(News::Gone(why)), Some(picture_shown(why)));
+        }
         assert!(picture_shown(Trouble::Capture).starts_with("No picture of the screen"));
     }
 

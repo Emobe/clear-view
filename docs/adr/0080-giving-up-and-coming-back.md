@@ -58,7 +58,7 @@ Then the overlay gets `Layout::Hidden`, which also hides the pan window and show
 
 **When it comes back.** At the next good picture, and not sooner than 1 s after it stepped aside, so that it can't blink.
 
-**A lost graphics device.** All of the drawing side is dropped and made again, after a pause of 1 s, 2 s and 4 s, at most three times within five minutes. A rebuild that works and is lost again counts too. After the third, the magnifier stays away until the user switches it off and on, which starts the count again. Lost means: wgpu's callback, any error nobody caught, a `Lost` surface, or 2 s of draws that all failed. A draw that fails is configured again at most four times a second. `Timeout` and `Occluded` are skipped.
+**A lost graphics device.** All of the drawing side is dropped and made again, after a pause of 1 s, 2 s and 4 s, at most three times within five minutes. A rebuild that works and is lost again counts too. After the third, the magnifier stays away until the user switches it off and on, which starts the count again. Lost means: wgpu's callback, any error nobody caught, a `Lost` surface, or 2 s of draws that all failed. After a failed draw the surface is configured again at most four times a second. `Timeout` is a failed draw too, because the picture stands still, but nothing is configured again for it. `Occluded` is none: nobody can see the window. Each rebuild ends with one draw while the overlay is still hidden, so a device that is lost again at once is never shown.
 
 **Quiet when nobody can see it.** While another desktop has the input (lock screen, admin prompt) or the display is off, no clock runs, nothing is rebuilt and nothing is said. The clocks start anew when our desktop is back. They also start anew after a gap of more than a second between two ticks, which is how sleep looks from inside. The question is a new method of `OverlayHost`, asked only while something is wrong.
 
@@ -85,5 +85,5 @@ It is spoken as `Kind::Launch`, which now means "what Clearview says about itsel
 - A black window of a protected program can't be told from a black screen. It is shown as it is.
 - A portrait monitor is still not magnified; now it says so. Turning the picture is not planned (docs/research/08 section 1c).
 - A second capture method, for machines where this one never works, stays a later step (section 1e).
-- Not checked here: a real driver reset, sleep and wake. 21.7 does that.
+- A test makes a real device lose itself twice and come back, in windows on a hidden desktop (`a_real_device_is_lost_and_made_again`, ignored by `cargo test`). Not checked here: a real driver reset, sleep and wake. 21.7 does that.
 - Revisit the 2 s, 3 s and 1 s after the tester's week.
