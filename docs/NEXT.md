@@ -1,11 +1,10 @@
 # Next
 
-State: awaiting-approval
-Item: milestone 21 (Phase 21, M13), Never leave a stuck screen. Yours and open, blocking nothing: 6.8 (you) One week of normal use by the tester instead of ZoomText, together with 18.3, the tester's week with the toolbar. The tester build is plain `cargo build --release`, which needs no certificate. Also yours: 15.10 and 19.7 (use the toolbar for a few days, at 14x); 16.2 (want, later or no for each of the 121 rows under "For 16.2" in docs/prototypes/zoomtext-features.md); 14.6, a few days of redrawn text in the browser, which decides 14.7 to 14.10. Open bug, does not block: B-025 (minor). The defaults for sharpening (6.9) and fringe removal (6.10) are not picked yet; both are off. Signing and what waits for it (6.5a, 6.5b, 6.6, 6.7, 13.2) are on hold: do not offer them as next.
-Branch: milestone/21-never-a-stuck-screen
-Yolo run: 21
-ADR: it follows 0080, 0081 and 0082, accepted by the yolo run. Yours to change or ask for: the Status lines of 0012, 0074 and 0076 ("partly superseded by 0078", 0074 also by 0079) and of 0015 ("partly superseded by 0077"), and of 0057 ("partly superseded by 0082").
-Last approved: the plan for 2027 (Phases 21 to 26, docs only), work/research-2027, 2027-01-02, by your word in chat. Before it: milestone 20, milestone/20-before-the-tester (PR #198), 2027-01-02, by your word in chat with no notes. Before it: milestone 19, milestone/19-high-zoom (PR #197), and with it milestones 15, 17 and 18 (PR #194, #195, #196), 2027-01-01, by your word in chat with no notes, recorded in one commit on milestone/19-high-zoom. Before it: milestone 16, milestone/16-zoomtext-comparison (PR #189), 2026-12-31, by your word in chat with no notes. Before it: milestone 14, milestone/14-redrawn-text (PR #188), 2026-12-31, by your /flow:approve with no notes. Before it: B-024, fix/B-024-info-box-never-sharp (PR #191), 2026-12-31, by your /flow:approve with no notes. Before it: B-023, fix/B-023-text-stays-blurry (PR #190), 2026-12-31, by your /flow:approve with no notes. Before it: 14.2a, step/14.2a-find-lines (PR #187), 2026-12-28, by your /flow:approve with no notes. Before it: 14.1, step/14.1-text-probe (PR #186), 2026-12-27, by your /flow:approve with no notes. Before it: 6.10, step/6.10-remove-fringes (PR #183), 2026-12-27, by your /flow:approve with no notes. Before it: 6.9, step/6.9-sharpen-text (PR #182), 2026-12-27, by your /flow:approve with no notes. Before it: 6.4, step/6.4-uiaccess-build (PR #180), 2026-12-27, by your /flow:approve with no notes. The signed exe has not been run: docs/STATUS.md "Needs your run", commands in PR #180. Before it: B-012, fix/B-012-dotnet-text-box-timeout (PR #178, merged), 2026-12-27, by your /flow:approve B-012 with no notes; ADR 0054 was accepted with its plan. Still yours: the Status lines of 0008 ("partly superseded by 0052") and of 0028 and 0035 ("partly superseded by 0049").
+State: ready
+Item: 22.2a, a dev-only probe on a hidden desktop: which alerts, pop-ups, live regions and tooltips raise a WinEvent, and what can be read from each (Phase 22, M14; the ADR of 22.2 comes after it). Yours and open, blocking nothing: 21.7 (you) sleep and wake, lock and unlock, an admin prompt, fast circles at 10x; M13 is done when it passes. 22.1 (you) the speech hand tests still owed. 6.8 (you) One week of normal use by the tester instead of ZoomText, together with 18.3, the tester's week with the toolbar. The tester build is plain `cargo build --release`, which needs no certificate. Also yours: 15.10 and 19.7 (use the toolbar for a few days, at 14x); 16.2 (want, later or no for each of the 121 rows under "For 16.2" in docs/prototypes/zoomtext-features.md); 14.6, a few days of redrawn text in the browser, which decides 14.7 to 14.10. Open bug, does not block: B-025 (minor). The defaults for sharpening (6.9) and fringe removal (6.10) are not picked yet; both are off. Signing and what waits for it (6.5a, 6.5b, 6.6, 6.7, 13.2) are on hold: do not offer them as next.
+Branch: none
+ADR: yours to change or ask for: the Status lines of 0012, 0074 and 0076 ("partly superseded by 0078", 0074 also by 0079) and of 0015 ("partly superseded by 0077"), and of 0057 ("partly superseded by 0082").
+Last approved: milestone 21 (21.1 to 21.6, without 21.7), milestone/21-never-a-stuck-screen (PR #200), 2027-01-02, by your word in chat with no notes; its ADRs 0080, 0081 and 0082 were accepted by the yolo run. Before it: the plan for 2027 (Phases 21 to 26, docs only), work/research-2027, 2027-01-02, by your word in chat. Before it: milestone 20, milestone/20-before-the-tester (PR #198), 2027-01-02, by your word in chat with no notes. Before it: milestone 19, milestone/19-high-zoom (PR #197), and with it milestones 15, 17 and 18 (PR #194, #195, #196), 2027-01-01, by your word in chat with no notes, recorded in one commit on milestone/19-high-zoom. Before it: milestone 16, milestone/16-zoomtext-comparison (PR #189), 2026-12-31, by your word in chat with no notes. Before it: milestone 14, milestone/14-redrawn-text (PR #188), 2026-12-31, by your /flow:approve with no notes. Before it: B-024, fix/B-024-info-box-never-sharp (PR #191), 2026-12-31, by your /flow:approve with no notes. Before it: B-023, fix/B-023-text-stays-blurry (PR #190), 2026-12-31, by your /flow:approve with no notes. Before it: 14.2a, step/14.2a-find-lines (PR #187), 2026-12-28, by your /flow:approve with no notes. Before it: 14.1, step/14.1-text-probe (PR #186), 2026-12-27, by your /flow:approve with no notes. Before it: 6.10, step/6.10-remove-fringes (PR #183), 2026-12-27, by your /flow:approve with no notes. Before it: 6.9, step/6.9-sharpen-text (PR #182), 2026-12-27, by your /flow:approve with no notes. Before it: 6.4, step/6.4-uiaccess-build (PR #180), 2026-12-27, by your /flow:approve with no notes. The signed exe has not been run: docs/STATUS.md "Needs your run", commands in PR #180. Before it: B-012, fix/B-012-dotnet-text-box-timeout (PR #178, merged), 2026-12-27, by your /flow:approve B-012 with no notes; ADR 0054 was accepted with its plan. Still yours: the Status lines of 0008 ("partly superseded by 0052") and of 0028 and 0035 ("partly superseded by 0049").
 Stacking: off (your decision, 2026-12-25). It was on from 2026-12-24 on integration/13-speech.
 Integration branch: none
 
@@ -23,12 +22,12 @@ B-019 was built on 2026-12-25 from ADR 0048 and approved the same day (docs/BUGS
 
 ## Milestone 21
 
-- 21.1: built. The overlay is hidden after 2 s of failing capture or 3 s without a picture, and comes back with the next one (ADR 0080).
-- 21.2: built. A lost graphics device is made again behind a hidden window, at most three times in five minutes (ADR 0080).
-- 21.3: built. A value that can't be read resets that setting only, and settings of a newer version are kept.
-- 21.4: built. The view is pulled along so that the pointer stays a tenth of the view from its sides (ADR 0081).
-- 21.5: built. A second start brings up the toolbar of the first; the release exe has no console and writes a log file (ADR 0082).
-- 21.6: built. Menu > Starting has Start with Windows and Start magnified, both off by default (ADR 0082).
+- 21.1: done. The overlay is hidden after 2 s of failing capture or 3 s without a picture, and comes back with the next one (ADR 0080).
+- 21.2: done. A lost graphics device is made again behind a hidden window, at most three times in five minutes (ADR 0080).
+- 21.3: done. A value that can't be read resets that setting only, and settings of a newer version are kept.
+- 21.4: done. The view is pulled along so that the pointer stays a tenth of the view from its sides (ADR 0081).
+- 21.5: done. A second start brings up the toolbar of the first; the release exe has no console and writes a log file (ADR 0082).
+- 21.6: done. Menu > Starting has Start with Windows and Start magnified, both off by default (ADR 0082).
 - 21.7 (you): a forced picture failure, fast circles at 10x, sleep and wake, lock and unlock, an admin prompt, a resolution change, a screen turned to portrait. M13 is done when this passes.
 
 ## Milestone 20
@@ -74,19 +73,7 @@ B-019 was built on 2026-12-25 from ADR 0048 and approved the same day (docs/BUGS
 
 ## Verify
 
-Milestone 21, never run on your desktop. Use the tester build: `cargo build --release`, then `target\release\clear-view.exe`. Close a running Clearview first. Set the two `CV_FAIL_` variables in the window you start it from. This list is 21.7 too.
-
-1. **No stuck screen (21.1).** Start with `CV_FAIL_CAPTURE=10,8`, magnifier on. About 2 s after second 10 the desktop and the mouse pointer are back, speech and the toolbar say why, and about 8 s later the magnifier returns by itself. Once more docked.
-2. **Graphics device lost (21.2).** Start with `CV_FAIL_GRAPHICS=10`, magnifier on. The desktop is back at once, and the magnifier returns after a few seconds without blinking. With `CV_FAIL_GRAPHICS=10,4` it gives up and says so; off and on brings it back.
-3. **Real life.** With the magnifier on: sleep and wake, lock and unlock, an admin prompt. Each time it is back after it, and it says nothing on the lock screen or at the prompt. Then a resolution change, and a screen turned to portrait, where it says that there is no picture.
-4. **The pointer stays in view (21.4).** Fast circles at 10x with the default follow speed, then with the slowest: the pointer is always there and the view does not shake. Small moves glide as before. After typing, move the mouse: the pointer is in view at once. Is that too abrupt?
-5. **One copy (21.5).** No black window. Start it again with the toolbar minimised: the same toolbar comes to the front, and there is no second voice. Close it and start it again straight away: it runs.
-6. **The log (21.5).** Menu > About names the folder. `clear-view.log` there has lines, and nothing you typed or had read to you. `clear-view.exe 2> log.txt` in a command window fills log.txt instead.
-7. **Starting (21.6).** Menu > Starting, by keyboard too. Both switches are off. Switch both on, sign out and in: Clearview starts, magnified at your last zoom, with no black picture first. How many seconds does it take? Switch Start with Windows off: after the next sign-in it does not start.
-8. **Settings (21.3).** With Clearview closed, set `"color_filter"` to `"Sepia"` in settings.json and add `"mine": 1`. Start it: only the colour filter is back to its default. Change a setting: `"mine"` is still in the file.
-9. **Speech off.** Switch speech off and do 1 again: nothing is spoken, and the toolbar still says why.
-
-Also read ADR 0080, 0081 and 0082: the yolo run accepted them for you.
+Nothing is waiting for a Verify run. What was not run of milestones 15 and 17 to 21 is in docs/STATUS.md "Needs your run"; the full list of milestone 21 is in `git show b470693:docs/NEXT.md`.
 
 ### Verify run of milestone 21, 2027-01-02 (by Claude, at your request)
 
@@ -98,8 +85,6 @@ Release build of 8593414, `scripts/verify/t-21.ps1`, your settings with a few ch
 - **4: yours.** The view can't be captured. Unit tests only.
 - **5, 6, 8: pass.** A redirect of the log too. Nothing typed or read was in the log.
 - **7: part.** Both switches, the `Run` value, and a start by that value, magnified after about 4 s: pass. Yours: signing out and in.
-
-What was not run of milestones 15, 17, 18, 19 and 20 is in docs/STATUS.md "Needs your run".
 
 ## Toolbar plan (2026-12-31)
 
