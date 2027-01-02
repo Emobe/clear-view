@@ -24,7 +24,7 @@ B-019 was built on 2026-12-25 from ADR 0048 and approved the same day (docs/BUGS
 ## Milestone 21
 
 - 21.1: built. The overlay is hidden after 2 s of failing capture or 3 s without a picture, and comes back with the next one (ADR 0080).
-- 21.2: pending
+- 21.2: built. A lost graphics device is made again behind a hidden window, at most three times in five minutes (ADR 0080).
 - 21.3: pending
 - 21.4: pending
 - 21.5: pending
