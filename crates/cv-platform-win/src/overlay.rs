@@ -2,6 +2,7 @@ use std::{
     ffi::c_void,
     mem::size_of,
     num::NonZeroIsize,
+    panic::{AssertUnwindSafe, catch_unwind},
     sync::{
         Arc,
         atomic::{AtomicBool, AtomicIsize, Ordering},
@@ -35,6 +36,7 @@ use windows::{
 use cv_core::{
     CoreEvent, OutputInfo, PointerLook, PointerSource, ScreenPoint, ScreenRect, SharedState,
     geometry,
+    picture::{News, Trouble},
     screen_text::TextShare,
 };
 use cv_magnifier::{CaptureLink, Layout, Magnifier, OverlayHost, Tell};
@@ -108,7 +110,15 @@ pub fn spawn_overlay(
     // Best-effort: with no console attached there is nothing to hook.
     let _ = unsafe { SetConsoleCtrlHandler(Some(console_ctrl_handler), true) };
     let thread = std::thread::spawn(move || {
-        run_overlay(link, app_state, outputs, events, text, tell);
+        let told = tell.clone();
+        // A panic has already shown the system cursor and removed the windows when it arrives here
+        // (`WinHost`'s `Drop`), and was printed.
+        let run = AssertUnwindSafe(|| run_overlay(link, app_state, outputs, events, text, tell));
+        if catch_unwind(run).unwrap_or(false) {
+            return;
+        }
+        eprintln!("[render] the render thread has ended");
+        told(News::Gone(Trouble::Stopped));
     });
     OverlayHandle { thread }
 }
@@ -292,7 +302,8 @@ fn pan_placement(layout: &Layout) -> Option<ScreenRect> {
     }
 }
 
-/// Creates the overlay window and blocks on its message loop.
+/// Creates the overlay window and blocks on its message loop. False when it ended although nobody
+/// asked for it.
 fn run_overlay(
     link: CaptureLink,
     app_state: SharedState,
@@ -300,7 +311,7 @@ fn run_overlay(
     events: Receiver<CoreEvent>,
     text: Arc<TextShare>,
     tell: Tell,
-) {
+) -> bool {
     // Use primary monitor (first in list) as the starting monitor.
     let primary = outputs.first().cloned().unwrap_or(OutputInfo {
         idx: 0,
@@ -374,11 +385,11 @@ fn run_overlay(
     loop {
         let ret = unsafe { GetMessageW(&mut msg, None, 0, 0) };
         if ret.0 == 0 {
-            break; // WM_QUIT
+            return true; // WM_QUIT
         }
         if ret.0 == -1 {
             eprintln!("[render] GetMessageW failed: {}", windows::core::Error::from_thread());
-            break;
+            return false;
         }
         if msg.message == WM_TIMER && msg.hwnd == hwnd && msg.wParam.0 == TIMER_ID {
             let now = Instant::now();
@@ -401,7 +412,7 @@ fn run_overlay(
         }
     }
 
-    // `magnifier` then `host` drop here; `host` runs `teardown`.
+    // On every return `magnifier` drops, then `host`, which runs `teardown`.
 }
 
 /// Creates one hidden overlay window on `monitor`: click-through, never activated, topmost,
@@ -547,6 +558,116 @@ mod tests {
 
     fn rect(left: i32, top: i32, width: u32, height: u32) -> ScreenRect {
         ScreenRect { left, top, width, height }
+    }
+
+    /// Places real windows, but leaves the system cursor alone: `WinHost` would hide the user's.
+    struct HiddenHost {
+        hwnd: HWND,
+        pan_hwnd: HWND,
+        shown: Vec<bool>,
+    }
+
+    impl PointerSource for HiddenHost {
+        fn position(&self) -> Option<ScreenPoint> {
+            Some(ScreenPoint { x: 100, y: 100 })
+        }
+
+        fn look(&mut self) -> PointerLook {
+            PointerLook::Unknown
+        }
+    }
+
+    impl OverlayHost for HiddenHost {
+        fn apply_layout(&mut self, layout: &Layout) -> (u32, u32) {
+            let show = *layout != Layout::Hidden;
+            self.shown.push(show);
+            let _ = unsafe { ShowWindow(self.hwnd, if show { SW_SHOWNA } else { SW_HIDE }) };
+            if show { (monitor().width, monitor().height) } else { (0, 0) }
+        }
+
+        fn set_system_cursor(&mut self, _visible: bool) {}
+
+        fn set_pan_visible(&mut self, _visible: bool) {}
+
+        fn watched(&self) -> bool {
+            true
+        }
+
+        fn raw_handles(&self) -> (RawDisplayHandle, RawWindowHandle) {
+            window_handles(self.hwnd)
+        }
+
+        fn pan_handles(&self) -> (RawDisplayHandle, RawWindowHandle) {
+            window_handles(self.pan_hwnd)
+        }
+    }
+
+    /// The real drawing side loses its device twice and is made again (ADR 0080), in windows on a
+    /// desktop of its own that nobody sees. Needs a DirectX 12 adapter. Run with
+    /// `cargo test -p cv-platform-win a_real_device -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "needs a graphics card"]
+    fn a_real_device_is_lost_and_made_again() {
+        use cv_core::Frame;
+        use windows::Win32::System::StationsAndDesktops::{
+            CloseDesktop, CreateDesktopW, DESKTOP_CONTROL_FLAGS, SetThreadDesktop,
+        };
+        const GENERIC_ALL: u32 = 0x1000_0000;
+        // SAFETY: the only test of this crate that reads or writes the environment, run by itself.
+        unsafe { std::env::set_var("CV_FAIL_GRAPHICS", "3,2") };
+        let run = std::thread::spawn(|| unsafe {
+            let desktop =
+                CreateDesktopW(w!("cv-test-device"), None, None, DESKTOP_CONTROL_FLAGS(0), GENERIC_ALL, None)
+                    .expect("a desktop of our own");
+            SetThreadDesktop(desktop).expect("this thread has no windows");
+            let hinstance: HINSTANCE = GetModuleHandleW(None).unwrap().into();
+            let class = WNDCLASSEXW {
+                cbSize: size_of::<WNDCLASSEXW>() as u32,
+                lpfnWndProc: Some(wnd_proc),
+                hInstance: hinstance,
+                lpszClassName: CLASS_NAME,
+                ..Default::default()
+            };
+            RegisterClassExW(&class);
+            let hwnd = create_overlay_window(hinstance, &monitor());
+            let pan_hwnd = create_overlay_window(hinstance, &monitor());
+            let mut host = HiddenHost { hwnd, pan_hwnd, shown: Vec::new() };
+            let link = CaptureLink::default();
+            let OutputInfo { width, height, .. } = monitor();
+            let data = vec![128; (width * height * 4) as usize];
+            *link.frames.lock().unwrap() = Some(Arc::new(Frame { width, height, data, output: 0 }));
+            let state = cv_core::new_shared();
+            state.write().enabled = true;
+            let (_events, events) = std::sync::mpsc::channel();
+            let news = Arc::new(std::sync::Mutex::new(Vec::new()));
+            let told = news.clone();
+            {
+                let mut magnifier = Magnifier::new(
+                    &host,
+                    monitor(),
+                    vec![monitor()],
+                    state,
+                    link,
+                    events,
+                    Arc::default(),
+                    Arc::new(move |n| told.lock().unwrap().push(n)),
+                );
+                let end = Instant::now() + Duration::from_secs(20);
+                while Instant::now() < end && news.lock().unwrap().last() != Some(&News::Back) {
+                    magnifier.tick(&mut host, Instant::now());
+                    std::thread::sleep(Duration::from_millis(TICK_MS.into()));
+                }
+            }
+            let _ = DestroyWindow(pan_hwnd);
+            let _ = DestroyWindow(hwnd);
+            let _ = UnregisterClassW(CLASS_NAME, Some(hinstance));
+            let _ = CloseDesktop(desktop);
+            let news = news.lock().unwrap().clone();
+            (news, host.shown)
+        });
+        let (news, shown) = run.join().unwrap();
+        assert_eq!(news, [News::Gone(Trouble::Graphics), News::Back]);
+        assert_eq!(shown, [true, false, true], "hidden once, not once for each try");
     }
 
     #[test]

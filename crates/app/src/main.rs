@@ -215,7 +215,7 @@ fn main() -> eframe::Result {
         outputs,
         events.subscribe(),
         text_share.clone(),
-        Box::new(tell),
+        Arc::new(tell),
     )));
 
     let mut caret = CaretGuard(Some(platform::spawn_caret_source(events.clone())));

@@ -8,7 +8,7 @@ use std::{
         atomic::Ordering,
         mpsc::Receiver,
     },
-    time::Instant,
+    time::{Duration, Instant},
 };
 
 use cv_core::{
@@ -16,31 +16,36 @@ use cv_core::{
     Interpolation, OutputInfo, PointerLook, PointerShape, ScreenPoint, ScreenRect, SharedState,
     Tracker,
     geometry::{self, panel_pct_to_px, window_dims},
-    picture::{News, PictureWatch, Seen},
+    picture::{Act, News, PictureWatch, Seen},
     screen_text::{TextScene, TextShare},
     tracking,
 };
 
 use crate::{
     capture::CaptureLink,
-    gfx::WgpuState,
+    gpu::Gpu,
     host::{Layout, OverlayHost},
     perf,
     redraw::{Now, Redraw},
 };
 
 /// Takes what the magnifier says about its picture (ADR 0080). Called on the render thread.
-pub type Tell = Box<dyn FnMut(News) + Send>;
+pub type Tell = Arc<dyn Fn(News) + Send + Sync>;
+
+/// A surface that refuses to draw is configured again no more often than this.
+const CONFIGURE_EVERY: Duration = Duration::from_millis(250);
+/// Draws that all failed for this long mean that the graphics device is lost (ADR 0080).
+const DRAWS_FAIL_FOR: Duration = Duration::from_secs(2);
 
 /// The magnifier for one overlay window: smoothing, the active monitor, the applied layout and
 /// the GPU upload and uniform caches.
 pub struct Magnifier {
-    view: View<WgpuState>,
+    view: View<Gpu>,
 }
 
 impl Magnifier {
     /// Creates the wgpu surface on `host`'s window, sized to `start`, the monitor the window
-    /// starts on. `events` is this view's subscription to the core events (ADR 0008); the tick
+    /// starts on. Without a graphics device it says so once it is switched on, and tries again. `events` is this view's subscription to the core events (ADR 0008); the tick
     /// drains it. `text` is what it shares with the text thread (ADR 0067). `tell` hears when the
     /// magnifier steps aside for want of a picture, and when it is back.
     ///
@@ -61,12 +66,8 @@ impl Magnifier {
         let (display, window) = host.raw_handles();
         let pan = host.pan_handles();
         // SAFETY: the caller keeps both windows valid for the life of `self`.
-        let wgpu = unsafe {
-            WgpuState::new(
-                display, window, pan, start.width, start.height, start.width, start.height,
-            )
-        };
-        Self { view: View::new(wgpu, start, outputs, app_state, link, events, text, tell) }
+        let gpu = unsafe { Gpu::new(display, window, pan, (start.width, start.height)) };
+        Self { view: View::new(gpu, start, outputs, app_state, link, events, text, tell) }
     }
 
     /// One tick: drain the core events, pick the target (pointer or caret, by the tracking
@@ -85,7 +86,19 @@ impl Magnifier {
     }
 }
 
-/// What the tick needs from the GPU. `WgpuState` in the app, a recording fake in tests.
+/// What became of one draw.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Drawn {
+    Yes,
+    /// The window can't be seen, so there was nothing to draw on. No failure.
+    Skipped,
+    /// The last picture was not taken in time. Another try may work.
+    Late,
+    /// The surface is lost or outdated: configuring it again may help.
+    No,
+}
+
+/// What the tick needs from the GPU. `Gpu` in the app, a recording fake in tests.
 pub(crate) trait Renderer {
     /// Size of the frame texture.
     fn frame_size(&self) -> (u32, u32);
@@ -105,16 +118,22 @@ pub(crate) trait Renderer {
     fn draw_text(&mut self, view: &LayerView);
     /// Frees all that `upload_text` and `draw_text` made.
     fn free_text(&mut self);
-    /// Draws and presents. False when the surface is lost or outdated.
-    fn render(&mut self) -> bool;
+    /// Draws and presents.
+    fn render(&mut self) -> Drawn;
+    /// The graphics device is lost or could not be made: nothing else here does anything until
+    /// `rebuild`.
+    fn lost(&self) -> bool;
+    /// Lets go of everything and makes it again, with a frame texture of this size. Takes about two
+    /// seconds. Afterwards `lost` says whether it worked; all that was uploaded is gone.
+    fn rebuild(&mut self, width: u32, height: u32);
     /// Whether the pan window has a surface (ADR 0011). Without one the magnifier never pans.
     fn pan_available(&self) -> bool;
     /// Reconfigures the pan surface for a new pan window size.
     fn resize_pan(&mut self, width: u32, height: u32);
     /// The pan surface's own uniforms; the frame and pointer mask are shared with the panel.
     fn write_pan_uniforms(&mut self, uniforms: &Uniforms);
-    /// Draws and presents the pan window. False when its surface is lost or outdated.
-    fn render_pan(&mut self) -> bool;
+    /// Draws and presents the pan window.
+    fn render_pan(&mut self) -> Drawn;
 }
 
 /// How the text layer is drawn; the layer stays as it is while this does.
@@ -325,6 +344,11 @@ struct View<R> {
     /// Whether there is a picture to show (ADR 0080).
     watch: PictureWatch,
     tell: Tell,
+    /// Since when every draw has failed.
+    draws_fail_since: Option<Instant>,
+    /// When each surface was last configured because it refused to draw.
+    configured: Option<Instant>,
+    pan_configured: Option<Instant>,
     /// All monitors (virtual-screen coordinates): at startup, then as the backend reports changes
     /// through `outputs_changed`.
     outputs: Vec<OutputInfo>,
@@ -404,6 +428,9 @@ impl<R: Renderer> View<R> {
             link,
             watch: PictureWatch::default(),
             tell,
+            draws_fail_since: None,
+            configured: None,
+            pan_configured: None,
             outputs,
             smooth_x,
             smooth_y,
@@ -515,13 +542,54 @@ impl<R: Renderer> View<R> {
         let (active, size) = (&self.active, |f: &Frame| (f.width, f.height));
         let picture = frame.is_some_and(|f| f.output == active.idx && size(f) == (active.width, active.height));
         // Windows is asked only when it matters.
-        let watched = !self.watch.in_doubt(picture, failing) || host.watched();
-        let shown = self.watch.tick(now, Seen { wanted, watched, picture, failing });
+        let draws_fail = self.draws_fail_since;
+        let doubt = self.watch.in_doubt(picture, failing) || draws_fail.is_some() || self.renderer.lost();
+        let watched = !doubt || host.watched();
+        if !watched || !wanted {
+            // A draw may well fail while the lock screen is up.
+            self.draws_fail_since = None;
+        }
+        let too_long = |since: Instant| now.saturating_duration_since(since) >= DRAWS_FAIL_FOR;
+        let lost = self.renderer.lost() || (watched && draws_fail.is_some_and(too_long));
+        let act = self.watch.tick(now, Seen { wanted, watched, picture, failing, lost });
         if let Some(news) = self.watch.take_news() {
             eprintln!("[picture] {news:?}");
             (self.tell)(news);
         }
-        shown
+        if act == Act::Rebuild {
+            self.rebuild();
+        }
+        act == Act::Show
+    }
+
+    /// Makes the drawing side again, and forgets all that was on the old one.
+    fn rebuild(&mut self) {
+        self.text.stop(&mut self.renderer);
+        self.renderer.rebuild(self.active.width, self.active.height);
+        self.last_frame = None;
+        self.last_uniforms = None;
+        self.last_pan_uniforms = None;
+        self.last_mask = None;
+        self.draws_fail_since = None;
+        self.configured = None;
+        self.pan_configured = None;
+    }
+
+    /// Takes the result of a draw of the panel. True: configure the surface again.
+    fn note_draw(&mut self, drawn: Drawn, now: Instant) -> bool {
+        match drawn {
+            Drawn::Yes => self.draws_fail_since = None,
+            Drawn::Skipped => {}
+            Drawn::Late | Drawn::No => {
+                self.draws_fail_since.get_or_insert(now);
+            }
+        }
+        match drawn {
+            Drawn::Yes => perf::rendered(),
+            Drawn::No => return due(&mut self.configured, now),
+            Drawn::Skipped | Drawn::Late => {}
+        }
+        false
     }
 
     /// While docked, hides the system cursor when the pointer is inside the panel (ADR 0007) or
@@ -788,14 +856,12 @@ impl<R: Renderer> View<R> {
             self.last_uniforms = Some(uniforms);
         }
 
-        if self.renderer.render() {
-            perf::rendered();
-        } else {
-            // Surface lost or outdated: reconfigure to recover.
+        let drawn = self.renderer.render();
+        if self.note_draw(drawn, now) {
             self.renderer.resize(win_w, win_h);
         }
 
-        self.update_pan(host, dt, pointer);
+        self.update_pan(host, dt, pointer, now);
     }
 
     /// The offset the pan is easing toward, in pixels (ADR 0011), or `None` when it must not pan:
@@ -825,7 +891,13 @@ impl<R: Renderer> View<R> {
     /// hides it (ADR 0011). It shows while the whole-pixel offset is at least one; the surface is
     /// drawn before the window is first shown, so no stale frame appears. `panel_pointer` is the
     /// pointer as the panel draws it; the pan window draws the same shape at 1x.
-    fn update_pan(&mut self, host: &mut impl OverlayHost, dt: f32, panel_pointer: PointerDraw) {
+    fn update_pan(
+        &mut self,
+        host: &mut impl OverlayHost,
+        dt: f32,
+        panel_pointer: PointerDraw,
+        now: Instant,
+    ) {
         let dock = self.dock.clone();
         let (Some(target), Some(dock)) = (self.pan_target(), dock) else {
             // Must not pan: hide at once and start the next pan from nothing.
@@ -883,9 +955,12 @@ impl<R: Renderer> View<R> {
             self.renderer.write_pan_uniforms(&uniforms);
             self.last_pan_uniforms = Some(uniforms);
         }
-        if !self.renderer.render_pan() {
-            // Surface lost or outdated: reconfigure to recover; not shown until it draws.
-            self.renderer.resize_pan(view.window.0, view.window.1);
+        let drawn = self.renderer.render_pan();
+        if drawn != Drawn::Yes {
+            // Not shown until it draws. Whether the device is lost the panel's own draws tell.
+            if drawn == Drawn::No && due(&mut self.pan_configured, now) {
+                self.renderer.resize_pan(view.window.0, view.window.1);
+            }
             return;
         }
         if !self.pan_shown {
@@ -928,6 +1003,15 @@ impl<R: Renderer> View<R> {
             PointerLook::Unknown | PointerLook::Shape(_) => PointerDraw::marker(POINTER_CIRCLE),
         }
     }
+}
+
+/// Whether it is time to configure a surface again, last done at `last`.
+fn due(last: &mut Option<Instant>, now: Instant) -> bool {
+    let due = last.is_none_or(|last| now.saturating_duration_since(last) >= CONFIGURE_EVERY);
+    if due {
+        *last = Some(now);
+    }
+    due
 }
 
 /// The tracker before or after one update, for the `CV_TRACK_LOG` lines.
@@ -1008,15 +1092,19 @@ mod tests {
         FreeText,
         Uniforms(Uniforms),
         Render,
+        Rebuild(u32, u32),
     }
 
     struct FakeRenderer {
         frame: (u32, u32),
-        render_ok: bool,
+        drawn: Drawn,
+        lost: bool,
+        /// Each `rebuild`: whether it works. Empty: it does.
+        rebuilds: Vec<bool>,
         calls: Vec<Gpu>,
         /// Whether there is a pan surface.
         pan_available: bool,
-        pan_render_ok: bool,
+        pan_drawn: Drawn,
         /// The pan surface's calls, apart from `calls` so the panel's tests stay exact.
         pan_calls: Vec<PanGpu>,
         /// `render_pan` and `set_pan_visible`, in the order they happened.
@@ -1062,9 +1150,17 @@ mod tests {
         fn free_text(&mut self) {
             self.calls.push(Gpu::FreeText);
         }
-        fn render(&mut self) -> bool {
+        fn render(&mut self) -> Drawn {
             self.calls.push(Gpu::Render);
-            self.render_ok
+            self.drawn
+        }
+        fn lost(&self) -> bool {
+            self.lost
+        }
+        fn rebuild(&mut self, width: u32, height: u32) {
+            self.frame = (width, height);
+            self.calls.push(Gpu::Rebuild(width, height));
+            self.lost = !self.rebuilds.pop().unwrap_or(true);
         }
         fn pan_available(&self) -> bool {
             self.pan_available
@@ -1075,10 +1171,10 @@ mod tests {
         fn write_pan_uniforms(&mut self, uniforms: &Uniforms) {
             self.pan_calls.push(PanGpu::Uniforms(*uniforms));
         }
-        fn render_pan(&mut self) -> bool {
+        fn render_pan(&mut self) -> Drawn {
             self.pan_calls.push(PanGpu::Render);
             self.trace.lock().unwrap().push("render");
-            self.pan_render_ok
+            self.pan_drawn
         }
     }
 
@@ -1199,10 +1295,12 @@ mod tests {
             let text = Arc::new(TextShare::default());
             let renderer = FakeRenderer {
                 frame,
-                render_ok: true,
+                drawn: Drawn::Yes,
+                lost: false,
+                rebuilds: Vec::new(),
                 calls: Vec::new(),
                 pan_available: true,
-                pan_render_ok: true,
+                pan_drawn: Drawn::Yes,
                 pan_calls: Vec::new(),
                 trace: trace.clone(),
             };
@@ -1214,7 +1312,7 @@ mod tests {
                 link.clone(),
                 rx,
                 text.clone(),
-                Box::new(move |news| told.lock().unwrap().push(news)),
+                Arc::new(move |news| told.lock().unwrap().push(news)),
             );
             view.last_frame = Some(first);
             // Test time starts at the view's own start, so the first tick's `dt` is one TICK.
@@ -1819,17 +1917,31 @@ mod tests {
     }
 
     #[test]
-    fn failed_render_reconfigures_the_surface() {
+    fn failed_render_reconfigures_the_surface_a_few_times_a_second() {
         let mut rig = Rig::new();
-        rig.view.renderer.render_ok = false;
+        rig.view.renderer.drawn = Drawn::No;
         rig.set(|s| {
             s.display_mode = DisplayMode::Docked(Edge::Top);
             s.panel_size = 50;
             s.enabled = true;
         });
-        rig.step();
         let (_, gpu) = rig.step();
-        assert_eq!(gpu, [Gpu::Render, Gpu::Resize(1920, 540)]);
+        assert_eq!(gpu.last(), Some(&Gpu::Resize(1920, 540)));
+        assert_eq!(rig.step().1, [Gpu::Render]);
+        rig.run(900);
+        let gpu = std::mem::take(&mut rig.view.renderer.calls);
+        assert_eq!(count(&gpu, |c| matches!(c, Gpu::Resize(..))), 3);
+    }
+
+    #[test]
+    fn a_skipped_or_late_draw_configures_nothing() {
+        for drawn in [Drawn::Skipped, Drawn::Late] {
+            let mut rig = Rig::new();
+            rig.set(|s| s.enabled = true);
+            rig.step();
+            rig.view.renderer.drawn = drawn;
+            assert_eq!(rig.step().1, [Gpu::Render], "{drawn:?}");
+        }
     }
 
     #[test]
@@ -2420,12 +2532,12 @@ mod tests {
     #[test]
     fn a_pan_surface_that_fails_to_draw_is_reconfigured_and_not_shown() {
         let mut rig = Rig::pan_rig(Edge::Top);
-        rig.view.renderer.pan_render_ok = false;
+        rig.view.renderer.pan_drawn = Drawn::No;
         rig.point_at(100, 200);
         rig.tick();
         assert!(rig.host.pan.is_empty());
         assert_eq!(rig.view.renderer.pan_calls.last(), Some(&PanGpu::Resize(1920, 810)));
-        rig.view.renderer.pan_render_ok = true;
+        rig.view.renderer.pan_drawn = Drawn::Yes;
         rig.tick();
         assert_eq!(rig.host.pan, [true]);
     }
@@ -3535,6 +3647,69 @@ mod tests {
         rig.set(|s| s.enabled = true);
         assert_eq!(rig.run(20), [Layout::Fullscreen { monitor: primary() }]);
         assert_eq!(rig.told(), []);
+    }
+
+    #[test]
+    fn a_lost_device_is_made_again_behind_a_hidden_window() {
+        let mut rig = Rig::new();
+        rig.set(|s| s.enabled = true);
+        rig.run(20);
+        rig.view.renderer.calls.clear();
+        rig.view.renderer.lost = true;
+        // The first try fails, the second one works.
+        rig.view.renderer.rebuilds = vec![true, false];
+        assert_eq!(rig.run(2900), [Layout::Hidden]);
+        assert_eq!(rig.view.renderer.calls, [Gpu::Rebuild(1920, 1080)], "nothing else is asked of it");
+        assert_eq!(rig.run(300), [Layout::Fullscreen { monitor: primary() }]);
+        assert_eq!(rig.told(), [News::Gone(Trouble::Graphics), News::Back]);
+        // All that was on the old device goes up again; the picture is the one from before.
+        let gpu = std::mem::take(&mut rig.view.renderer.calls);
+        assert!(gpu.contains(&Gpu::Upload(1920, 1080)) && uniform_writes(&gpu) == 1, "{gpu:?}");
+    }
+
+    #[test]
+    fn draws_that_all_fail_for_two_seconds_are_a_lost_device() {
+        for (drawn, lost) in [(Drawn::No, true), (Drawn::Late, true), (Drawn::Skipped, false)] {
+            let mut rig = Rig::new();
+            rig.set(|s| s.enabled = true);
+            rig.run(20);
+            rig.view.renderer.drawn = drawn;
+            assert_eq!(rig.run(1900), [], "{drawn:?}");
+            rig.run(300);
+            let want: &[News] = if lost { &[News::Gone(Trouble::Graphics)] } else { &[] };
+            assert_eq!(rig.told(), want, "{drawn:?}");
+        }
+    }
+
+    #[test]
+    fn draws_that_fail_under_the_lock_screen_mean_nothing() {
+        let mut rig = Rig::new();
+        rig.set(|s| s.enabled = true);
+        rig.run(20);
+        rig.view.renderer.drawn = Drawn::No;
+        rig.host.watched = false;
+        rig.run(10_000);
+        rig.host.watched = true;
+        rig.run(1000);
+        rig.view.renderer.drawn = Drawn::Yes;
+        rig.run(5000);
+        assert_eq!(rig.told(), []);
+    }
+
+    #[test]
+    fn a_device_that_stays_lost_is_given_up_until_it_is_switched_off_and_on() {
+        let mut rig = Rig::new();
+        rig.view.renderer.lost = true;
+        rig.view.renderer.rebuilds = vec![false; 3];
+        rig.set(|s| s.enabled = true);
+        assert_eq!(rig.run(60_000), [], "never shown");
+        assert_eq!(rig.told(), [News::Gone(Trouble::Graphics), News::Gone(Trouble::GraphicsGone)]);
+        assert_eq!(rig.view.renderer.calls.len(), 3);
+        rig.set(|s| s.enabled = false);
+        rig.run(20);
+        rig.set(|s| s.enabled = true);
+        assert_eq!(rig.run(1200), [Layout::Fullscreen { monitor: primary() }]);
+        assert_eq!(rig.told(), [News::Off, News::Gone(Trouble::Graphics), News::Back]);
     }
 
     #[test]
