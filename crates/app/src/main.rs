@@ -1,3 +1,6 @@
+// No console window in a release build (ADR 0082); the log goes to a file. A debug build keeps it.
+#![cfg_attr(all(not(debug_assertions), not(test)), windows_subsystem = "windows")]
+
 mod app;
 mod settings;
 mod toolbar;
@@ -125,9 +128,57 @@ impl Drop for ReaderGuard {
     }
 }
 
+/// Where the log is, for those who look for it. Menu > About says so too.
+const LOG_DIR: &str = "clear-view";
+
+/// Log lines go to a file when they would go nowhere else (ADR 0082). A release build leaves out what a
+/// panic says, unless it is a fixed text: a bad index into a string prints that string, which may be
+/// what is being read or typed.
+fn start_log() {
+    if let Some(dir) = dirs::data_local_dir() {
+        let about = format!("{} {} {}", toolbar::TITLE, env!("CARGO_PKG_VERSION"), env!("CV_BUILD"));
+        platform::log_to(&dir.join(LOG_DIR), about.trim_end());
+    }
+    if !cfg!(debug_assertions) {
+        std::panic::set_hook(Box::new(|info| {
+            let thread = std::thread::current();
+            let said = info.payload().downcast_ref::<&'static str>().unwrap_or(&"no fixed text");
+            let at = info.location().map(ToString::to_string).unwrap_or_default();
+            eprintln!("[panic] thread {} at {at}: {said}", thread.name().unwrap_or("without a name"));
+        }));
+    }
+}
+
+/// What the return hotkey and a second start do (ADR 0074, 0082). The handle is copied out first, so no
+/// lock is held during the call. No window yet, or no longer: nothing happens.
+fn show_toolbar(panel: &app::Panel, wake: impl Fn()) {
+    let window = *panel.window.lock().unwrap();
+    if let Some(window) = window {
+        platform::bring_to_front(window);
+        panel.called.store(true, Ordering::Relaxed);
+        wake();
+    }
+}
+
 fn main() -> eframe::Result {
     // Before any window or thread: everything below works in physical pixels.
     platform::set_dpi_awareness();
+
+    // One running copy (ADR 0082). Before the log file, which belongs to the copy that runs.
+    let started = platform::claim();
+    match &started {
+        platform::Start::First(_) | platform::Start::Unknown(_) => {}
+        platform::Start::Shown => return Ok(()),
+        platform::Start::NoAnswer => {
+            platform::message(toolbar::TITLE, cv_core::wording::not_answering());
+            return Ok(());
+        }
+    }
+    start_log();
+    if let platform::Start::Unknown(why) = &started {
+        eprintln!("[system] no way to tell whether Clearview runs already: {why}");
+    }
+
     // Windows build and multiplane overlay support, for the docked overlay (ADR 0007).
     platform::log_system_info();
 
@@ -291,16 +342,10 @@ fn main() -> eframe::Result {
             },
             move |action| {
                 match action {
-                    // Changes no state (ADR 0074). The handle is copied out first, so no lock is
-                    // held during the call. No window yet, or no longer: nothing happens.
+                    // Changes no state (ADR 0074).
                     Action::ShowToolbar => {
-                        let window = *panel.window.lock().unwrap();
-                        if let Some(window) = window {
-                            eprintln!("[keys] show toolbar");
-                            platform::bring_to_front(window);
-                            panel.called.store(true, Ordering::Relaxed);
-                            wake();
-                        }
+                        eprintln!("[keys] show toolbar");
+                        show_toolbar(&panel, &wake);
                         return;
                     }
                     Action::Silence => {
@@ -402,6 +447,25 @@ fn main() -> eframe::Result {
         );
     }
 
+    // Clearview started once more brings up the toolbar (ADR 0082). While it closes it does not answer,
+    // so that the other start takes its place.
+    if let platform::Start::First(copy) = started {
+        let (panel, repaint) = (panel.clone(), repaint.clone());
+        copy.answer(move || {
+            let hung = panel.window.lock().unwrap().is_some_and(platform::is_hung);
+            if hung || panel.closing.load(Ordering::SeqCst) {
+                return false;
+            }
+            eprintln!("[system] started again: show toolbar");
+            show_toolbar(&panel, || {
+                if let Some(ctx) = repaint.get() {
+                    ctx.request_repaint();
+                }
+            });
+            true
+        });
+    }
+
     // Settings saver thread: writes settings.json when AppState changes
     let settings_shutdown = Arc::new(AtomicBool::new(false));
     let settings_handle = settings::spawn_saver(shared.clone(), loaded.unknown, settings_shutdown.clone());
@@ -438,6 +502,7 @@ fn main() -> eframe::Result {
         }),
     );
 
+    panel.closing.store(true, Ordering::SeqCst);
     // winit only posts the window's destruction, so it can still be there while the threads stop.
     *panel.window.lock().unwrap() = None;
 

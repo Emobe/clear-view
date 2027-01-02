@@ -4,10 +4,9 @@ A screen magnifier. This is an early test version. It magnifies the screen aroun
 
 ## Starting it
 
-Double-click `clear-view.exe`. Two windows open:
+Double-click `clear-view.exe`. The **toolbar** ("Clearview") opens and stays on top.
 
-- the **toolbar** ("Clearview"), which stays on top
-- a black **console window** with text in it. Leave it open. Closing it quits clear-view.
+Start it again while it runs, and it only brings the toolbar back to the front.
 
 The magnifier always starts **off**. Turn it on with the hotkey below or the Magnifier button.
 
@@ -70,20 +69,26 @@ Tab **Reader**:
 - **Toolbar size and contrast**: Large and Largest make everything on the toolbar bigger. High contrast makes it black with yellow.
 - **Hotkeys**: all of them, and whether one does not work because another program uses it.
 - **Reset settings**: puts the settings back to how they were at first. The view goes to full screen and speech comes on. Your zoom, colour filter, and toolbar size and contrast stay; your own pointer and word colours go back too. **Undo reset** brings yours back, until you exit Clearview.
-- **About**: the version and the build. Please send both when you report something.
+- **About**: the version and the build. Please send both when you report something. It also names the folder with the log files.
 - **Minimise** and **Exit**.
 
 Settings are saved automatically and come back next time.
 
 ## Quitting
 
-Close the toolbar, or choose **Menu**, then **Exit**. The console window closes with it, and the mouse pointer and taskbar go back to normal.
+Close the toolbar, or choose **Menu**, then **Exit**. The mouse pointer and taskbar go back to normal.
 
 If it ever stops responding: Ctrl + Shift + Esc opens Task Manager; end **clear-view.exe**.
 
 ## Mouse echo in LibreOffice
 
 Mouse echo reads words in LibreOffice from version 25.2 on. Older versions only say the window's name.
+
+## When something goes wrong
+
+If Windows gives clear-view no picture of the screen, or the graphics card stops, the magnifier steps aside so that you can use the screen. It says why, and comes back by itself. The toolbar shows the reason too.
+
+Please send us the two log files from the folder `%LOCALAPPDATA%\clear-view`: `clear-view.log` is from this run and `clear-view.old.log` from the one before. They hold no text you typed or that was read to you. They do hold names of programs and folders.
 
 ## Things to tell us
 

@@ -23,6 +23,8 @@ pub struct Panel {
     /// The hotkey was pressed: the next frame with the toolbar in front moves the view there (ADR
     /// 0076).
     pub called: AtomicBool,
+    /// The window has closed and the program is ending (ADR 0082).
+    pub closing: AtomicBool,
     /// Why the magnifier is away, while it is (ADR 0080). Filled on the render thread; never saved.
     pub trouble: Mutex<Option<Trouble>>,
 }

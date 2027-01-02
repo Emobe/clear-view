@@ -40,13 +40,13 @@ Option 3, 2, 2 and 1.
 - the first ends, because it was just being closed: the second takes its place and starts normally.
 - neither: the first is stuck. A message box says that Clearview is already running and does not answer, and how to end it in Task Manager. Then the second ends.
 
-When the mutex can't be made at all, one line is logged and the program starts.
+A first copy that was started as administrator can't be asked, so that is the third case too. A first copy whose window does not respond does not answer either. When the mutex can't be made at all, one line is logged and the program starts.
 
 **The console.** Release builds have none (`windows_subsystem = "windows"`). Debug builds keep it, and with it Ctrl+C. The ways out of a release build are the toolbar, Task Manager and signing out. On `WM_ENDSESSION` the overlay's window shows the system cursor again and ends its loop.
 
-**The log.** At the start, when the standard error handle is not a console, a file or a pipe, it is pointed at `%LOCALAPPDATA%\clear-view\clear-view.log`. So a redirect works as before in every build, and a debug build writes to its console. The file of the last run is kept as `clear-view.old.log`. At 5 MB the file is put aside in the same way and a new one begins, so the two never take more than about 10 MB. Menu > About names the folder.
+**The log.** At the start, when the standard error handle is not a console, a file or a pipe, it is pointed at `%LOCALAPPDATA%\clear-view\clear-view.log`. So a redirect works as before in every build, and a debug build writes to its console. The file of the last run is kept as `clear-view.old.log`. The first line has the version, the build, the date and the time. At 5 MB the file is put aside in the same way and a new one begins, so the two never take more than about 10 MB. Menu > About names the folder.
 
-**Nothing typed, spoken or read reaches it.** The lines already follow that rule (Invariant 10). A panic is the one exception: Rust prints the text a bad string index was for. In release builds a panic now logs only its thread and its place in the code.
+**Nothing typed, spoken or read reaches it.** The lines already follow that rule (Invariant 10). A panic is the one exception: Rust prints the text a bad string index was for. In release builds a panic now logs its thread, its place in the code, and its text only when that is fixed in the code.
 
 **Start with Windows.** A switch in the Menu, on a new page "Starting", off by default. On writes the value `Clearview` with the quoted path of this exe under `HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Run`; off deletes it. Nothing is kept in settings.json: the switch shows what the registry says, read when the page opens, and is on only when the value names this exe. A path that would make the command longer than 260 characters is refused, and the page says so. When Windows' own list of startup apps has it switched off (Settings, Apps, Startup), the page says that too. That list is not documented, so it is only read, never written. ADR 0057's installer still does nothing about it.
 
@@ -57,7 +57,7 @@ Reset settings puts "Start magnified" back to off. It leaves "Start with Windows
 ## Consequences
 
 - A second click on the icon is now a way to find the toolbar.
-- A tester can send a file. It holds names of programs, places on the screen and times.
+- A tester can send a file. It holds names of programs and folders and places on the screen. Only its first line has a time.
 - A failed start before the log is open still leaves no trace.
 - `cargo run --release` shows nothing in the terminal: read the log file, or redirect.
 - Windows may start it some seconds after signing in. If that is too late for the tester, Task Scheduler or registering is the next step (docs/research/08 section 7).

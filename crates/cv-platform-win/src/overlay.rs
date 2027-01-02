@@ -24,7 +24,7 @@ use windows::{
                 PostQuitMessage, RegisterClassExW, SW_HIDE, SW_SHOW, SW_SHOWNA, SWP_NOACTIVATE,
                 SWP_NOZORDER, SetLayeredWindowAttributes, SetTimer, SetWindowDisplayAffinity,
                 SetWindowPos, ShowWindow, TranslateMessage, UnregisterClassW,
-                WDA_EXCLUDEFROMCAPTURE, WM_CLOSE, WM_DESTROY, WM_DISPLAYCHANGE, WM_DPICHANGED,
+                WDA_EXCLUDEFROMCAPTURE, WM_CLOSE, WM_DESTROY, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_ENDSESSION,
                 WM_NCHITTEST, WM_POWERBROADCAST, WM_TIMER, WNDCLASSEXW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOPMOST,
                 WS_EX_TRANSPARENT, WS_POPUP,
             },
@@ -482,6 +482,15 @@ unsafe extern "system" fn wnd_proc(
         },
         WM_DESTROY => unsafe {
             PostQuitMessage(0);
+            LRESULT(0)
+        },
+        // The user signs out or Windows shuts down, and may end the process as soon as this returns
+        // (ADR 0082). The console handler is not told. The cursor first, then out of the loop.
+        WM_ENDSESSION => unsafe {
+            if wparam.0 != 0 {
+                let _ = MagShowSystemCursor(true);
+                PostQuitMessage(0);
+            }
             LRESULT(0)
         },
         WM_NCHITTEST => LRESULT(HTTRANSPARENT as isize),

@@ -602,6 +602,12 @@ pub fn launch_spoken(fresh: bool) -> &'static str {
     if fresh { first_launch_spoken() } else { "Clearview on." }
 }
 
+/// In a message box, when Clearview is started while another copy of it is stuck (ADR 0082).
+pub fn not_answering() -> &'static str {
+    "Clearview is already running, but it does not answer.\n\nTo end it, press Control, Shift and Escape, choose \
+     clear-view.exe in the list, and press Delete. Then start Clearview again."
+}
+
 /// Said when the magnifier steps aside and when it is back (ADR 0080). `None`: the user switched it
 /// off, and knows.
 pub fn picture_spoken(news: crate::picture::News) -> Option<&'static str> {

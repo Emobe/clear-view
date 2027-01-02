@@ -5,7 +5,7 @@ use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use windows::Win32::Foundation::HWND;
 use windows::Win32::System::Threading::GetCurrentProcessId;
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetWindowThreadProcessId, IsIconic, IsWindowVisible, SW_RESTORE, SetForegroundWindow, ShowWindowAsync,
+    GetWindowThreadProcessId, IsHungAppWindow, IsIconic, IsWindowVisible, SW_RESTORE, SetForegroundWindow, ShowWindowAsync,
 };
 
 /// The app's own window, as a value any thread can keep. It does not keep the window alive, and
@@ -70,6 +70,11 @@ pub fn bring_to_front(window: PanelWindow) {
             eprintln!("[panel] Windows did not let the window come to the front");
         }
     }
+}
+
+/// Whether the window has not answered Windows for some seconds.
+pub fn is_hung(window: PanelWindow) -> bool {
+    unsafe { IsHungAppWindow(window.hwnd()) }.as_bool()
 }
 
 #[cfg(test)]

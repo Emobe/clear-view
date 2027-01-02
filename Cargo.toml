@@ -42,6 +42,9 @@ windows = { version = "0.62", features = [
     "Win32_System_Power",
     "Win32_System_StationsAndDesktops",
     "Win32_System_SystemServices",
+    # The log file (ADR 0082).
+    "Win32_Storage_FileSystem",
+    "Win32_System_SystemInformation",
     "Win32_System_Variant",
     # The `[system] uiaccess` line (ADR 0055): the process token.
     "Win32_Security",
