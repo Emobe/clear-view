@@ -83,10 +83,11 @@ v1 is done when the tester uses Clearview instead of ZoomText for a full week of
 - **M9 Reader tab**: every setting is on the toolbar and the old panel is gone.
 - **M10 Toolbar spoken and checked**: Clearview speaks its own toolbar, and it is checked in Narrator. Done when the tester has used it for a week.
 - **M11 Toolbar at high zoom**: every control can be read and set at 14x. Done when you have used it there.
+- **M12 Toolbar before the tester**: plain words, Picture and text on the Magnifier tab, a reset that can be undone, and a version number. Done when you have approved it.
 
-## Toolbar (M8 to M11)
+## Toolbar (M8 to M12)
 
-A toolbar replaces the settings panel. It is laid out like ZoomText's, without copying its icons, branding or artwork. It is built before the tester's week (your decision, 2026-12-31). The numbered plan is Phases 15, 17 and 18 in docs/ROADMAP.md.
+A toolbar replaces the settings panel. It is laid out like ZoomText's, without copying its icons, branding or artwork. It is built before the tester's week (your decision, 2026-12-31). The numbered plan is Phases 15 and 17 to 20 in docs/ROADMAP.md.
 
 - A Menu button on the left, then tabs: Magnifier, Reader, Tools.
 - Split buttons: a click toggles, the arrow opens the settings.

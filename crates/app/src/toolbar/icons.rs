@@ -25,6 +25,8 @@ pub enum Icon {
     Window(DisplayMode),
     /// A disc, half filled.
     Colour,
+    /// A picture in its frame: hills and a sun.
+    Picture,
     /// The mouse pointer.
     Pointer,
     /// A block in the corners of a frame.
@@ -92,6 +94,12 @@ impl Icon {
             Self::Colour => {
                 pen.ring((12.0, 12.0), 9.4, 3.0);
                 pen.polygon(&arc((12.0, 12.0), 9.4, 90.0, 270.0));
+            }
+            Self::Picture => {
+                pen.frame((1.5, 3.0), (22.5, 21.0), LINE);
+                pen.polygon(&[(5.4, 17.2), (10.4, 9.4), (15.4, 17.2)]);
+                pen.polygon(&[(12.0, 17.2), (15.8, 12.6), (19.2, 17.2)]);
+                pen.polygon(&arc((16.6, 8.8), 1.9, 0.0, 360.0));
             }
             Self::Pointer => {
                 // The head, then the tail.

@@ -383,6 +383,12 @@ fn every_state_fits_on_its_button() {
             assert!(width(text) <= room, "{text} is {} wide", width(text));
         }
     }
+    assert!(width(cv_core::toolbar::NEEDS_SPEECH) <= room);
+    for b in cv_core::toolbar::Tab::Reader.buttons(true) {
+        let font = egui::FontId::proportional(look::LABEL);
+        let wide = h.ctx.fonts_mut(|f| f.layout_no_wrap(b.label().into(), font, egui::Color32::WHITE).size().x);
+        assert!(wide <= room, "{} is {wide} wide", b.label());
+    }
     let full = ColorFilter::GreyscaleInverted.label();
     assert!(width(full) > room, "{full} fits now: no need to cut it short");
 }

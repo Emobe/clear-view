@@ -8,8 +8,8 @@ use crate::toolbar::{Area, Frame, MENU, Request, Toolbar, look, widgets};
 const LOOK: &str = "Toolbar size and contrast";
 
 /// The entries that open a page.
-const PAGES: [(&str, Area); 3] =
-    [("Picture and text", Area::Picture), (LOOK, Area::SizeContrast), ("Hotkeys", Area::Hotkeys)];
+const PAGES: [(&str, Area); 4] =
+    [(LOOK, Area::SizeContrast), ("Hotkeys", Area::Hotkeys), (super::reset::TITLE, Area::Reset), ("About", Area::About)];
 
 fn key(entry: &str) -> String {
     format!("menu {entry}")
@@ -25,7 +25,7 @@ pub fn show(ui: &mut Ui, bar: &mut Toolbar, frame: &mut Frame) {
         ui.horizontal_wrapped(|ui| {
             let mut entry = |icon: Option<Icon>, text: &str| {
                 // The longest text sets its own width.
-                let size = vec2(if text == LOOK { 260.0 } else { 180.0 }, look::STEP.y);
+                let size = vec2(if text == LOOK { 260.0 } else { 164.0 }, look::STEP.y);
                 widgets::first(widgets::icon_button(ui, &key(text), size, icon, text, text, false))
             };
             for (text, area) in PAGES {

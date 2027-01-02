@@ -247,7 +247,8 @@ fn go(h: &mut Harness<Rig>, tab: &str, area: &str) {
     match area {
         "" => {}
         "Menu" => enter(h, "Menu, closed"),
-        "Picture and text" | "Toolbar size and contrast" | "Hotkeys" => {
+        "Picture and text" => enter(h, "Picture and text, closed"),
+        "Toolbar size and contrast" | "Hotkeys" | "Reset settings" | "About" => {
             enter(h, "Menu, closed");
             enter(h, area);
         }
@@ -257,11 +258,14 @@ fn go(h: &mut Harness<Rig>, tab: &str, area: &str) {
 
 /// Everything there is to open, by tab.
 fn places() -> Vec<(&'static str, &'static str)> {
-    let mut all: Vec<_> = ["", "Menu", "Picture and text", "Toolbar size and contrast", "Hotkeys", "Window", "Colour", "Pointer"]
+    let mut all: Vec<_> = [
+        "", "Menu", "Picture and text", "Toolbar size and contrast", "Hotkeys", "Reset settings", "About", "Window", "Colour",
+        "Pointer",
+    ]
         .map(|area| ("Magnifier", area))
         .into();
     if cfg!(feature = "tts") {
-        all.extend(["", "Speech", "Typing echo", "Mouse echo", "Reading"].map(|area| ("Reader", area)));
+        all.extend(["", "Speech", "Typing echo", "Mouse echo", "Follow word"].map(|area| ("Reader", area)));
     }
     all
 }
@@ -350,6 +354,9 @@ fn pictures_of_19_2() {
         ("zoom-1x", "Magnifier", "", "Zoom 1x"),
         ("tab", "Magnifier", "", "Reader"),
         ("menu", "Magnifier", "", "Menu, closed"),
+        ("picture", "Magnifier", "", "Picture and text, closed"),
+        ("reset", "Magnifier", "Reset settings", "Reset now"),
+        ("about", "Magnifier", "About", "Version: Clearview 0.1.0"),
         ("menu-entry", "Magnifier", "Menu", "Toolbar size and contrast"),
         ("hotkey", "Magnifier", "Hotkeys", "Ctrl+Alt+Shift+Z: Magnifier on and off"),
         ("hotkey-failed", "Magnifier", "Hotkeys", "Ctrl+Alt+Shift+Up: Zoom in. Does not work: in use by another program."),
@@ -357,7 +364,7 @@ fn pictures_of_19_2() {
         ("colour", "Magnifier", "Pointer", "White"),
         ("box-to-tick", "Magnifier", "Window", "Move the panel to the monitor being magnified"),
         ("button-long-state", "Reader", "", "Typing echo"),
-        ("reader-button", "Reader", "", "Reading, follow the word"),
+        ("reader-button", "Reader", "", "Follow word"),
         ("slider", "Reader", "Mouse echo", "Hover delay"),
         ("slider-colour", "Magnifier", "Pointer", "Fill colour, green"),
     ] {

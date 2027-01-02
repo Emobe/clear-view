@@ -148,6 +148,7 @@ fn every_control_has_a_role_and_a_name() {
             "Button Window settings, closed",
             "Button Colour",
             "Button Colour settings, closed",
+            "Button Picture and text, closed",
             "Button Pointer, real shape",
             "Button Pointer settings, closed",
             "Button Follow keyboard focus",
@@ -201,7 +202,7 @@ fn the_magnifier_button_has_the_focus_at_the_start_and_space_switches_it() {
 fn tab_goes_through_everything_and_round() {
     let mut h = rig();
     let mut seen = Vec::new();
-    for _ in 0..16 {
+    for _ in 0..17 {
         press(&mut h, Key::Tab);
         seen.push(focused(&h));
     }
@@ -216,6 +217,7 @@ fn tab_goes_through_everything_and_round() {
             "Window settings, closed",
             "Colour",
             "Colour settings, closed",
+            "Picture and text, closed",
             "Pointer, real shape",
             "Pointer settings, closed",
             "Follow keyboard focus",
@@ -337,7 +339,7 @@ fn esc_closes_the_menu_first_and_then_minimises() {
     let mut h = rig();
     enter(&mut h, "Menu, closed");
     assert_eq!(h.state().bar.open, Some(Area::Menu));
-    assert_eq!(focused(&h), "Picture and text", "opened by keyboard: its first entry");
+    assert_eq!(focused(&h), "Toolbar size and contrast", "opened by keyboard: its first entry");
     press(&mut h, Key::Escape);
     assert_eq!(h.state().bar.open, None);
     assert_eq!(focused(&h), "Menu, closed");
@@ -371,8 +373,8 @@ fn a_menu_page_opens_by_keyboard_and_esc_goes_back_to_menu() {
     let mut h = rig();
     enter(&mut h, "Menu, closed");
     press(&mut h, Key::Enter);
-    assert_eq!(h.state().bar.open, Some(Area::Picture));
-    assert_eq!(focused(&h), "Bicubic", "the chosen one of its first group");
+    assert_eq!(h.state().bar.open, Some(Area::SizeContrast));
+    assert_eq!(focused(&h), "Normal", "the chosen one of its first group");
     h.get_by_label("Menu, open");
     press(&mut h, Key::Escape);
     assert_eq!((h.state().bar.open, focused(&h).as_str()), (None, "Menu, closed"));
@@ -381,7 +383,10 @@ fn a_menu_page_opens_by_keyboard_and_esc_goes_back_to_menu() {
 /// ADR 0078.
 #[test]
 fn menu_goes_from_a_page_back_to_its_entries_and_then_closes() {
-    let pages = [("Picture and text", Area::Picture), ("Toolbar size and contrast", Area::SizeContrast), ("Hotkeys", Area::Hotkeys)];
+    let pages = [
+        ("Toolbar size and contrast", Area::SizeContrast), ("Hotkeys", Area::Hotkeys), ("Reset settings", Area::Reset),
+        ("About", Area::About),
+    ];
     for (entry, page) in pages {
         let mut h = Rig::new(AppState::default()).sized(vec2(look::WIDTH, 1000.0));
         enter(&mut h, "Menu, closed");
@@ -398,7 +403,7 @@ fn menu_goes_from_a_page_back_to_its_entries_and_then_closes() {
         // Opened anew it starts at the first again, also after the settings of a button.
         click(&mut h, "Colour settings, closed");
         enter(&mut h, "Menu, closed");
-        assert_eq!((h.state().bar.open, focused(&h).as_str()), (Some(Area::Menu), "Picture and text"));
+        assert_eq!((h.state().bar.open, focused(&h).as_str()), (Some(Area::Menu), "Toolbar size and contrast"));
         // Esc on a page still closes all of it.
         enter(&mut h, entry);
         press(&mut h, Key::Escape);
@@ -414,24 +419,111 @@ fn a_menu_page_opened_by_mouse_gives_the_focus_to_menu() {
     assert_eq!(focused(&h), "Menu, open", "the entry that was clicked is gone");
 }
 
+/// ADR 0079.
+#[test]
+fn the_picture_button_opens_and_closes_its_settings_and_changes_none() {
+    let mut h = Rig::new(AppState::default()).sized(vec2(look::WIDTH, 1000.0));
+    enter(&mut h, "Picture and text, closed");
+    assert_eq!((h.state().bar.open, focused(&h).as_str()), (Some(Area::Picture), "Medium"));
+    h.get_by_label("Menu, closed");
+    let node = h.get_by_label("Picture and text, open");
+    assert_eq!((node.accesskit_node().toggled(), node.accesskit_node().description()), (None, None), "neither on nor off");
+    press(&mut h, Key::Escape);
+    assert_eq!((h.state().bar.open, focused(&h).as_str()), (None, "Picture and text, closed"));
+    click(&mut h, "Picture and text, closed");
+    assert_eq!(focused(&h), "Picture and text, open", "by mouse the focus stays on it");
+    click(&mut h, "Picture and text, open");
+    assert_eq!(h.state().bar.open, None);
+    assert_eq!(h.state().s, AppState::default());
+}
+
+/// Also beside a scroll bar, at the width the window starts with.
+#[test]
+fn the_buttons_of_the_magnifier_tab_are_in_one_row() {
+    let mut h = Rig::new(AppState::default()).sized(vec2(look::WIDTH, 300.0));
+    open(&mut h, "Pointer");
+    h.get_by_label("Scroll bar");
+    h.get_by_role_and_label(Role::Button, "Magnifier").focus();
+    h.run();
+    let top = |name| h.get_by_role_and_label(Role::Button, name).rect().top();
+    for name in ["Zoom out", "Window, full screen", "Colour", "Picture and text, closed", "Pointer settings, open", "Follow keyboard focus"] {
+        assert_eq!(top(name), top("Magnifier"), "{name}");
+    }
+}
+
+/// ADR 0079: what is kept is cv-core's rule.
+#[test]
+fn a_reset_keeps_the_zoom_and_can_be_undone() {
+    use cv_core::{ColorFilter, Edge, Interpolation};
+    let mut mine = AppState {
+        enabled: true,
+        zoom: 14.0,
+        color_filter: ColorFilter::Greyscale,
+        interpolation: Interpolation::Sharp,
+        tts_volume: 7,
+        ..AppState::default()
+    };
+    mine.note_last_used();
+    let mut h = Rig::new(mine.clone()).sized(vec2(look::WIDTH, 1000.0));
+    enter(&mut h, "Menu, closed");
+    enter(&mut h, "Reset settings");
+    assert_eq!(focused(&h), "Reset now");
+    assert_eq!(h.state().s, mine, "opening the page changes nothing");
+    assert!(h.query_by_label("Undo reset").is_none());
+    let place = h.get_by_label("Reset now").rect();
+    press(&mut h, Key::Enter);
+    let reset = AppState { interpolation: Interpolation::default(), tts_volume: AppState::default().tts_volume, ..mine.clone() };
+    assert_eq!((&h.state().s, focused(&h).as_str()), (&reset, "Undo reset"));
+    assert_eq!(h.get_by_label("Reset now").rect(), place, "nothing moved");
+    // A second time, when there is nothing left to reset: what the first put away is still there.
+    enter(&mut h, "Reset now");
+    assert_eq!((&h.state().s, focused(&h).as_str()), (&reset, "Undo reset"));
+    // Nor does it count that another edge was tried and left again: only the remembered edge differs.
+    h.state_mut().s.last_edge = Edge::Left;
+    enter(&mut h, "Reset now");
+    assert_eq!((&h.state().s, focused(&h).as_str()), (&reset, "Undo reset"));
+    // Still there after something else was open, and the zoom that was changed since is kept.
+    press(&mut h, Key::Escape);
+    h.state_mut().s.zoom = 3.0;
+    open(&mut h, "Reset settings");
+    enter(&mut h, "Undo reset");
+    assert_eq!((h.state().s.clone(), focused(&h).as_str()), (AppState { zoom: 3.0, ..mine }, "Reset now"));
+    assert!(h.query_by_label("Undo reset").is_none());
+}
+
+#[test]
+fn about_says_the_version_and_the_build() {
+    let mut h = rig();
+    enter(&mut h, "Menu, closed");
+    enter(&mut h, "About");
+    assert_eq!(focused(&h), format!("Version: Clearview {}", env!("CARGO_PKG_VERSION")));
+    // The tests run where the source is, so git knows the commit.
+    press(&mut h, Key::ArrowDown);
+    let build = focused(&h);
+    let (day, id) = build.strip_prefix("Build: ").and_then(|b| b.split_once(' ')).expect("a day and a commit");
+    assert!(day.len() == 10 && id.len() >= 7 && id.chars().all(|c| c.is_ascii_hexdigit()), "{build}");
+}
+
 /// Opens what a user calls `area`, on whichever tab or in the Menu.
 fn open(h: &mut Harness<Rig>, area: &str) {
-    if ["Picture and text", "Toolbar size and contrast", "Hotkeys"].contains(&area) {
+    if area == "Picture and text" {
+        click(h, "Picture and text, closed");
+    } else if ["Toolbar size and contrast", "Hotkeys", "Reset settings", "About"].contains(&area) {
         click(h, "Menu, closed");
         click(h, area);
     } else if area == "Menu" {
         click(h, "Menu, closed");
     } else {
-        let reader = ["Speech", "Typing echo", "Mouse echo", "Reading"].contains(&area);
+        let reader = ["Speech", "Typing echo", "Mouse echo", "Follow word"].contains(&area);
         h.get_by_role_and_label(Role::Tab, if reader { "Reader" } else { "Magnifier" }).click();
         h.run();
         click(h, &format!("{area} settings, closed"));
     }
 }
 
-const AREAS: [&str; 11] = [
-    "Menu", "Picture and text", "Toolbar size and contrast", "Hotkeys", "Window", "Colour", "Pointer", "Speech",
-    "Typing echo", "Mouse echo", "Reading",
+const AREAS: [&str; 13] = [
+    "Menu", "Picture and text", "Toolbar size and contrast", "Hotkeys", "Reset settings", "About", "Window", "Colour",
+    "Pointer", "Speech", "Typing echo", "Mouse echo", "Follow word",
 ];
 
 /// Each control of the old settings panel, and where it is now (roadmap 17.4).
@@ -442,12 +534,12 @@ fn every_setting_of_the_old_panel_has_a_place() {
                     Move the panel to the monitor being magnified"),
         ("Colour", "None|Inverted|Greyscale|Greyscale inverted"),
         ("Pointer", "Real shape|Circle|Pointer size|Outline width|Fill colour|Outline colour|Custom colour"),
-        ("Picture and text", "Follow speed|Bilinear|Bicubic|Sharp|Smooth edges|Edge threshold|Sharpen text edges|\
+        ("Picture and text", "Follow speed|Soft|Medium|Sharp|Smooth edges|Edge smoothing|Sharpen text edges|\
                               Strength|Remove colour fringes from text|Redraw text from its font (Brave, Chrome, Edge)"),
-        ("Speech", "Hazel|Volume|Rate|Brief|Normal|Full|Test voice|Stop"),
+        ("Speech", "Hazel|Volume|Speed|Brief|Normal|Full|Test voice|Stop"),
         ("Typing echo", "Off|Characters|Words|Characters and words"),
         ("Mouse echo", "Off|Word|Line|Hover delay"),
-        ("Reading", "Word|Line|Sentence|Paragraph|Off|Frame|Underline|Block|\
+        ("Follow word", "Word|Line|Sentence|Paragraph|Off|Frame|Underline|Block|\
                      Highlight thickness|Highlight colour|Custom colour"),
     ] {
         let mut h = Rig::new(AppState::default()).sized(vec2(look::WIDTH, 2000.0));
@@ -463,7 +555,7 @@ fn every_setting_of_the_old_panel_has_a_place() {
         assert!(h.query_all_by_label(name).next().is_some(), "{name}");
     }
     click(&mut h, "Reader");
-    for name in ["Speech", "Speak caret moves", "Reading, follow the word"] {
+    for name in ["Speech", "Speak text cursor moves", "Follow word"] {
         assert!(h.query_all_by_label(name).next().is_some(), "{name}");
     }
 }
@@ -473,8 +565,7 @@ fn every_picture_setting_works_by_keyboard() {
     use cv_core::Interpolation;
     let d = AppState::default();
     let mut h = Rig::new(d.clone()).sized(vec2(look::WIDTH, 1000.0));
-    enter(&mut h, "Menu, closed");
-    press(&mut h, Key::Enter);
+    enter(&mut h, "Picture and text, closed");
     let mut to = |name: &str, key| {
         while focused(&h) != name {
             press(&mut h, Key::Tab);
@@ -486,10 +577,10 @@ fn every_picture_setting_works_by_keyboard() {
     to("Remove colour fringes from text", Key::Space);
     to("Redraw text from its font (Brave, Chrome, Edge)", Key::Space);
     to("Follow speed", Key::ArrowUp);
-    // Right twice from Bicubic: what is for the others is greyed then, and the edge threshold is not.
-    to("Bicubic", Key::ArrowRight);
+    // Right twice from Medium: what is for the others is greyed then, and the edge smoothing is not.
+    to("Medium", Key::ArrowRight);
     to("Sharp", Key::ArrowRight);
-    to("Edge threshold", Key::ArrowUp);
+    to("Edge smoothing", Key::ArrowUp);
     let s = h.state().s.clone();
     let want = AppState {
         interpolation: Interpolation::CleanEdge,
@@ -513,7 +604,6 @@ fn the_hotkeys_are_read_with_the_arrows_and_say_what_failed() {
     rig.failures = vec!["Ctrl+Alt+Shift+Up: in use by another program".into()];
     let mut h = rig.sized(vec2(look::WIDTH, 900.0));
     enter(&mut h, "Menu, closed");
-    press(&mut h, Key::Tab);
     press(&mut h, Key::Tab);
     press(&mut h, Key::Enter);
     assert_eq!(focused(&h), "Ctrl+Alt+Shift+Z: Magnifier on and off");
@@ -587,9 +677,8 @@ fn the_focus_leaves_a_control_that_is_greyed_and_tab_goes_on() {
 fn a_choice_made_by_a_hotkey_takes_the_focus_along() {
     use cv_core::Interpolation;
     let mut h = Rig::new(AppState::default()).sized(vec2(look::WIDTH, 1000.0));
-    enter(&mut h, "Menu, closed");
-    press(&mut h, Key::Enter);
-    assert_eq!(focused(&h), "Bicubic");
+    enter(&mut h, "Picture and text, closed");
+    assert_eq!(focused(&h), "Medium");
     h.state_mut().s.interpolation = Interpolation::CleanEdge;
     h.run();
     assert_eq!(focused(&h), "Smooth edges");
@@ -893,11 +982,10 @@ fn tab_scrolls_to_what_it_reaches() {
 #[test]
 fn menu_and_the_tabs_stay_when_the_rest_scrolls() {
     let mut h = Rig::new(AppState::default()).sized(vec2(look::WIDTH, 300.0));
-    click(&mut h, "Menu, closed");
-    click(&mut h, "Picture and text");
+    click(&mut h, "Picture and text, closed");
     h.get_by_role_and_label(Role::SpinButton, "Follow speed").focus();
     h.run();
-    let menu = h.get_by_label("Menu, open").rect();
+    let menu = h.get_by_label("Menu, closed").rect();
     assert!(menu.top() >= 0.0 && menu.bottom() <= 70.0, "{menu:?}");
     let last = h.get_by_role_and_label(Role::SpinButton, "Follow speed").rect();
     assert!(last.top() >= menu.bottom() && last.bottom() <= 300.0, "{last:?}");
@@ -1034,6 +1122,31 @@ mod pictures {
         save(&mut fitted_in(narrow, long, |h| open(h, "Speech")), "17.5-long-voice-narrow");
     }
 
+    /// `CV_SHOTS=<folder> cargo test -p app pictures_of_20 -- --ignored`
+    #[test]
+    #[ignore = "writes pictures"]
+    fn pictures_of_20() {
+        let on = || AppState { enabled: true, zoom: 14.0, ..AppState::default() };
+        let contrast = || AppState { toolbar_contrast: cv_core::ToolbarContrast::On, ..on() };
+        let off = |s: AppState| AppState { tts_enabled: false, ..s };
+        save(&mut fitted(Rig::new(on()), |_| {}), "20-magnifier");
+        save(&mut fitted(Rig::new(on()), |h| enter(h, "Picture and text, closed")), "20-picture-open");
+        save(&mut fitted(Rig::new(on()), |h| click(h, "Reader")), "20-reader");
+        save(&mut fitted(Rig::new(off(on())), |h| click(h, "Reader")), "20-reader-speech-off");
+        save(&mut fitted(Rig { palette: look::LIGHT, ..Rig::new(off(on())) }, |h| click(h, "Reader")), "20-reader-speech-off-light");
+        save(&mut fitted(Rig::new(off(contrast())), |h| click(h, "Reader")), "20-reader-speech-off-contrast");
+        save(&mut fitted(Rig::new(on()), |h| enter(h, "Menu, closed")), "20-menu");
+        save(&mut fitted(Rig::new(on()), |h| open(h, "Reset settings")), "20-reset");
+        save(&mut fitted(Rig::new(on()), |h| {
+            open(h, "Reset settings");
+            enter(h, "Reset now");
+        }), "20-reset-done");
+        save(&mut fitted(Rig::new(on()), |h| open(h, "About")), "20-about");
+        let mut speech = Rig::new(on());
+        speech.speech = voices();
+        save(&mut fitted(speech, |h| open(h, "Speech")), "20-speech");
+    }
+
     /// `CV_SHOTS=<folder> cargo test -p app pictures_of_17_4 -- --ignored`
     #[test]
     #[ignore = "writes pictures"]
@@ -1048,7 +1161,7 @@ mod pictures {
         save(&mut fitted(Rig::new(d()), |h| open(h, "Picture and text")), "17.4-picture-and-text");
         save(&mut fitted(failed(), |h| {
             enter(h, "Menu, closed");
-            for key in [Key::Tab, Key::Tab, Key::Enter, Key::ArrowDown] {
+            for key in [Key::Tab, Key::Enter, Key::ArrowDown] {
                 press(h, key);
             }
         }), "17.4-hotkeys");
@@ -1059,13 +1172,13 @@ mod pictures {
         let largest = AppState { toolbar_size: ToolbarSize::Largest, ..d() };
         save(&mut fitted_in(vec2(952.0, 500.0), Rig::new(largest.clone()), |h| {
             enter(h, "Menu, closed");
-            for key in [Key::Tab, Key::Tab, Key::Enter] {
+            for key in [Key::Tab, Key::Enter] {
                 press(h, key);
             }
         }), "17.4-hotkeys-largest");
         save(&mut fitted_in(vec2(look::MIN_SIZE.x, 500.0), Rig::new(largest), |h| {
             enter(h, "Menu, closed");
-            for key in [Key::Tab, Key::Tab, Key::Enter, Key::End] {
+            for key in [Key::Tab, Key::Enter, Key::End] {
                 press(h, key);
             }
         }), "17.4-hotkeys-largest-narrow");

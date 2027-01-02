@@ -1,5 +1,6 @@
 //! What is under the buttons while settings are open, one file for each area.
 
+pub mod about;
 mod colour;
 #[cfg(feature = "tts")]
 mod echo;
@@ -9,6 +10,7 @@ pub mod picture;
 mod pointer;
 #[cfg(feature = "tts")]
 mod reading;
+pub mod reset;
 pub mod size_contrast;
 #[cfg(feature = "tts")]
 pub mod speech;
