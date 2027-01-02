@@ -3,7 +3,8 @@ use raw_window_handle::{RawDisplayHandle, RawWindowHandle};
 use cv_core::screen_text::TextScene;
 
 use crate::{
-    magnifier::{LayerView, Renderer, Uniforms},
+    gpu::LostFlag,
+    magnifier::{Drawn, LayerView, Uniforms},
     text_layer::{TextLayer, make_layer},
 };
 
@@ -54,10 +55,14 @@ struct PanSurface {
 }
 
 impl WgpuState {
+    /// Makes the device and all that is on it. `lost` hears of every loss and error from then on; an
+    /// error on the way is the `Err`.
+    ///
     /// # Safety
     /// `display` and `window`, and the handles of the pan window in `pan`, must be valid, and
     /// must stay valid until this `WgpuState` is dropped (wgpu
     /// `SurfaceTargetUnsafe::RawHandle`).
+    #[allow(clippy::too_many_arguments)]
     pub unsafe fn new(
         display: RawDisplayHandle,
         window: RawWindowHandle,
@@ -66,10 +71,12 @@ impl WgpuState {
         win_h: u32,
         tex_w: u32,
         tex_h: u32,
-    ) -> Self {
-        pollster::block_on(Self::init(display, window, pan, win_w, win_h, tex_w, tex_h))
+        lost: &LostFlag,
+    ) -> Result<Self, String> {
+        pollster::block_on(Self::init(display, window, pan, win_w, win_h, tex_w, tex_h, lost))
     }
 
+    #[allow(clippy::too_many_arguments)]
     async fn init(
         display: RawDisplayHandle,
         window: RawWindowHandle,
@@ -78,7 +85,8 @@ impl WgpuState {
         win_h: u32,
         tex_w: u32,
         tex_h: u32,
-    ) -> Self {
+        lost: &LostFlag,
+    ) -> Result<Self, String> {
         let instance = dx12_instance();
 
         // SAFETY: the caller of `new` keeps both handles valid for the surface's lifetime.
@@ -88,7 +96,7 @@ impl WgpuState {
                 raw_window_handle:  window,
             })
         }
-        .expect("create_surface_unsafe failed");
+        .map_err(|e| format!("no surface for the window: {e}"))?;
 
         let adapter = instance
             .request_adapter(&wgpu::RequestAdapterOptions {
@@ -98,7 +106,7 @@ impl WgpuState {
                 apply_limit_buckets:    false,
             })
             .await
-            .expect("No DX12 adapter found");
+            .map_err(|e| format!("no DirectX 12 adapter: {e}"))?;
 
         let (device, queue) = adapter
             .request_device(&wgpu::DeviceDescriptor {
@@ -109,10 +117,14 @@ impl WgpuState {
                 ..Default::default()
             })
             .await
-            .expect("request_device failed");
+            .map_err(|e| format!("no device: {e}"))?;
+        lost.watch(&device);
 
         // Prefer Bgra8Unorm — matches DXGI capture format exactly, no swizzle.
         let caps = surface.get_capabilities(&adapter);
+        if caps.formats.is_empty() || caps.alpha_modes.is_empty() {
+            return Err("the adapter can't draw in the window".into());
+        }
         let surface_format = caps
             .formats
             .iter()
@@ -151,7 +163,7 @@ impl WgpuState {
             )
         };
 
-        Self {
+        Ok(Self {
             device, queue, surface, surface_config,
             pipeline, frame_tex, frame_view, sampler,
             uniform_buf, bgl, bind_group,
@@ -159,7 +171,17 @@ impl WgpuState {
             text: None, layer_view,
             pan,
             tex_w, tex_h,
-        }
+        })
+    }
+
+    /// Makes the device lost, as `CV_FAIL_GRAPHICS` asks (ADR 0080). wgpu says so in the poll.
+    pub fn lose(&self) {
+        self.device.destroy();
+        let _ = self.device.poll(wgpu::PollType::Poll);
+    }
+
+    pub fn pan_available(&self) -> bool {
+        self.pan.is_some()
     }
 
     /// The pan window's surface on the existing device (ADR 0011). Not configured yet. `None`,
@@ -530,28 +552,28 @@ impl WgpuState {
         }
     }
 
-    /// Draw and present the pan window. False on a surface error, or when there is no configured
-    /// pan surface (caller should call `resize_pan` to recover).
-    pub fn render_pan(&self) -> bool {
+    /// Draw and present the pan window. `No` also when there is no configured pan surface.
+    pub fn render_pan(&self) -> Drawn {
         match &self.pan {
             Some(pan) if pan.configured => self.present(&pan.surface, &pan.bind_group),
-            _ => false,
+            _ => Drawn::No,
         }
     }
 
     /// Execute the render pass and present.
-    /// Returns false on surface error (caller should call resize to recover).
-    pub fn render(&self) -> bool {
+    pub fn render(&self) -> Drawn {
         self.present(&self.surface, &self.bind_group)
     }
 
     /// One pass into `surface`'s next texture, then present.
-    fn present(&self, surface: &wgpu::Surface<'static>, bind_group: &wgpu::BindGroup) -> bool {
+    fn present(&self, surface: &wgpu::Surface<'static>, bind_group: &wgpu::BindGroup) -> Drawn {
         let output = match surface.get_current_texture() {
             wgpu::CurrentSurfaceTexture::Success(o) | wgpu::CurrentSurfaceTexture::Suboptimal(o) => o,
+            wgpu::CurrentSurfaceTexture::Occluded => return Drawn::Skipped,
+            wgpu::CurrentSurfaceTexture::Timeout => return Drawn::Late,
             other => {
                 eprintln!("[render] surface error: {other:?}");
-                return false;
+                return Drawn::No;
             }
         };
 
@@ -560,65 +582,7 @@ impl WgpuState {
         encode_pass(&mut enc, &view, &self.pipeline, bind_group);
         self.queue.submit([enc.finish()]);
         self.queue.present(output);
-        true
-    }
-}
-
-impl Renderer for WgpuState {
-    fn frame_size(&self) -> (u32, u32) {
-        (self.tex_w, self.tex_h)
-    }
-
-    fn resize(&mut self, width: u32, height: u32) {
-        WgpuState::resize(self, width, height);
-    }
-
-    fn recreate_frame_texture(&mut self, width: u32, height: u32) {
-        WgpuState::recreate_frame_texture(self, width, height);
-    }
-
-    fn upload_frame(&mut self, data: &[u8], width: u32, height: u32) {
-        WgpuState::upload_frame(self, data, width, height);
-    }
-
-    fn upload_pointer_mask(&mut self, data: &[u8], width: u32, height: u32) {
-        WgpuState::upload_pointer_mask(self, data, width, height);
-    }
-
-    fn write_uniforms(&mut self, u: &Uniforms) {
-        WgpuState::write_uniforms(self, u);
-    }
-
-    fn upload_text(&mut self, scene: &TextScene) {
-        WgpuState::upload_text(self, scene);
-    }
-
-    fn draw_text(&mut self, view: &LayerView) {
-        WgpuState::draw_text(self, view);
-    }
-
-    fn free_text(&mut self) {
-        WgpuState::free_text(self);
-    }
-
-    fn render(&mut self) -> bool {
-        WgpuState::render(self)
-    }
-
-    fn pan_available(&self) -> bool {
-        self.pan.is_some()
-    }
-
-    fn resize_pan(&mut self, width: u32, height: u32) {
-        WgpuState::resize_pan(self, width, height);
-    }
-
-    fn write_pan_uniforms(&mut self, u: &Uniforms) {
-        WgpuState::write_pan_uniforms(self, u);
-    }
-
-    fn render_pan(&mut self) -> bool {
-        WgpuState::render_pan(self)
+        Drawn::Yes
     }
 }
 

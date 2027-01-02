@@ -110,3 +110,6 @@ What gets easier, what gets harder, what to revisit and when.
 - 0077 Clearview speaks its own toolbar (Accepted, auto: /flow:yolo, 2027-01-01; supersedes only "Panel events are dropped, not spoken" in 0015)
 - 0078 The toolbar at high zoom (Accepted by your word in chat, 2027-01-01; supersedes in parts 0012, 0074 and 0076)
 - 0079 The toolbar before the tester: names, Picture, Speech off, reset and About (Accepted by your word in chat, 2027-01-02; supersedes in part 0074)
+- 0080 When there is no picture, the magnifier steps aside, says why and comes back (Accepted, auto: /flow:yolo, 2027-01-02; extends 0004 and 0009, supersedes nothing)
+- 0081 The pointer stays in the view, and how the view follows (Accepted, auto: /flow:yolo, 2027-01-02; adds to 0007 and 0008, supersedes nothing)
+- 0082 One running copy, a log file, no console window, and starting with Windows (Accepted, auto: /flow:yolo, 2027-01-02; supersedes in part 0057: the mutex that is not owned, a second copy may start, the console window stays)

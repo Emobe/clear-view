@@ -18,9 +18,9 @@ pub mod say;
 mod tests;
 mod widgets;
 
-use cv_core::toolbar::{Button, Tab};
+use cv_core::toolbar::{Autostart, Button, Tab};
 use cv_core::voice::VoiceList;
-use cv_core::{AppState, SpeechStatus};
+use cv_core::{AppState, SpeechStatus, picture::Trouble};
 use egui::{Id, Key, Modifiers, Ui, accesskit};
 
 /// What the toolbar asks app for, besides changed settings.
@@ -30,6 +30,9 @@ pub enum Request {
     StopSpeech,
     /// The voices are on show: read the list again.
     RefreshVoices,
+    /// Menu > Starting is on show: ask Windows whether it starts Clearview.
+    ReadAutostart,
+    StartWithWindows(bool),
     Minimise,
     Exit,
 }
@@ -44,6 +47,8 @@ enum Area {
     SizeContrast,
     /// Menu > Hotkeys.
     Hotkeys,
+    /// Menu > Starting.
+    Starting,
     /// Menu > Reset settings.
     Reset,
     /// Menu > About.
@@ -61,7 +66,7 @@ impl Area {
         match self {
             Self::Settings(button) => widgets::id(&widgets::arrow_key(&buttons::key(button))),
             Self::Picture => widgets::id(buttons::PICTURE),
-            Self::Menu | Self::SizeContrast | Self::Hotkeys | Self::Reset | Self::About => widgets::id(MENU),
+            Self::Menu | Self::SizeContrast | Self::Hotkeys | Self::Starting | Self::Reset | Self::About => widgets::id(MENU),
         }
     }
 }
@@ -75,7 +80,10 @@ pub const TITLE: &str = "Clearview";
 pub struct Around<'a> {
     /// One line per hotkey that could not be registered.
     pub failures: &'a [String],
+    /// Why the magnifier is away, while it is (ADR 0080).
+    pub trouble: Option<Trouble>,
     pub speech: &'a SpeechStatus,
+    pub autostart: Autostart,
 }
 
 /// What one frame works on.
@@ -166,6 +174,9 @@ impl Toolbar {
         // When the window can't be tall enough the rest scrolls, and Menu and the tabs stay.
         let rest = egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
             self.button_row(ui, &mut frame);
+            if let Some(why) = around.trouble {
+                ui.colored_label(look::palette(&ctx).error, cv_core::wording::picture_shown(why));
+            }
             for line in around.failures {
                 ui.colored_label(look::palette(&ctx).error, format!("Hotkey {line}"));
             }
@@ -372,12 +383,16 @@ impl Toolbar {
             // Read when it is opened, not polled.
             frame.asked.push(Request::RefreshVoices);
         }
+        if opened && self.open == Some(Area::Starting) {
+            frame.asked.push(Request::ReadAutostart);
+        }
         match self.open {
             None => {}
             Some(Area::Menu) => areas::menu::show(ui, self, frame),
             Some(Area::Picture) => areas::picture::show(ui, frame),
             Some(Area::Hotkeys) => areas::hotkeys::show(ui, frame),
             Some(Area::SizeContrast) => areas::size_contrast::show(ui, frame),
+            Some(Area::Starting) => areas::starting::show(ui, frame),
             Some(Area::Reset) => areas::reset::show(ui, self, frame),
             Some(Area::About) => areas::about::show(ui),
             Some(Area::Settings(button)) => {

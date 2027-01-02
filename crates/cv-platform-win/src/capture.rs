@@ -12,7 +12,7 @@ use windows::{
         Dxgi::{
             Common::{DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_SAMPLE_DESC},
             IDXGIAdapter, IDXGIDevice, IDXGIFactory1, IDXGIOutput1, IDXGIOutputDuplication, DXGI_ERROR_ACCESS_LOST,
-            DXGI_ERROR_DEVICE_REMOVED, DXGI_ERROR_DEVICE_RESET, DXGI_ERROR_WAIT_TIMEOUT,
+            DXGI_ERROR_DEVICE_REMOVED, DXGI_ERROR_DEVICE_RESET, DXGI_ERROR_UNSUPPORTED, DXGI_ERROR_WAIT_TIMEOUT,
             DXGI_OUTDUPL_FRAME_INFO,
         },
     },
@@ -68,6 +68,17 @@ impl Capturer {
             let image = info.LastPresentTime != 0;
             let timer = perf::start();
             let texture: ID3D11Texture2D = resource.unwrap().cast()?;
+            // A copy between two sizes does nothing and reports nothing: the picture would be black.
+            // A monitor turned to portrait gives its picture unturned (ADR 0080).
+            let mut desc = D3D11_TEXTURE2D_DESC::default();
+            texture.GetDesc(&mut desc);
+            if (desc.Width, desc.Height) != (self.width, self.height) {
+                let text = format!(
+                    "the picture is {}x{} and the monitor {}x{}",
+                    desc.Width, desc.Height, self.width, self.height
+                );
+                return Err(windows::core::Error::new(DXGI_ERROR_UNSUPPORTED, text));
+            }
             self.ctx.context.CopyResource(&self.staging, &texture);
             let data = read_staging(&self.ctx.context, &self.staging, self.width, self.height)?;
             perf::captured(timer, image);
@@ -81,10 +92,11 @@ impl Capturer {
     ///
     /// If the device's factory is no longer current (a display was added or removed), the
     /// device is rebuilt first: the old one can still list the outputs as they were (ADR 0009).
-    /// Nothing is replaced unless the whole switch worked, so on error the capturer keeps its
+    /// So it is when there is no duplication: `recreate` has just failed. Nothing is replaced unless the whole switch worked, so on error the capturer keeps its
     /// current output.
     fn duplicate(&mut self, idx: u32) -> windows::core::Result<()> {
-        let fresh = if device_is_stale(&self.ctx.device) { Some(create_device()?) } else { None };
+        let new_device = self.duplication.is_none() || device_is_stale(&self.ctx.device);
+        let fresh = if new_device { Some(create_device()?) } else { None };
         let device = fresh.as_ref().map_or(&self.ctx.device, |ctx| &ctx.device);
         let (duplication, width, height) = create_duplication(device, idx)?;
         let staging = create_staging(device, width, height)?;

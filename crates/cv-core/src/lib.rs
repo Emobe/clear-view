@@ -2,6 +2,7 @@ pub mod events;
 pub mod focus;
 pub mod geometry;
 pub mod hotkeys;
+pub mod picture;
 pub mod read_again;
 pub mod reading;
 pub mod screen_text;
@@ -270,12 +271,12 @@ impl ToolbarContrast {
     }
 }
 
-/// Persisted to settings.json except `enabled`, which always starts false.
+/// Persisted to settings.json except `enabled`, which starts as `start_magnified` says.
 /// `#[serde(default)]` lets a file written by an older version load: missing fields take defaults.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AppState {
-    /// Not persisted: the magnifier always starts off.
+    /// Not persisted: the magnifier starts off, or on with `start_magnified`.
     #[serde(skip)]
     pub enabled: bool,
     /// Magnification factor (`ZOOM_MIN`–`ZOOM_MAX`).
@@ -338,6 +339,8 @@ pub struct AppState {
     /// by default, so the magnifier behaves as before until it is switched on. Needs the `tts`
     /// build, whose focus thread reads focus, but not speech: it also reads while this is on.
     pub follow_focus: bool,
+    /// The magnifier is on when the program starts (ADR 0082). Off by default.
+    pub start_magnified: bool,
     /// Which typing echo is on when speech is on (ADR 0020). Old files load `Characters`.
     pub tts_typing_echo: TypingEchoMode,
     /// Moving the caret with a navigation key speaks the character, word or line at it, when speech
@@ -412,6 +415,7 @@ impl Default for AppState {
             tts_voice: None,
             tts_verbosity: Verbosity::default(),
             follow_focus: false,
+            start_magnified: false,
             tts_typing_echo: TypingEchoMode::default(),
             tts_caret_echo: true,
             tts_mouse_echo: MouseEchoMode::default(),
@@ -750,6 +754,7 @@ mod tests {
             tts_voice: Some(VoiceId { engine: Engine::Sapi, id: "token".into() }),
             tts_verbosity: Verbosity::Full,
             follow_focus: true,
+            start_magnified: true,
             tts_typing_echo: TypingEchoMode::Both,
             tts_caret_echo: false,
             tts_mouse_echo: MouseEchoMode::Off,

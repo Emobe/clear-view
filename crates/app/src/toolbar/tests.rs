@@ -7,7 +7,8 @@ mod reader;
 #[cfg(feature = "tts")]
 mod say;
 
-use cv_core::{AppState, SpeechStatus};
+use cv_core::toolbar::Autostart;
+use cv_core::{AppState, SpeechStatus, picture::Trouble};
 use egui::accesskit::{Role, Toggled};
 use egui::{Key, Modifiers, Vec2, vec2};
 use egui_kittest::Harness;
@@ -25,7 +26,11 @@ pub struct Rig {
     pub s: AppState,
     pub speech: SpeechStatus,
     pub failures: Vec<String>,
+    pub trouble: Option<Trouble>,
     pub asked: Vec<Request>,
+    pub autostart: Autostart,
+    /// What Windows makes of a change of it.
+    pub autostart_answer: Option<Autostart>,
     pub palette: look::Palette,
     font: bool,
 }
@@ -37,7 +42,10 @@ impl Rig {
             s,
             speech: SpeechStatus::default(),
             failures: Vec::new(),
+            trouble: None,
             asked: Vec::new(),
+            autostart: Autostart::Off,
+            autostart_answer: None,
             palette: look::DARK,
             font: false,
         }
@@ -56,12 +64,15 @@ impl Rig {
                 }
                 look::apply(ui.ctx(), look::with_contrast(rig.palette, rig.s.toolbar_contrast.is_on(false)));
                 egui::CentralPanel::default().show(ui, |ui| {
-                    let around = Around { failures: &rig.failures, speech: &rig.speech };
+                    let around = Around { failures: &rig.failures, trouble: rig.trouble, speech: &rig.speech, autostart: rig.autostart };
                     // On a copy that is written back, as app does it.
                     let before = rig.s.clone();
                     let mut s = before.clone();
                     let asked = rig.bar.show(ui, &mut s, &around);
                     crate::app::apply_changes(&mut rig.s, &before, &s);
+                    if asked.iter().any(|a| matches!(a, Request::StartWithWindows(_))) {
+                        rig.autostart = rig.autostart_answer.unwrap_or(rig.autostart);
+                    }
                     rig.asked.extend(asked);
                 });
                 // As app.rs does.
@@ -385,7 +396,7 @@ fn a_menu_page_opens_by_keyboard_and_esc_goes_back_to_menu() {
 fn menu_goes_from_a_page_back_to_its_entries_and_then_closes() {
     let pages = [
         ("Toolbar size and contrast", Area::SizeContrast), ("Hotkeys", Area::Hotkeys), ("Reset settings", Area::Reset),
-        ("About", Area::About),
+        ("Starting", Area::Starting), ("About", Area::About),
     ];
     for (entry, page) in pages {
         let mut h = Rig::new(AppState::default()).sized(vec2(look::WIDTH, 1000.0));
@@ -491,6 +502,40 @@ fn a_reset_keeps_the_zoom_and_can_be_undone() {
     assert!(h.query_by_label("Undo reset").is_none());
 }
 
+/// ADR 0082.
+#[test]
+fn starting_shows_what_windows_says_and_asks_for_the_change() {
+    let mut h = Rig::new(AppState::default()).sized(vec2(look::WIDTH, 1000.0));
+    enter(&mut h, "Menu, closed");
+    enter(&mut h, "Starting");
+    assert_eq!(h.state().asked, [Request::ReadAutostart], "once, when it opens");
+    assert_eq!(focused(&h), "Start with Windows");
+    press(&mut h, Key::Space);
+    assert_eq!(h.state().asked[1..], [Request::StartWithWindows(true)]);
+    let shown = |h: &Harness<Rig>| h.get_by_label("Start with Windows").accesskit_node().toggled();
+    assert_eq!(shown(&h), Some(Toggled::False), "as Windows says, not as it was pressed");
+    h.state_mut().autostart = Autostart::On;
+    h.run();
+    assert_eq!(shown(&h), Some(Toggled::True));
+    press(&mut h, Key::Space);
+    assert_eq!(h.state().asked[2..], [Request::StartWithWindows(false)]);
+    assert_eq!(h.state().s, AppState::default(), "none of our settings");
+
+    press(&mut h, Key::Tab);
+    assert_eq!(focused(&h), "Start magnified");
+    press(&mut h, Key::Space);
+    assert_eq!(h.state().s, AppState { start_magnified: true, ..AppState::default() }, "and it does not magnify now");
+
+    for (now, on) in [(Autostart::SwitchedOffInWindows, true), (Autostart::PathTooLong, false), (Autostart::Refused, false)] {
+        h.state_mut().autostart = now;
+        h.run();
+        let node = h.get_by_label("Start with Windows");
+        assert_eq!(node.accesskit_node().toggled(), Some(on.into()));
+        assert_eq!(node.accesskit_node().description().as_deref(), now.problem());
+        h.get_by_label(now.problem().unwrap());
+    }
+}
+
 #[test]
 fn about_says_the_version_and_the_build() {
     let mut h = rig();
@@ -508,7 +553,7 @@ fn about_says_the_version_and_the_build() {
 fn open(h: &mut Harness<Rig>, area: &str) {
     if area == "Picture and text" {
         click(h, "Picture and text, closed");
-    } else if ["Toolbar size and contrast", "Hotkeys", "Reset settings", "About"].contains(&area) {
+    } else if ["Toolbar size and contrast", "Hotkeys", "Starting", "Reset settings", "About"].contains(&area) {
         click(h, "Menu, closed");
         click(h, area);
     } else if area == "Menu" {
@@ -521,8 +566,8 @@ fn open(h: &mut Harness<Rig>, area: &str) {
     }
 }
 
-const AREAS: [&str; 13] = [
-    "Menu", "Picture and text", "Toolbar size and contrast", "Hotkeys", "Reset settings", "About", "Window", "Colour",
+const AREAS: [&str; 14] = [
+    "Menu", "Picture and text", "Toolbar size and contrast", "Hotkeys", "Starting", "Reset settings", "About", "Window", "Colour",
     "Pointer", "Speech", "Typing echo", "Mouse echo", "Follow word",
 ];
 
@@ -1014,6 +1059,21 @@ fn a_failed_hotkey_is_always_shown() {
 }
 
 #[test]
+fn why_the_magnifier_is_away_is_on_every_tab_while_it_is() {
+    let why = Trouble::Capture;
+    let line = cv_core::wording::picture_shown(why);
+    let mut h = Rig { trouble: Some(why), ..Rig::new(AppState::default()) }.harness();
+    for tab in ["Magnifier", "Reader"] {
+        h.get_by_role_and_label(Role::Tab, tab).click();
+        h.run();
+        h.get_by_label(line);
+    }
+    h.state_mut().trouble = None;
+    h.run();
+    assert!(h.query_by_label(line).is_none());
+}
+
+#[test]
 fn ctrl_tab_goes_round_the_tabs_from_anywhere() {
     let mut h = rig();
     enter(&mut h, "Colour settings, closed");
@@ -1142,6 +1202,9 @@ mod pictures {
             enter(h, "Reset now");
         }), "20-reset-done");
         save(&mut fitted(Rig::new(on()), |h| open(h, "About")), "20-about");
+        save(&mut fitted(Rig::new(on()), |h| open(h, "Starting")), "21-starting");
+        let refused = Rig { autostart: Autostart::SwitchedOffInWindows, ..Rig::new(on()) };
+        save(&mut fitted(refused, |h| open(h, "Starting")), "21-starting-off-in-windows");
         let mut speech = Rig::new(on());
         speech.speech = voices();
         save(&mut fitted(speech, |h| open(h, "Speech")), "20-speech");

@@ -15,5 +15,7 @@ pub fn show(ui: &mut Ui) {
     if !BUILD.is_empty() {
         lines.push(Line { text: BUILD, keys: "Build", problem: None });
     }
+    // As the address bar of a folder window takes it.
+    lines.push(Line { text: r"%LOCALAPPDATA%\clear-view", keys: "Log files, in this folder", problem: None });
     widgets::area(ui, "About", |ui| widgets::lines(ui, "About", &lines));
 }

@@ -14,7 +14,8 @@ pub fn show(ui: &mut Ui, bar: &mut Toolbar, frame: &mut Frame) {
     widgets::area(ui, TITLE, |ui| {
         ui.label(
             "Puts the settings back to how they were at first: the view goes to full screen, and speech on. Zoom, the \
-             colour filter and the toolbar's size and contrast stay, so that you can still read the screen.",
+             colour filter and the toolbar's size and contrast stay, so that you can still read the screen. \
+             Starting with Windows is a setting of Windows, and stays too.",
         );
         ui.horizontal_wrapped(|ui| {
             // What a press did, or will do, is its description: speech says that too.

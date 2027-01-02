@@ -1,9 +1,12 @@
+// No console window in a release build (ADR 0082); the log goes to a file. A debug build keeps it.
+#![cfg_attr(all(not(debug_assertions), not(test)), windows_subsystem = "windows")]
+
 mod app;
 mod settings;
 mod toolbar;
 mod window;
 
-use std::sync::{Arc, Mutex, OnceLock, atomic::{AtomicBool, AtomicU32, Ordering}};
+use std::sync::{Arc, Mutex, OnceLock, atomic::{AtomicBool, Ordering}};
 
 use cv_core::Action;
 
@@ -125,9 +128,57 @@ impl Drop for ReaderGuard {
     }
 }
 
+/// Where the log is, for those who look for it. Menu > About says so too.
+const LOG_DIR: &str = "clear-view";
+
+/// Log lines go to a file when they would go nowhere else (ADR 0082). A release build leaves out what a
+/// panic says, unless it is a fixed text: a bad index into a string prints that string, which may be
+/// what is being read or typed.
+fn start_log() {
+    if let Some(dir) = dirs::data_local_dir() {
+        let about = format!("{} {} {}", toolbar::TITLE, env!("CARGO_PKG_VERSION"), env!("CV_BUILD"));
+        platform::log_to(&dir.join(LOG_DIR), about.trim_end());
+    }
+    if !cfg!(debug_assertions) {
+        std::panic::set_hook(Box::new(|info| {
+            let thread = std::thread::current();
+            let said = info.payload().downcast_ref::<&'static str>().unwrap_or(&"no fixed text");
+            let at = info.location().map(ToString::to_string).unwrap_or_default();
+            eprintln!("[panic] thread {} at {at}: {said}", thread.name().unwrap_or("without a name"));
+        }));
+    }
+}
+
+/// What the return hotkey and a second start do (ADR 0074, 0082). The handle is copied out first, so no
+/// lock is held during the call. No window yet, or no longer: nothing happens.
+fn show_toolbar(panel: &app::Panel, wake: impl Fn()) {
+    let window = *panel.window.lock().unwrap();
+    if let Some(window) = window {
+        platform::bring_to_front(window);
+        panel.called.store(true, Ordering::Relaxed);
+        wake();
+    }
+}
+
 fn main() -> eframe::Result {
     // Before any window or thread: everything below works in physical pixels.
     platform::set_dpi_awareness();
+
+    // One running copy (ADR 0082). Before the log file, which belongs to the copy that runs.
+    let started = platform::claim();
+    match &started {
+        platform::Start::First(_) | platform::Start::Unknown(_) => {}
+        platform::Start::Shown => return Ok(()),
+        platform::Start::NoAnswer => {
+            platform::message(toolbar::TITLE, cv_core::wording::not_answering());
+            return Ok(());
+        }
+    }
+    start_log();
+    if let platform::Start::Unknown(why) = &started {
+        eprintln!("[system] no way to tell whether Clearview runs already: {why}");
+    }
+
     // Windows build and multiplane overlay support, for the docked overlay (ADR 0007).
     platform::log_system_info();
 
@@ -137,21 +188,15 @@ fn main() -> eframe::Result {
     // whether defaults were used for everything, which picks the line. Only with `tts`.
     let launch_line = (cfg!(feature = "tts") && loaded.state.tts_enabled).then_some(loaded.fresh);
     let shared = cv_core::shared_from(loaded.state);
-    let frame_state: cv_core::FrameState = Arc::new(Mutex::new(None));
+    // The frames, the monitor the render thread wants them of, and whether capture fails.
+    let link = cv_magnifier::CaptureLink::default();
 
     // Enumerate monitors once at startup.
     let outputs = platform::enumerate_outputs();
 
-    // Shared signal: render thread writes desired output index; capture thread reads it.
-    let desired_output = Arc::new(AtomicU32::new(0));
-
-    // Capture thread: the backend's source → CPU frames → frame_state. Left running; the
-    // source is created on that thread.
-    let _capture = cv_magnifier::spawn_capture(
-        platform::Capturer::new_for_output,
-        frame_state.clone(),
-        desired_output.clone(),
-    );
+    // Capture thread: the backend's source → CPU frames → link.frames. Left running; the source is
+    // created on that thread.
+    let _capture = cv_magnifier::spawn_capture(platform::Capturer::new_for_output, link.clone());
 
     // Core events (ADR 0008). The caret thread publishes caret moves here and logs `[caret]`
     // lines; the render thread subscribes for the tracking policy.
@@ -187,23 +232,48 @@ fn main() -> eframe::Result {
     // text to draw the other.
     let text_share: Arc<cv_core::screen_text::TextShare> = Arc::default();
 
-    // Renderer thread: overlay window, reads frame_state + app state and drains its core events.
+    // Why the magnifier is away, when it is (ADR 0080): said on the render thread, which then wakes
+    // the panel.
+    let panel: app::PanelSlot = Arc::default();
+    let tell = {
+        let (panel, repaint) = (panel.clone(), repaint.clone());
+        #[cfg(feature = "tts")]
+        let speech = speech.clone();
+        move |news| {
+            use cv_core::picture::News;
+            *panel.trouble.lock().unwrap() = match news {
+                News::Gone(why) => Some(why),
+                News::Back | News::Off => None,
+            };
+            if let Some(ctx) = repaint.get() {
+                ctx.request_repaint();
+            }
+            // `Kind::Launch`: another window often comes to the front at the same moment, and its
+            // reading waits behind the line.
+            #[cfg(feature = "tts")]
+            if let Some(line) = cv_core::wording::picture_spoken(news) {
+                speech.say(cv_core::Utterance::new(cv_core::Kind::Launch, line));
+            }
+        }
+    };
+
+    // Renderer thread: overlay window, reads the frames + app state and drains its core events.
     // The guard stops it and restores the machine on return or panic; Ctrl+C and closing the
     // console are handled inside the backend.
     let mut overlay = OverlayGuard(Some(platform::spawn_overlay(
-        frame_state.clone(),
+        link.clone(),
         shared.clone(),
         outputs,
-        desired_output.clone(),
         events.subscribe(),
         text_share.clone(),
+        Arc::new(tell),
     )));
 
     let mut caret = CaretGuard(Some(platform::spawn_caret_source(events.clone())));
 
     // Text thread (redrawn text, ADR 0061, 0067). It sleeps until the render thread writes a view,
     // which it does only while the magnifier and `redraw_text` are on, from 2x.
-    let mut text = TextGuard(Some(platform::spawn_text_source(text_share, frame_state)));
+    let mut text = TextGuard(Some(platform::spawn_text_source(text_share, link.frames)));
 
     // Focus thread (ADR 0015), only with `tts`. It takes WinEvents but reads nothing while speech
     // is off; the speech on/off hotkey and the panel wake it.
@@ -235,7 +305,6 @@ fn main() -> eframe::Result {
     // brings the panel back.
     // The panel does not poll, so the thread wakes it after a change or a failed registration.
     let hotkey_failures: app::HotkeyFailures = Arc::new(Mutex::new(Vec::new()));
-    let panel: app::PanelSlot = Arc::default();
     {
         let wake = {
             let repaint = repaint.clone();
@@ -273,16 +342,10 @@ fn main() -> eframe::Result {
             },
             move |action| {
                 match action {
-                    // Changes no state (ADR 0074). The handle is copied out first, so no lock is
-                    // held during the call. No window yet, or no longer: nothing happens.
+                    // Changes no state (ADR 0074).
                     Action::ShowToolbar => {
-                        let window = *panel.window.lock().unwrap();
-                        if let Some(window) = window {
-                            eprintln!("[keys] show toolbar");
-                            platform::bring_to_front(window);
-                            panel.called.store(true, Ordering::Relaxed);
-                            wake();
-                        }
+                        eprintln!("[keys] show toolbar");
+                        show_toolbar(&panel, &wake);
                         return;
                     }
                     Action::Silence => {
@@ -384,9 +447,28 @@ fn main() -> eframe::Result {
         );
     }
 
+    // Clearview started once more brings up the toolbar (ADR 0082). While it closes it does not answer,
+    // so that the other start takes its place.
+    if let platform::Start::First(copy) = started {
+        let (panel, repaint) = (panel.clone(), repaint.clone());
+        copy.answer(move || {
+            let hung = panel.window.lock().unwrap().is_some_and(platform::is_hung);
+            if hung || panel.closing.load(Ordering::SeqCst) {
+                return false;
+            }
+            eprintln!("[system] started again: show toolbar");
+            show_toolbar(&panel, || {
+                if let Some(ctx) = repaint.get() {
+                    ctx.request_repaint();
+                }
+            });
+            true
+        });
+    }
+
     // Settings saver thread: writes settings.json when AppState changes
     let settings_shutdown = Arc::new(AtomicBool::new(false));
-    let settings_handle = settings::spawn_saver(shared.clone(), settings_shutdown.clone());
+    let settings_handle = settings::spawn_saver(shared.clone(), loaded.unknown, settings_shutdown.clone());
 
     // The toolbar on the main thread (ADR 0073).
     let state_for_egui = shared.clone();
@@ -420,6 +502,7 @@ fn main() -> eframe::Result {
         }),
     );
 
+    panel.closing.store(true, Ordering::SeqCst);
     // winit only posts the window's destruction, so it can still be there while the threads stop.
     *panel.window.lock().unwrap() = None;
 

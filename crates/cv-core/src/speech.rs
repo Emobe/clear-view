@@ -48,7 +48,8 @@ pub enum Kind {
     Pointer,
     /// Continuous reading (12.x).
     Reading,
-    /// What Clearview says about itself when it starts (ADR 0042). Focus speech waits behind it.
+    /// What Clearview says about itself: when it starts (ADR 0042), and when it has no picture to
+    /// show (ADR 0080). Focus speech waits behind it.
     Launch,
 }
 

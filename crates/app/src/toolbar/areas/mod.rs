@@ -12,6 +12,7 @@ mod pointer;
 mod reading;
 pub mod reset;
 pub mod size_contrast;
+pub mod starting;
 #[cfg(feature = "tts")]
 pub mod speech;
 mod window;
