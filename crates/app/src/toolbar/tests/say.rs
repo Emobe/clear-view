@@ -298,9 +298,9 @@ fn a_reset_and_its_undoing_are_said() {
     click(&mut t.h, "Menu, closed");
     t.h.get_by_label("Reset settings").focus();
     t.said();
-    assert_eq!(t.press(Key::Enter), ["Reset settings, Reset now, button, Keeps zoom and colours"]);
+    assert_eq!(t.press(Key::Enter), ["Reset settings, Reset now, button, Full screen, speech on. Keeps zoom and colour filter"]);
     assert_eq!(t.press(Key::Enter), ["Undo reset, button, The settings were reset"]);
-    assert_eq!(t.press(Key::Enter), ["Reset now, button, Keeps zoom and colours"]);
+    assert_eq!(t.press(Key::Enter), ["Reset now, button, Full screen, speech on. Keeps zoom and colour filter"]);
 }
 
 /// The Menu's pages are drawn in the same place, so egui gives them one id.

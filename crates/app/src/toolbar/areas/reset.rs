@@ -26,11 +26,18 @@ pub fn show(ui: &mut Ui, bar: &mut Toolbar, frame: &mut Frame) {
             // Undo is drawn from the next frame on, and gets the focus only then. In this one it would take the
             // same press of Enter, and a focus on what is not drawn ends the program in AccessKit.
             let can_undo = bar.before_reset.is_some();
-            if button(ui, RESET, "Keeps zoom and colours") {
+            if button(ui, RESET, "Full screen, speech on. Keeps zoom and colour filter") {
                 let before = frame.s.clone();
                 frame.s.take_settings_of(AppState::default());
                 // A second press that changes nothing must not take the place of what the first one put away.
-                if !can_undo || before != *frame.s {
+                // What only remembers the last edge and echo used is no change that anyone sees.
+                let seen = AppState {
+                    last_edge: frame.s.last_edge,
+                    last_typing_echo: frame.s.last_typing_echo,
+                    last_mouse_echo: frame.s.last_mouse_echo,
+                    ..before.clone()
+                };
+                if !can_undo || seen != *frame.s {
                     bar.before_reset = Some(before);
                 }
                 bar.just_reset = true;

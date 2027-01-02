@@ -40,7 +40,7 @@ Speech is **on** the first time you start clear-view. It says: "Clearview speech
 
 Tab and Shift+Tab move between the controls. Space or Enter presses one. In a group of choices the arrow keys choose, except for the colour filter and the window's place: there they only move, and Space chooses. A number goes up and down with the Up and Down keys, in bigger steps with Page Up and Page Down, or you type it. Ctrl+Tab goes to the other tab. Esc closes what is open, and then minimises the window. Ctrl + Alt + Shift + C brings it back.
 
-Every button switches one thing with a click. Some have an arrow beside them, which opens their settings.
+Every button switches one thing with a click, except Picture, which opens its settings. Some have an arrow beside them, which opens theirs.
 
 Tab **Magnifier**:
 
@@ -69,7 +69,7 @@ Tab **Reader**:
 
 - **Toolbar size and contrast**: Large and Largest make everything on the toolbar bigger. High contrast makes it black with yellow.
 - **Hotkeys**: all of them, and whether one does not work because another program uses it.
-- **Reset settings**: puts the settings back to how they were at first. Your zoom, colours and toolbar size stay. **Undo reset** brings yours back, until you exit Clearview.
+- **Reset settings**: puts the settings back to how they were at first. The view goes to full screen and speech comes on. Your zoom, colour filter, and toolbar size and contrast stay; your own pointer and word colours go back too. **Undo reset** brings yours back, until you exit Clearview.
 - **About**: the version and the build. Please send both when you report something.
 - **Minimise** and **Exit**.
 

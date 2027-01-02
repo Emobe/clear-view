@@ -454,7 +454,7 @@ fn the_buttons_of_the_magnifier_tab_are_in_one_row() {
 /// ADR 0079: what is kept is cv-core's rule.
 #[test]
 fn a_reset_keeps_the_zoom_and_can_be_undone() {
-    use cv_core::{ColorFilter, Interpolation};
+    use cv_core::{ColorFilter, Edge, Interpolation};
     let mut mine = AppState {
         enabled: true,
         zoom: 14.0,
@@ -476,6 +476,10 @@ fn a_reset_keeps_the_zoom_and_can_be_undone() {
     assert_eq!((&h.state().s, focused(&h).as_str()), (&reset, "Undo reset"));
     assert_eq!(h.get_by_label("Reset now").rect(), place, "nothing moved");
     // A second time, when there is nothing left to reset: what the first put away is still there.
+    enter(&mut h, "Reset now");
+    assert_eq!((&h.state().s, focused(&h).as_str()), (&reset, "Undo reset"));
+    // Nor does it count that another edge was tried and left again: only the remembered edge differs.
+    h.state_mut().s.last_edge = Edge::Left;
     enter(&mut h, "Reset now");
     assert_eq!((&h.state().s, focused(&h).as_str()), (&reset, "Undo reset"));
     // Still there after something else was open, and the zoom that was changed since is kept.
