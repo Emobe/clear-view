@@ -800,12 +800,22 @@ impl<R: Renderer> View<R> {
         self.smooth_y = geometry::lerp_toward(self.smooth_y, self.target.1, alpha);
 
         // Monitor-local coordinates: the DXGI frame origin is the monitor's top-left.
-        let cx = geometry::to_monitor_local(self.smooth_x, self.active.left);
-        let cy = geometry::to_monitor_local(self.smooth_y, self.active.top);
-
+        let (left, top) = (self.active.left, self.active.top);
         let (win_w, win_h) = self.window_size(state);
         let (fw, fh) = self.renderer.frame_size();
-        let crop = geometry::compute_crop(cx, cy, win_w, win_h, state.zoom, fw as f32, fh as f32);
+        let crop_at = |x: f32, y: f32| {
+            let (cx, cy) = (geometry::to_monitor_local(x, left), geometry::to_monitor_local(y, top));
+            geometry::compute_crop(cx, cy, win_w, win_h, state.zoom, fw as f32, fh as f32)
+        };
+        let mut crop = crop_at(self.smooth_x, self.smooth_y);
+        // However slowly the view follows, the pointer does not leave it (ADR 0081). Not while the
+        // view is on the caret or a control: the pointer may be anywhere then.
+        if self.tracker.following() == Following::Pointer {
+            let (px, py) = (self.pointer.x as f32, self.pointer.y as f32);
+            self.smooth_x = geometry::keep_in_view(self.smooth_x, px, crop.src_w, geometry::KEEP_IN);
+            self.smooth_y = geometry::keep_in_view(self.smooth_y, py, crop.src_h, geometry::KEEP_IN);
+            crop = crop_at(self.smooth_x, self.smooth_y);
+        }
 
         // Upload only when the capture thread has produced a new Arc<Frame>.
         let mut new_frame = false;
@@ -3526,6 +3536,79 @@ mod tests {
         rig.set(|s| s.enabled = true);
         let (layouts, _) = rig.step();
         assert_eq!(layouts, [Layout::Fullscreen { monitor: smaller }]);
+    }
+
+    /// ADR 0081. 10x in full screen: the view is 192x108 and the pointer stays 10.8 from its top.
+    fn at_10x(smooth_speed: f32) -> Rig {
+        let mut rig = Rig::new();
+        rig.set(|s| {
+            s.enabled = true;
+            s.zoom = 10.0;
+            s.smooth_speed = smooth_speed;
+        });
+        rig.step();
+        rig
+    }
+
+    #[test]
+    fn however_fast_the_mouse_the_pointer_is_in_the_view() {
+        // The slowest the toolbar allows, the default and the fastest.
+        for speed in [0.01, 0.15, 1.0] {
+            let mut rig = at_10x(speed);
+            // Circles of 800 by 900 pixels, one in about a third of a second.
+            for i in 0..200 {
+                let angle = i as f32 * 0.3;
+                let (x, y) = (960.0 + 400.0 * angle.cos(), 540.0 + 450.0 * angle.sin());
+                rig.point_at(x as i32, y as i32);
+                let (_, gpu) = rig.step();
+                let (x, y) = Rig::cursor_written(&gpu).expect("a move is drawn");
+                // A tenth of the window on each side, and a pixel for rounding.
+                assert!((191..=1729).contains(&x) && (107..=973).contains(&y), "{speed}: {x},{y}");
+            }
+        }
+    }
+
+    #[test]
+    fn into_the_corner_of_the_screen_the_pointer_is_in_the_view() {
+        let mut rig = at_10x(0.15);
+        for (x, y) in [(0, 0), (1919, 1079), (0, 1079), (1919, 0)] {
+            rig.point_at(x, y);
+            let (_, gpu) = rig.step();
+            let at = Rig::cursor_written(&gpu).unwrap();
+            assert_ne!(at, (CURSOR_HIDDEN, CURSOR_HIDDEN), "{x},{y}");
+        }
+    }
+
+    #[test]
+    fn on_another_monitor_the_pointer_is_in_the_view_at_once() {
+        let mut rig = at_10x(0.15);
+        rig.point_at(3000, 900);
+        let (_, gpu) = rig.step();
+        assert_ne!(Rig::cursor_written(&gpu).unwrap(), (CURSOR_HIDDEN, CURSOR_HIDDEN));
+    }
+
+    #[test]
+    fn while_the_view_is_on_the_caret_the_pointer_does_not_hold_it() {
+        let mut rig = at_10x(1.0);
+        rig.run(300);
+        rig.caret_at(1500, 300);
+        let (_, gpu) = rig.step();
+        assert_eq!(rig.smooth(), (1500.0, 300.0));
+        assert_eq!(Rig::cursor_written(&gpu), Some((CURSOR_HIDDEN, CURSOR_HIDDEN)));
+        // The mouse takes the view back, slowly set: the pointer is in it in the same tick.
+        rig.set(|s| s.smooth_speed = 0.05);
+        rig.point_at(700, 800);
+        let (_, gpu) = rig.step();
+        assert_ne!(Rig::cursor_written(&gpu).unwrap(), (CURSOR_HIDDEN, CURSOR_HIDDEN));
+    }
+
+    #[test]
+    fn a_small_move_still_eases() {
+        let mut rig = at_10x(0.15);
+        rig.point_at(970, 540);
+        rig.step();
+        let alpha = geometry::smooth_alpha(0.15, TICK.as_secs_f32());
+        assert!((rig.smooth().0 - (960.0 + 10.0 * alpha)).abs() < 1e-3);
     }
 
     impl Rig {
