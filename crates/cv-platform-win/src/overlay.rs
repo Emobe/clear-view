@@ -4,7 +4,7 @@ use std::{
     num::NonZeroIsize,
     sync::{
         Arc,
-        atomic::{AtomicBool, AtomicIsize, AtomicU32, Ordering},
+        atomic::{AtomicBool, AtomicIsize, Ordering},
         mpsc::Receiver,
     },
     thread::JoinHandle,
@@ -24,7 +24,7 @@ use windows::{
                 SWP_NOZORDER, SetLayeredWindowAttributes, SetTimer, SetWindowDisplayAffinity,
                 SetWindowPos, ShowWindow, TranslateMessage, UnregisterClassW,
                 WDA_EXCLUDEFROMCAPTURE, WM_CLOSE, WM_DESTROY, WM_DISPLAYCHANGE, WM_DPICHANGED,
-                WM_NCHITTEST, WM_TIMER, WNDCLASSEXW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOPMOST,
+                WM_NCHITTEST, WM_POWERBROADCAST, WM_TIMER, WNDCLASSEXW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOPMOST,
                 WS_EX_TRANSPARENT, WS_POPUP,
             },
         },
@@ -33,11 +33,11 @@ use windows::{
 };
 
 use cv_core::{
-    CoreEvent, FrameState, OutputInfo, PointerLook, PointerSource, ScreenPoint, ScreenRect, SharedState,
+    CoreEvent, OutputInfo, PointerLook, PointerSource, ScreenPoint, ScreenRect, SharedState,
     geometry,
     screen_text::TextShare,
 };
-use cv_magnifier::{Layout, Magnifier, OverlayHost};
+use cv_magnifier::{CaptureLink, Layout, Magnifier, OverlayHost, Tell};
 use raw_window_handle::{RawDisplayHandle, RawWindowHandle, Win32WindowHandle, WindowsDisplayHandle};
 
 use crate::{
@@ -46,6 +46,7 @@ use crate::{
     perf::PerfReporter,
     pointer::CursorPointer,
     sysinfo::log_outputs,
+    watched,
 };
 
 const CLASS_NAME: PCWSTR = w!("clear_view_overlay");
@@ -94,19 +95,20 @@ impl OverlayHandle {
 /// machine before the process ends.
 ///
 /// `events` is the render thread's core event subscription; each tick drains it (ADR 0008).
-/// `text` is what it shares with the text thread (ADR 0067).
+/// `text` is what it shares with the text thread (ADR 0067). `tell` hears on the render thread when
+/// the magnifier has no picture to show, and when it is back (ADR 0080).
 pub fn spawn_overlay(
-    frame_state: FrameState,
+    link: CaptureLink,
     app_state: SharedState,
     outputs: Vec<OutputInfo>,
-    desired_output: Arc<AtomicU32>,
     events: Receiver<CoreEvent>,
     text: Arc<TextShare>,
+    tell: Tell,
 ) -> OverlayHandle {
     // Best-effort: with no console attached there is nothing to hook.
     let _ = unsafe { SetConsoleCtrlHandler(Some(console_ctrl_handler), true) };
     let thread = std::thread::spawn(move || {
-        run_overlay(frame_state, app_state, outputs, desired_output, events, text);
+        run_overlay(link, app_state, outputs, events, text, tell);
     });
     OverlayHandle { thread }
 }
@@ -251,6 +253,10 @@ impl OverlayHost for WinHost {
         }
     }
 
+    fn watched(&self) -> bool {
+        watched::watched()
+    }
+
     fn raw_handles(&self) -> (RawDisplayHandle, RawWindowHandle) {
         window_handles(self.hwnd)
     }
@@ -288,12 +294,12 @@ fn pan_placement(layout: &Layout) -> Option<ScreenRect> {
 
 /// Creates the overlay window and blocks on its message loop.
 fn run_overlay(
-    frame_state: FrameState,
+    link: CaptureLink,
     app_state: SharedState,
     outputs: Vec<OutputInfo>,
-    desired_output: Arc<AtomicU32>,
     events: Receiver<CoreEvent>,
     text: Arc<TextShare>,
+    tell: Tell,
 ) {
     // Use primary monitor (first in list) as the starting monitor.
     let primary = outputs.first().cloned().unwrap_or(OutputInfo {
@@ -332,6 +338,8 @@ fn run_overlay(
         applied: Layout::Hidden,
         pointer: CursorPointer::new(),
     };
+    // After `host`, so it ends before the window does.
+    let _display = watched::DisplayNotice::of(hwnd);
 
     // wgpu init (blocking): the window starts primary-monitor-sized.
     // SAFETY: `magnifier` is declared after `host`, so it (and its wgpu surface) is dropped
@@ -342,10 +350,10 @@ fn run_overlay(
             primary,
             outputs.clone(),
             app_state,
-            frame_state,
-            desired_output,
+            link,
             events,
             text,
+            tell,
         )
     };
     // The list the magnifier has, to tell whether a re-read differs (ADR 0009).
@@ -479,6 +487,11 @@ unsafe extern "system" fn wnd_proc(
             DISPLAY_CHANGED.store(true, Ordering::SeqCst);
             LRESULT(0)
         }
+        WM_POWERBROADCAST => unsafe {
+            // SAFETY: the parameters of this message, which is being handled.
+            watched::on_power_message(wparam, lparam);
+            LRESULT(1)
+        },
         // The message loop runs the tick; nothing to do if a timer message is dispatched.
         WM_TIMER => LRESULT(0),
         _ => unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) },

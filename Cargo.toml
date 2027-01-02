@@ -38,6 +38,10 @@ windows = { version = "0.62", features = [
     "Win32_UI_Accessibility",
     "Win32_System_Com",
     "Win32_System_Ole",
+    # Whether the user can see our desktop (ADR 0080).
+    "Win32_System_Power",
+    "Win32_System_StationsAndDesktops",
+    "Win32_System_SystemServices",
     "Win32_System_Variant",
     # The `[system] uiaccess` line (ADR 0055): the process token.
     "Win32_Security",

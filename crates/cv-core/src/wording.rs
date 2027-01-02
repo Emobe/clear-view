@@ -602,6 +602,29 @@ pub fn launch_spoken(fresh: bool) -> &'static str {
     if fresh { first_launch_spoken() } else { "Clearview on." }
 }
 
+/// Said when the magnifier steps aside and when it is back (ADR 0080). `None`: the user switched it
+/// off, and knows.
+pub fn picture_spoken(news: crate::picture::News) -> Option<&'static str> {
+    use crate::picture::{News, Trouble};
+    match news {
+        News::Gone(Trouble::Capture) => {
+            Some("No picture of the screen. The magnifier will be back when there is one.")
+        }
+        News::Back => Some("The magnifier is back."),
+        News::Off => None,
+    }
+}
+
+/// The line on the toolbar while the magnifier is away (ADR 0080).
+pub fn picture_shown(why: crate::picture::Trouble) -> &'static str {
+    use crate::picture::Trouble;
+    match why {
+        Trouble::Capture => {
+            "No picture of the screen from Windows. The magnifier will be back when there is one."
+        }
+    }
+}
+
 /// Said when Ctrl+Alt+Shift+M picks a mouse echo mode (ADR 0022), for example "Mouse echo, line".
 pub fn mouse_echo_mode_spoken(mode: crate::speech::MouseEchoMode) -> String {
     format!("Mouse echo, {}", mode.label().to_lowercase())
@@ -873,6 +896,18 @@ mod tests {
     #[test]
     fn launch_spoken_is_short_otherwise() {
         assert_eq!(launch_spoken(false), "Clearview on.");
+    }
+
+    #[test]
+    fn picture_wording() {
+        use crate::picture::{News, Trouble};
+        assert_eq!(
+            picture_spoken(News::Gone(Trouble::Capture)),
+            Some("No picture of the screen. The magnifier will be back when there is one.")
+        );
+        assert_eq!(picture_spoken(News::Back), Some("The magnifier is back."));
+        assert_eq!(picture_spoken(News::Off), None);
+        assert!(picture_shown(Trouble::Capture).starts_with("No picture of the screen"));
     }
 
     #[test]

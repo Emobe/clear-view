@@ -40,6 +40,10 @@ pub trait OverlayHost: PointerSource {
     /// answer changes.
     fn set_pan_visible(&mut self, visible: bool);
 
+    /// Whether the user can see our desktop: no lock screen or admin prompt has the input, and the
+    /// display is on. The magnifier asks only while it has no good picture (ADR 0080).
+    fn watched(&self) -> bool;
+
     /// Handles for the wgpu surface. Valid until the host is dropped.
     fn raw_handles(&self) -> (RawDisplayHandle, RawWindowHandle);
 

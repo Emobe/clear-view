@@ -2,6 +2,7 @@ pub mod events;
 pub mod focus;
 pub mod geometry;
 pub mod hotkeys;
+pub mod picture;
 pub mod read_again;
 pub mod reading;
 pub mod screen_text;

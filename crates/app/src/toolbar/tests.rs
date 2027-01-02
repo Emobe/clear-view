@@ -7,7 +7,7 @@ mod reader;
 #[cfg(feature = "tts")]
 mod say;
 
-use cv_core::{AppState, SpeechStatus};
+use cv_core::{AppState, SpeechStatus, picture::Trouble};
 use egui::accesskit::{Role, Toggled};
 use egui::{Key, Modifiers, Vec2, vec2};
 use egui_kittest::Harness;
@@ -25,6 +25,7 @@ pub struct Rig {
     pub s: AppState,
     pub speech: SpeechStatus,
     pub failures: Vec<String>,
+    pub trouble: Option<Trouble>,
     pub asked: Vec<Request>,
     pub palette: look::Palette,
     font: bool,
@@ -37,6 +38,7 @@ impl Rig {
             s,
             speech: SpeechStatus::default(),
             failures: Vec::new(),
+            trouble: None,
             asked: Vec::new(),
             palette: look::DARK,
             font: false,
@@ -56,7 +58,7 @@ impl Rig {
                 }
                 look::apply(ui.ctx(), look::with_contrast(rig.palette, rig.s.toolbar_contrast.is_on(false)));
                 egui::CentralPanel::default().show(ui, |ui| {
-                    let around = Around { failures: &rig.failures, speech: &rig.speech };
+                    let around = Around { failures: &rig.failures, trouble: rig.trouble, speech: &rig.speech };
                     // On a copy that is written back, as app does it.
                     let before = rig.s.clone();
                     let mut s = before.clone();
@@ -1011,6 +1013,21 @@ fn a_failed_hotkey_is_always_shown() {
     rig.failures = vec!["Ctrl+Alt+Shift+Z: in use by another program".into()];
     let h = rig.harness();
     h.get_by_label("Hotkey Ctrl+Alt+Shift+Z: in use by another program");
+}
+
+#[test]
+fn why_the_magnifier_is_away_is_on_every_tab_while_it_is() {
+    let why = Trouble::Capture;
+    let line = cv_core::wording::picture_shown(why);
+    let mut h = Rig { trouble: Some(why), ..Rig::new(AppState::default()) }.harness();
+    for tab in ["Magnifier", "Reader"] {
+        h.get_by_role_and_label(Role::Tab, tab).click();
+        h.run();
+        h.get_by_label(line);
+    }
+    h.state_mut().trouble = None;
+    h.run();
+    assert!(h.query_by_label(line).is_none());
 }
 
 #[test]

@@ -2,7 +2,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
-use cv_core::{AppState, CoreEvent, EventHub, ScreenRect, SharedState};
+use cv_core::{AppState, CoreEvent, EventHub, ScreenRect, SharedState, picture::Trouble};
 use eframe::egui;
 
 use crate::toolbar::follow::{Follow, Seen};
@@ -15,7 +15,7 @@ use crate::window::{Fit, Place};
 /// shows (the hotkey thread flips `enabled`) call `request_repaint()` on it afterwards.
 pub type RepaintSlot = Arc<OnceLock<egui::Context>>;
 
-/// What the return hotkey needs of the toolbar (ADR 0074), shared with the hotkey thread.
+/// What the hotkey thread and the render thread share with the toolbar.
 #[derive(Debug, Default)]
 pub struct Panel {
     /// `None` until the window exists, and again once eframe has ended.
@@ -23,6 +23,8 @@ pub struct Panel {
     /// The hotkey was pressed: the next frame with the toolbar in front moves the view there (ADR
     /// 0076).
     pub called: AtomicBool,
+    /// Why the magnifier is away, while it is (ADR 0080). Filled on the render thread; never saved.
+    pub trouble: Mutex<Option<Trouble>>,
 }
 
 pub type PanelSlot = Arc<Panel>;
@@ -189,7 +191,8 @@ impl eframe::App for ClearViewApp {
         let speech = self.speech.status();
         #[cfg(not(feature = "tts"))]
         let speech = cv_core::SpeechStatus::default();
-        let around = Around { failures: &failures, speech: &speech };
+        let trouble = self.panel.trouble.lock().ok().and_then(|t| *t);
+        let around = Around { failures: &failures, trouble, speech: &speech };
 
         let mut asked = Vec::new();
         egui::CentralPanel::default().show(ui, |ui| asked = self.toolbar.show(ui, &mut s, &around));
