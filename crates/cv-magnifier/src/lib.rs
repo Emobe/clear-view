@@ -3,6 +3,7 @@
 //! the window, hands over raw handles and calls `Magnifier::tick`.
 
 mod capture;
+mod fault;
 mod gfx;
 mod host;
 mod magnifier;
@@ -10,6 +11,6 @@ pub mod perf;
 mod redraw;
 mod text_layer;
 
-pub use capture::{CaptureError, CaptureSource, spawn_capture};
+pub use capture::{CaptureError, CaptureLink, CaptureSource, spawn_capture};
 pub use host::{Layout, OverlayHost};
-pub use magnifier::Magnifier;
+pub use magnifier::{Magnifier, Tell};

@@ -5,27 +5,32 @@
 use std::{
     sync::{
         Arc,
-        atomic::{AtomicU32, Ordering},
+        atomic::Ordering,
         mpsc::Receiver,
     },
     time::Instant,
 };
 
 use cv_core::{
-    AppState, ColorFilter, CoreEvent, DisplayMode, Edge, Following, Frame, FrameState, HighlightStyle,
+    AppState, ColorFilter, CoreEvent, DisplayMode, Edge, Following, Frame, HighlightStyle,
     Interpolation, OutputInfo, PointerLook, PointerShape, ScreenPoint, ScreenRect, SharedState,
     Tracker,
     geometry::{self, panel_pct_to_px, window_dims},
+    picture::{News, PictureWatch, Seen},
     screen_text::{TextScene, TextShare},
     tracking,
 };
 
 use crate::{
+    capture::CaptureLink,
     gfx::WgpuState,
     host::{Layout, OverlayHost},
     perf,
     redraw::{Now, Redraw},
 };
+
+/// Takes what the magnifier says about its picture (ADR 0080). Called on the render thread.
+pub type Tell = Box<dyn FnMut(News) + Send>;
 
 /// The magnifier for one overlay window: smoothing, the active monitor, the applied layout and
 /// the GPU upload and uniform caches.
@@ -36,7 +41,8 @@ pub struct Magnifier {
 impl Magnifier {
     /// Creates the wgpu surface on `host`'s window, sized to `start`, the monitor the window
     /// starts on. `events` is this view's subscription to the core events (ADR 0008); the tick
-    /// drains it. `text` is what it shares with the text thread (ADR 0067).
+    /// drains it. `text` is what it shares with the text thread (ADR 0067). `tell` hears when the
+    /// magnifier steps aside for want of a picture, and when it is back.
     ///
     /// # Safety
     /// The windows behind `host.raw_handles()` and `host.pan_handles()` must stay valid until
@@ -47,10 +53,10 @@ impl Magnifier {
         start: OutputInfo,
         outputs: Vec<OutputInfo>,
         app_state: SharedState,
-        frame_state: FrameState,
-        desired_output: Arc<AtomicU32>,
+        link: CaptureLink,
         events: Receiver<CoreEvent>,
         text: Arc<TextShare>,
+        tell: Tell,
     ) -> Self {
         let (display, window) = host.raw_handles();
         let pan = host.pan_handles();
@@ -60,9 +66,7 @@ impl Magnifier {
                 display, window, pan, start.width, start.height, start.width, start.height,
             )
         };
-        Self {
-            view: View::new(wgpu, start, outputs, app_state, frame_state, desired_output, events, text),
-        }
+        Self { view: View::new(wgpu, start, outputs, app_state, link, events, text, tell) }
     }
 
     /// One tick: drain the core events, pick the target (pointer or caret, by the tracking
@@ -316,7 +320,11 @@ enum Applied {
 struct View<R> {
     renderer: R,
     app_state: SharedState,
-    frame_state: FrameState,
+    /// The frames, and the monitor the capture loop should be on, written here on a switch.
+    link: CaptureLink,
+    /// Whether there is a picture to show (ADR 0080).
+    watch: PictureWatch,
+    tell: Tell,
     /// All monitors (virtual-screen coordinates): at startup, then as the backend reports changes
     /// through `outputs_changed`.
     outputs: Vec<OutputInfo>,
@@ -325,8 +333,6 @@ struct View<R> {
     /// Where the docked panel sits unless it follows the target (roadmap 5.2): the output at
     /// (0, 0), or the start monitor if none is.
     primary: OutputInfo,
-    /// Written here on a monitor switch, read by the capture loop.
-    desired_output: Arc<AtomicU32>,
     /// Last pointer position read. Kept when a read fails (lock screen, UAC prompt), so the
     /// view stays put instead of drifting to (0, 0) (STATUS Finding 15).
     pointer: ScreenPoint,
@@ -379,10 +385,10 @@ impl<R: Renderer> View<R> {
         start: OutputInfo,
         outputs: Vec<OutputInfo>,
         app_state: SharedState,
-        frame_state: FrameState,
-        desired_output: Arc<AtomicU32>,
+        link: CaptureLink,
         events: Receiver<CoreEvent>,
         text: Arc<TextShare>,
+        tell: Tell,
     ) -> Self {
         let centre = ScreenPoint {
             x: start.left + start.width as i32 / 2,
@@ -395,12 +401,13 @@ impl<R: Renderer> View<R> {
             primary,
             renderer,
             app_state,
-            frame_state,
+            link,
+            watch: PictureWatch::default(),
+            tell,
             outputs,
             smooth_x,
             smooth_y,
             active: start,
-            desired_output,
             pointer: centre,
             events,
             tracker: Tracker::new(),
@@ -426,13 +433,12 @@ impl<R: Renderer> View<R> {
         // Every tick, enabled or not, so the channel never grows (ADR 0008).
         let events: Vec<CoreEvent> = self.events.try_iter().collect();
         let state = self.app_state.read().clone();
-        let Ok(frame) = self.frame_state.lock().map(|f| f.clone()) else {
+        // Before the frame: the capture thread says that it works again after it has put one there.
+        let failing = self.link.health.failing();
+        let Ok(frame) = self.link.frames.lock().map(|f| f.clone()) else {
             return;
         };
         self.text.note_caret(&events);
-        if !state.redraw_wanted() {
-            self.text.stop(&mut self.renderer);
-        }
 
         if state.enabled {
             if let Some(p) = host.position() {
@@ -448,7 +454,12 @@ impl<R: Renderer> View<R> {
             self.word = None;
         }
 
-        let want = match (state.enabled, state.display_mode) {
+        let shown = self.watch_picture(host, state.enabled, frame.as_deref(), failing, now);
+        if !shown || !state.redraw_wanted() {
+            self.text.stop(&mut self.renderer);
+        }
+
+        let want = match (shown, state.display_mode) {
             (false, _) => Applied::Hidden,
             (true, DisplayMode::Fullscreen) => Applied::Fullscreen { output: self.active.idx },
             (true, DisplayMode::Docked(edge)) => Applied::Docked {
@@ -485,10 +496,32 @@ impl<R: Renderer> View<R> {
             }
         }
 
-        if state.enabled {
+        if shown {
             self.draw(host, &state, frame, now);
             self.update_system_cursor(host);
         }
+    }
+
+    /// Whether the magnifier is on the screen this tick (ADR 0080). Without a good picture it steps
+    /// aside, and `tell` hears it.
+    fn watch_picture(
+        &mut self,
+        host: &impl OverlayHost,
+        wanted: bool,
+        frame: Option<&Frame>,
+        failing: bool,
+        now: Instant,
+    ) -> bool {
+        let (active, size) = (&self.active, |f: &Frame| (f.width, f.height));
+        let picture = frame.is_some_and(|f| f.output == active.idx && size(f) == (active.width, active.height));
+        // Windows is asked only when it matters.
+        let watched = !self.watch.in_doubt(picture, failing) || host.watched();
+        let shown = self.watch.tick(now, Seen { wanted, watched, picture, failing });
+        if let Some(news) = self.watch.take_news() {
+            eprintln!("[picture] {news:?}");
+            (self.tell)(news);
+        }
+        shown
     }
 
     /// While docked, hides the system cursor when the pointer is inside the panel (ADR 0007) or
@@ -612,7 +645,7 @@ impl<R: Renderer> View<R> {
             return;
         }
         let output = output.clone();
-        self.desired_output.store(output.idx, Ordering::Relaxed);
+        self.link.output.store(output.idx, Ordering::Relaxed);
         self.renderer.recreate_frame_texture(output.width, output.height);
         self.last_frame = None; // the new texture needs the frame again
         self.active = output;
@@ -651,7 +684,7 @@ impl<R: Renderer> View<R> {
                 output
             }
         };
-        self.desired_output.store(active.idx, Ordering::Relaxed);
+        self.link.output.store(active.idx, Ordering::Relaxed);
         self.renderer.recreate_frame_texture(active.width, active.height);
         self.last_frame = None; // the new texture needs the frame again
         // The window only needs placing again if a monitor it is placed on moved or changed
@@ -951,6 +984,7 @@ mod tests {
     use super::*;
     use cv_core::{
         AppId, CaretSource, ColorFilter, Interpolation, PointerLook, PointerShape, PointerSource,
+        picture::Trouble,
     };
     use raw_window_handle::{RawDisplayHandle, RawWindowHandle};
     use std::{
@@ -1060,6 +1094,8 @@ mod tests {
         cursor: Vec<bool>,
         /// Each `set_pan_visible` call.
         pan: Vec<bool>,
+        /// What `watched` answers.
+        watched: bool,
         trace: Trace,
     }
 
@@ -1098,6 +1134,10 @@ mod tests {
             self.trace.lock().unwrap().push(if visible { "show" } else { "hide" });
         }
 
+        fn watched(&self) -> bool {
+            self.watched
+        }
+
         fn raw_handles(&self) -> (RawDisplayHandle, RawWindowHandle) {
             unreachable!("View never creates a surface")
         }
@@ -1122,8 +1162,9 @@ mod tests {
         view: View<FakeRenderer>,
         host: FakeHost,
         state: SharedState,
-        frames: FrameState,
-        desired: Arc<AtomicU32>,
+        link: CaptureLink,
+        /// What the magnifier told about its picture.
+        news: Arc<Mutex<Vec<News>>>,
         /// The core event channel the view drains.
         events: Sender<CoreEvent>,
         /// What the view shares with the text thread.
@@ -1139,8 +1180,19 @@ mod tests {
 
         fn with(start: OutputInfo, outputs: Vec<OutputInfo>) -> Self {
             let state = cv_core::new_shared();
-            let frames: FrameState = Arc::new(Mutex::new(None));
-            let desired = Arc::new(AtomicU32::new(start.idx));
+            let link = CaptureLink::default();
+            link.output.store(start.idx, Ordering::Relaxed);
+            // Capture works, so the magnifier shows at once. The frame is already uploaded, so that
+            // the tests can tell the ones they publish.
+            let first = Arc::new(Frame {
+                width: start.width,
+                height: start.height,
+                data: Vec::new(),
+                output: start.idx,
+            });
+            *link.frames.lock().unwrap() = Some(first.clone());
+            let news: Arc<Mutex<Vec<News>>> = Arc::default();
+            let told = news.clone();
             let (events, rx) = channel();
             let frame = (start.width, start.height);
             let trace: Trace = Arc::default();
@@ -1154,16 +1206,17 @@ mod tests {
                 pan_calls: Vec::new(),
                 trace: trace.clone(),
             };
-            let view = View::new(
+            let mut view = View::new(
                 renderer,
                 start,
                 outputs,
                 state.clone(),
-                frames.clone(),
-                desired.clone(),
+                link.clone(),
                 rx,
                 text.clone(),
+                Box::new(move |news| told.lock().unwrap().push(news)),
             );
+            view.last_frame = Some(first);
             // Test time starts at the view's own start, so the first tick's `dt` is one TICK.
             let now = view.last_tick;
             let host = FakeHost {
@@ -1173,9 +1226,10 @@ mod tests {
                 layouts: Vec::new(),
                 cursor: Vec::new(),
                 pan: Vec::new(),
+                watched: true,
                 trace,
             };
-            Self { view, host, state, frames, desired, events, text, now }
+            Self { view, host, state, link, news, events, text, now }
         }
 
         /// Sends a 2x20 msaa caret centred on (x, y), drained by the next tick.
@@ -1248,10 +1302,25 @@ mod tests {
             self.host.cursor.clear();
         }
 
+        /// Two ticks: the first goes to the monitor under the pointer, and the second has its
+        /// picture, before which the magnifier is not shown (ADR 0080).
+        fn step_on_new_monitor(&mut self) -> (Vec<Layout>, Vec<Gpu>) {
+            assert_eq!(self.step().0, [], "shown before there is a picture");
+            self.publish_frame();
+            self.step()
+        }
+
+        /// No pan window, which would also hide the system cursor.
+        fn without_pan(&mut self) {
+            self.view.renderer.pan_available = false;
+            self.cursor_step();
+        }
+
+        /// A new frame of the monitor being magnified.
         fn publish_frame(&self) -> Arc<Frame> {
-            let (width, height) = self.view.renderer.frame;
-            let frame = Arc::new(Frame { width, height, data: Vec::new(), output: 0 });
-            *self.frames.lock().unwrap() = Some(Arc::clone(&frame));
+            let OutputInfo { idx, width, height, .. } = self.view.active;
+            let frame = Arc::new(Frame { width, height, data: Vec::new(), output: idx });
+            *self.link.frames.lock().unwrap() = Some(Arc::clone(&frame));
             frame
         }
     }
@@ -1385,13 +1454,13 @@ mod tests {
 
         rig.point_at(2000, 100);
         let (layouts, gpu) = rig.step();
-        assert_eq!(rig.desired.load(Ordering::Relaxed), 1);
+        assert_eq!(rig.link.output.load(Ordering::Relaxed), 1);
         assert_eq!(layouts, [Layout::Fullscreen { monitor: second() }]);
         assert_eq!(gpu[..2], [Gpu::Recreate(1280, 1024), Gpu::Resize(1280, 1024)]);
 
         rig.point_at(100, 100);
         let (layouts, _) = rig.step();
-        assert_eq!(rig.desired.load(Ordering::Relaxed), 0);
+        assert_eq!(rig.link.output.load(Ordering::Relaxed), 0);
         assert_eq!(layouts, [Layout::Fullscreen { monitor: primary() }]);
     }
 
@@ -1424,7 +1493,7 @@ mod tests {
         let mut rig = docked_top_half(false);
         rig.point_at(2000, 100);
         let (layouts, gpu) = rig.step();
-        assert_eq!(rig.desired.load(Ordering::Relaxed), 1);
+        assert_eq!(rig.link.output.load(Ordering::Relaxed), 1);
         assert!(layouts.is_empty());
         assert_eq!(gpu.first(), Some(&Gpu::Recreate(1280, 1024)));
         assert_eq!(count(&gpu, |c| matches!(c, Gpu::Resize(..))), 0);
@@ -1441,8 +1510,8 @@ mod tests {
             s.display_mode = DisplayMode::Docked(Edge::Top);
             s.enabled = true;
         });
-        let (layouts, _) = rig.step();
-        assert_eq!(rig.desired.load(Ordering::Relaxed), 1);
+        let (layouts, _) = rig.step_on_new_monitor();
+        assert_eq!(rig.link.output.load(Ordering::Relaxed), 1);
         assert_eq!(layouts, [docked(primary(), Edge::Top, 540)]);
     }
 
@@ -1455,7 +1524,7 @@ mod tests {
             s.panel_follows_monitor = true;
             s.enabled = true;
         });
-        let (layouts, gpu) = rig.step();
+        let (layouts, gpu) = rig.step_on_new_monitor();
         // 50% of the second monitor's 1280 px width.
         assert_eq!(layouts, [docked(second(), Edge::Left, 640)]);
         assert!(gpu.contains(&Gpu::Resize(640, 1024)));
@@ -1466,7 +1535,7 @@ mod tests {
         let mut rig = docked_top_half(true);
         rig.point_at(2000, 100);
         let (layouts, gpu) = rig.step();
-        assert_eq!(rig.desired.load(Ordering::Relaxed), 1);
+        assert_eq!(rig.link.output.load(Ordering::Relaxed), 1);
         assert_eq!(layouts, [docked(second(), Edge::Top, 512)]);
         assert_eq!(gpu[..2], [Gpu::Recreate(1280, 1024), Gpu::Resize(1280, 512)]);
         // A 1280x512 panel at 2x: 640x256 of the 1280x1024 frame.
@@ -1474,7 +1543,7 @@ mod tests {
 
         rig.point_at(100, 700);
         let (layouts, gpu) = rig.step();
-        assert_eq!(rig.desired.load(Ordering::Relaxed), 0);
+        assert_eq!(rig.link.output.load(Ordering::Relaxed), 0);
         assert_eq!(layouts, [docked(primary(), Edge::Top, 540)]);
         assert_eq!(gpu[..2], [Gpu::Recreate(1920, 1080), Gpu::Resize(1920, 540)]);
     }
@@ -1516,6 +1585,7 @@ mod tests {
     #[test]
     fn the_cursor_hides_inside_the_panel_after_it_moves() {
         let mut rig = docked_top_half(true);
+        rig.without_pan();
         // (960, 540) is the first row below the primary's 540 px panel.
         assert!(rig.cursor_step().is_empty());
         // Inside the second monitor's 512 px panel, which the same tick puts there.
@@ -1538,7 +1608,7 @@ mod tests {
             s.enabled = true;
         });
         let (layouts, _) = rig.step();
-        assert_eq!(rig.desired.load(Ordering::Relaxed), 1);
+        assert_eq!(rig.link.output.load(Ordering::Relaxed), 1);
         assert_eq!(layouts, [docked(primary(), Edge::Bottom, 270)]);
     }
 
@@ -1552,8 +1622,8 @@ mod tests {
             s.display_mode = DisplayMode::Docked(Edge::Top);
             s.enabled = true;
         });
-        let (layouts, _) = rig.step();
-        assert_eq!(rig.desired.load(Ordering::Relaxed), 1);
+        let (layouts, _) = rig.step_on_new_monitor();
+        assert_eq!(rig.link.output.load(Ordering::Relaxed), 1);
         assert_eq!(layouts, [docked(a, Edge::Top, 540)]);
     }
 
@@ -1566,7 +1636,7 @@ mod tests {
         let (layouts, gpu) = rig.step();
         assert!(layouts.is_empty());
         assert_eq!(count(&gpu, |c| matches!(c, Gpu::Recreate(..))), 0);
-        assert_eq!(rig.desired.load(Ordering::Relaxed), 0);
+        assert_eq!(rig.link.output.load(Ordering::Relaxed), 0);
     }
 
     #[test]
@@ -1574,7 +1644,7 @@ mod tests {
         let mut rig = Rig::new();
         rig.point_at(2000, 100);
         assert_eq!(rig.step(), (vec![], vec![]));
-        assert_eq!(rig.desired.load(Ordering::Relaxed), 0);
+        assert_eq!(rig.link.output.load(Ordering::Relaxed), 0);
     }
 
     #[test]
@@ -1997,6 +2067,7 @@ mod tests {
     #[test]
     fn docked_hides_the_cursor_inside_the_panel_and_shows_it_outside() {
         let mut rig = Rig::new();
+        rig.without_pan();
         rig.docked_top(); // pointer at (960, 540): below the 270 px panel
         assert!(rig.cursor_step().is_empty());
 
@@ -2022,6 +2093,7 @@ mod tests {
         ];
         for (edge, inside, outside) in cases {
             let mut rig = Rig::new();
+            rig.without_pan();
             rig.docked_on(edge); // pointer at (960, 540): outside every one of these panels
             assert!(rig.cursor_step().is_empty(), "{edge:?}");
 
@@ -2120,7 +2192,7 @@ mod tests {
         // Top of the second monitor: inside a panel there, but the panel stayed on the primary.
         rig.point_at(2000, 100);
         assert!(rig.cursor_step().is_empty());
-        assert_eq!(rig.desired.load(Ordering::Relaxed), 1);
+        assert_eq!(rig.link.output.load(Ordering::Relaxed), 1);
 
         rig.point_at(100, 100);
         assert_eq!(rig.cursor_step(), [false]);
@@ -2298,7 +2370,7 @@ mod tests {
         // monitor (the panel stays on the primary): the frame texture is the second monitor's.
         rig.caret_at(2500, 500);
         rig.tick();
-        assert_eq!(rig.desired.load(Ordering::Relaxed), 1);
+        assert_eq!(rig.link.output.load(Ordering::Relaxed), 1);
         assert_eq!(rig.host.pan, [true, false]);
         assert_eq!(rig.view.pan_offset, 0.0);
         rig.settle();
@@ -2326,6 +2398,7 @@ mod tests {
     #[test]
     fn the_pan_window_is_not_shown_without_a_frame() {
         let mut rig = Rig::new();
+        *rig.link.frames.lock().unwrap() = None;
         rig.docked_top();
         rig.point_at(100, 200);
         rig.settle();
@@ -2486,7 +2559,7 @@ mod tests {
         });
         rig.step();
         assert_eq!((rig.view.smooth_x, rig.view.smooth_y), (960.0, 540.0));
-        assert_eq!(rig.desired.load(Ordering::Relaxed), 0);
+        assert_eq!(rig.link.output.load(Ordering::Relaxed), 0);
     }
 
     /// Fullscreen at 10x (a 192x108 view on the primary), snapping to the target, one tick
@@ -2554,7 +2627,7 @@ mod tests {
         let mut rig = fullscreen_at_10x();
         rig.caret_at(2500, 500);
         let (layouts, gpu) = rig.step();
-        assert_eq!(rig.desired.load(Ordering::Relaxed), 1);
+        assert_eq!(rig.link.output.load(Ordering::Relaxed), 1);
         assert_eq!(layouts, [Layout::Fullscreen { monitor: second() }]);
         assert_eq!(gpu[..2], [Gpu::Recreate(1280, 1024), Gpu::Resize(1280, 1024)]);
         assert_eq!(rig.smooth(), (2500.0, 500.0));
@@ -2562,7 +2635,7 @@ mod tests {
         // Moving the mouse brings the view, and capture, back to it.
         rig.point_at(900, 540);
         let (layouts, _) = rig.step();
-        assert_eq!(rig.desired.load(Ordering::Relaxed), 0);
+        assert_eq!(rig.link.output.load(Ordering::Relaxed), 0);
         assert_eq!(layouts, [Layout::Fullscreen { monitor: primary() }]);
         assert_eq!(rig.smooth(), (900.0, 540.0));
     }
@@ -2622,7 +2695,7 @@ mod tests {
         let mut rig = docked_at_10x();
         rig.caret_at(2500, 500);
         let (layouts, gpu) = rig.step();
-        assert_eq!(rig.desired.load(Ordering::Relaxed), 1);
+        assert_eq!(rig.link.output.load(Ordering::Relaxed), 1);
         assert!(layouts.is_empty());
         assert_eq!(gpu.first(), Some(&Gpu::Recreate(1280, 1024)));
         assert_eq!(count(&gpu, |c| matches!(c, Gpu::Resize(..))), 0);
@@ -2847,7 +2920,7 @@ mod tests {
             data[at..at + 4].fill(255);
         }
         let frame = Arc::new(Frame { width, height, data, output: idx });
-        *rig.frames.lock().unwrap() = Some(Arc::clone(&frame));
+        *rig.link.frames.lock().unwrap() = Some(Arc::clone(&frame));
         frame
     }
 
@@ -2949,7 +3022,7 @@ mod tests {
         shown_frame(&rig, primary(), &[(979, 519)]);
         assert_eq!(rig.shown_runs(), [false, true]);
         // For good: the old picture coming back does not bring it back.
-        *rig.frames.lock().unwrap() = Some(frame);
+        *rig.link.frames.lock().unwrap() = Some(frame);
         assert_eq!(rig.shown_runs(), [false, true]);
         // With the last one gone there is no layer.
         shown_frame(&rig, primary(), &[(900, 530)]);
@@ -3102,7 +3175,7 @@ mod tests {
             s.smooth_speed = 1.0;
         });
         rig.point_at(2900, 300);
-        rig.tick();
+        rig.step_on_new_monitor();
         let view = rig.text.view().unwrap();
         // 1280 pixels at 2x would not fit in 800.
         assert_eq!((view.view.left, view.view.width, view.scale), (2560, 800, 3.2));
@@ -3151,6 +3224,7 @@ mod tests {
     #[test]
     fn docked_cursor_hiding_follows_the_pointer_while_the_view_is_on_the_caret() {
         let mut rig = docked_at_10x();
+        rig.without_pan();
         rig.host.cursor.clear();
         rig.point_at(100, 100); // inside the panel
         assert_eq!(rig.cursor_step(), [false]);
@@ -3210,19 +3284,19 @@ mod tests {
         rig.step();
         rig.point_at(2000, 100);
         rig.step();
-        assert_eq!(rig.desired.load(Ordering::Relaxed), 1);
+        assert_eq!(rig.link.output.load(Ordering::Relaxed), 1);
 
         rig.view.outputs_changed(vec![primary()]);
         // The view jumps to the primary's centre; it does not slide there.
         assert_eq!(rig.smooth(), (960.0, 540.0));
-        assert_eq!(rig.desired.load(Ordering::Relaxed), 0);
+        assert_eq!(rig.link.output.load(Ordering::Relaxed), 0);
         // Windows moves the pointer onto the monitor that is left.
         rig.point_at(100, 100);
         let (layouts, gpu) = rig.step();
         assert_eq!(layouts, [Layout::Fullscreen { monitor: primary() }]);
         assert_eq!(gpu[0], Gpu::Recreate(1920, 1080));
         assert!(gpu.contains(&Gpu::Resize(1920, 1080)));
-        assert_eq!(rig.desired.load(Ordering::Relaxed), 0);
+        assert_eq!(rig.link.output.load(Ordering::Relaxed), 0);
     }
 
     #[test]
@@ -3254,9 +3328,9 @@ mod tests {
 
         // The second monitor becomes output 0 at (0, 0), the same number as before.
         let left = OutputInfo { idx: 0, left: 0, top: 0, width: 1280, height: 1024 };
-        rig.desired.store(7, Ordering::Relaxed);
+        rig.link.output.store(7, Ordering::Relaxed);
         rig.view.outputs_changed(vec![left.clone()]);
-        assert_eq!(rig.desired.load(Ordering::Relaxed), 0);
+        assert_eq!(rig.link.output.load(Ordering::Relaxed), 0);
         let (layouts, gpu) = rig.step();
         assert_eq!(layouts, [docked(left, Edge::Top, 512)]);
         assert_eq!(gpu[0], Gpu::Recreate(1280, 1024));
@@ -3286,7 +3360,7 @@ mod tests {
         rig.point_at(2000, 100);
         let (layouts, _) = rig.step();
         assert_eq!(layouts, [Layout::Fullscreen { monitor: second() }]);
-        assert_eq!(rig.desired.load(Ordering::Relaxed), 1);
+        assert_eq!(rig.link.output.load(Ordering::Relaxed), 1);
     }
 
     #[test]
@@ -3315,9 +3389,9 @@ mod tests {
         let mut rig = Rig::new();
         rig.set(|s| s.enabled = true);
         rig.step();
-        rig.desired.store(5, Ordering::Relaxed);
+        rig.link.output.store(5, Ordering::Relaxed);
         rig.view.outputs_changed(vec![primary(), second()]);
-        assert_eq!(rig.desired.load(Ordering::Relaxed), 5);
+        assert_eq!(rig.link.output.load(Ordering::Relaxed), 5);
         assert!(rig.view.renderer.calls.is_empty(), "nothing reached the renderer");
         let (layouts, gpu) = rig.step();
         assert!(layouts.is_empty());
@@ -3336,9 +3410,144 @@ mod tests {
         let (layouts, _) = rig.step();
         assert_eq!(layouts, [Layout::Hidden]);
 
+        rig.publish_frame();
         rig.set(|s| s.enabled = true);
         let (layouts, _) = rig.step();
         assert_eq!(layouts, [Layout::Fullscreen { monitor: smaller }]);
+    }
+
+    impl Rig {
+        /// Ticks for `ms` and returns the layouts applied.
+        fn run(&mut self, ms: u64) -> Vec<Layout> {
+            for _ in 0..ms.div_ceil(TICK.as_millis() as u64) {
+                self.tick();
+            }
+            std::mem::take(&mut self.host.layouts)
+        }
+
+        fn told(&self) -> Vec<News> {
+            std::mem::take(&mut *self.news.lock().unwrap())
+        }
+
+        /// Fullscreen, on, and then capture fails until the magnifier steps aside.
+        fn away() -> Self {
+            let mut rig = Self::new();
+            rig.set(|s| s.enabled = true);
+            rig.run(100);
+            rig.link.health.set_failing(true);
+            assert_eq!(rig.run(1900), [], "a short failure changes nothing");
+            assert_eq!(rig.told(), []);
+            assert_eq!(rig.run(200), [Layout::Hidden]);
+            assert_eq!(rig.told(), [News::Gone(Trouble::Capture)]);
+            rig.view.renderer.calls.clear();
+            rig
+        }
+
+        fn capture_is_back(&mut self) {
+            self.publish_frame();
+            self.link.health.set_failing(false);
+        }
+    }
+
+    #[test]
+    fn without_a_picture_it_steps_aside_and_the_next_picture_brings_it_back() {
+        let mut rig = Rig::away();
+        assert_eq!(rig.run(10_000), []);
+        assert_eq!(rig.view.renderer.calls, [], "nothing is drawn while it is away");
+        assert!(rig.state.read().enabled, "it stays switched on");
+
+        rig.capture_is_back();
+        assert_eq!(rig.run(20), [Layout::Fullscreen { monitor: primary() }]);
+        assert_eq!(rig.told(), [News::Back]);
+        assert!(rig.view.renderer.calls.contains(&Gpu::Upload(1920, 1080)));
+    }
+
+    #[test]
+    fn a_still_screen_is_shown_for_as_long_as_it_lasts() {
+        let mut rig = Rig::new();
+        rig.set(|s| s.enabled = true);
+        assert_eq!(rig.run(30_000), [Layout::Fullscreen { monitor: primary() }]);
+        assert_eq!(rig.told(), []);
+    }
+
+    #[test]
+    fn switched_on_before_the_first_picture_it_comes_up_with_it() {
+        let mut rig = Rig::new();
+        *rig.link.frames.lock().unwrap() = None;
+        rig.set(|s| s.enabled = true);
+        assert_eq!(rig.run(2000), []);
+        rig.publish_frame();
+        assert_eq!(rig.run(20), [Layout::Fullscreen { monitor: primary() }]);
+        assert_eq!(rig.told(), []);
+    }
+
+    #[test]
+    fn a_picture_of_another_size_or_monitor_is_none() {
+        let mut rig = Rig::new();
+        rig.set(|s| s.enabled = true);
+        rig.run(20);
+        let wrong = Frame { width: 1080, height: 1920, data: Vec::new(), output: 0 };
+        *rig.link.frames.lock().unwrap() = Some(Arc::new(wrong));
+        assert_eq!(rig.run(3200), [Layout::Hidden]);
+        let wrong = Frame { width: 1920, height: 1080, data: Vec::new(), output: 1 };
+        *rig.link.frames.lock().unwrap() = Some(Arc::new(wrong));
+        assert_eq!(rig.run(3200), []);
+        rig.publish_frame();
+        assert_eq!(rig.run(20).len(), 1);
+    }
+
+    #[test]
+    fn going_back_to_a_monitor_that_works_brings_it_back() {
+        let mut rig = Rig::new();
+        rig.set(|s| s.enabled = true);
+        rig.run(20);
+        // The second monitor gives no picture: the frames stay those of the first.
+        rig.point_at(2000, 100);
+        assert_eq!(rig.run(2000), [Layout::Fullscreen { monitor: second() }]);
+        assert_eq!(rig.run(1300), [Layout::Hidden]);
+        rig.point_at(960, 540);
+        assert_eq!(rig.run(1100), [Layout::Fullscreen { monitor: primary() }]);
+        assert_eq!(rig.told(), [News::Gone(Trouble::Capture), News::Back]);
+    }
+
+    #[test]
+    fn on_the_lock_screen_nothing_happens_and_nothing_is_said() {
+        let mut rig = Rig::new();
+        rig.set(|s| s.enabled = true);
+        rig.run(20);
+        rig.link.health.set_failing(true);
+        rig.host.watched = false;
+        assert_eq!(rig.run(60_000), []);
+        rig.host.watched = true;
+        assert_eq!(rig.run(1900), []);
+        rig.capture_is_back();
+        assert_eq!(rig.run(5000), []);
+        assert_eq!(rig.told(), []);
+    }
+
+    #[test]
+    fn switched_off_while_it_is_away_it_says_so_and_starts_anew() {
+        let mut rig = Rig::away();
+        rig.set(|s| s.enabled = false);
+        assert_eq!(rig.run(20), [], "it is hidden already");
+        assert_eq!(rig.told(), [News::Off]);
+        rig.capture_is_back();
+        rig.set(|s| s.enabled = true);
+        assert_eq!(rig.run(20), [Layout::Fullscreen { monitor: primary() }]);
+        assert_eq!(rig.told(), []);
+    }
+
+    #[test]
+    fn docked_it_takes_the_pan_window_along_and_shows_the_cursor() {
+        let mut rig = Rig::new();
+        rig.docked_top();
+        rig.point_at(100, 200);
+        rig.run(100);
+        assert!(rig.view.pan_shown && rig.view.cursor_hidden);
+        rig.link.health.set_failing(true);
+        // Applying `Hidden` hides the pan window and shows the system cursor (OverlayHost).
+        assert_eq!(rig.run(2100), [Layout::Hidden]);
+        assert!(!rig.view.pan_shown && !rig.view.cursor_hidden);
     }
 
     fn snap(following: Following, pending: Option<Instant>, target: (f32, f32)) -> TrackSnap {

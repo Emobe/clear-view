@@ -3,7 +3,7 @@ mod settings;
 mod toolbar;
 mod window;
 
-use std::sync::{Arc, Mutex, OnceLock, atomic::{AtomicBool, AtomicU32, Ordering}};
+use std::sync::{Arc, Mutex, OnceLock, atomic::{AtomicBool, Ordering}};
 
 use cv_core::Action;
 
@@ -137,21 +137,15 @@ fn main() -> eframe::Result {
     // whether defaults were used for everything, which picks the line. Only with `tts`.
     let launch_line = (cfg!(feature = "tts") && loaded.state.tts_enabled).then_some(loaded.fresh);
     let shared = cv_core::shared_from(loaded.state);
-    let frame_state: cv_core::FrameState = Arc::new(Mutex::new(None));
+    // The frames, the monitor the render thread wants them of, and whether capture fails.
+    let link = cv_magnifier::CaptureLink::default();
 
     // Enumerate monitors once at startup.
     let outputs = platform::enumerate_outputs();
 
-    // Shared signal: render thread writes desired output index; capture thread reads it.
-    let desired_output = Arc::new(AtomicU32::new(0));
-
-    // Capture thread: the backend's source → CPU frames → frame_state. Left running; the
-    // source is created on that thread.
-    let _capture = cv_magnifier::spawn_capture(
-        platform::Capturer::new_for_output,
-        frame_state.clone(),
-        desired_output.clone(),
-    );
+    // Capture thread: the backend's source → CPU frames → link.frames. Left running; the source is
+    // created on that thread.
+    let _capture = cv_magnifier::spawn_capture(platform::Capturer::new_for_output, link.clone());
 
     // Core events (ADR 0008). The caret thread publishes caret moves here and logs `[caret]`
     // lines; the render thread subscribes for the tracking policy.
@@ -187,23 +181,48 @@ fn main() -> eframe::Result {
     // text to draw the other.
     let text_share: Arc<cv_core::screen_text::TextShare> = Arc::default();
 
-    // Renderer thread: overlay window, reads frame_state + app state and drains its core events.
+    // Why the magnifier is away, when it is (ADR 0080): said on the render thread, which then wakes
+    // the panel.
+    let panel: app::PanelSlot = Arc::default();
+    let tell = {
+        let (panel, repaint) = (panel.clone(), repaint.clone());
+        #[cfg(feature = "tts")]
+        let speech = speech.clone();
+        move |news| {
+            use cv_core::picture::News;
+            *panel.trouble.lock().unwrap() = match news {
+                News::Gone(why) => Some(why),
+                News::Back | News::Off => None,
+            };
+            if let Some(ctx) = repaint.get() {
+                ctx.request_repaint();
+            }
+            // `Kind::Launch`: another window often comes to the front at the same moment, and its
+            // reading waits behind the line.
+            #[cfg(feature = "tts")]
+            if let Some(line) = cv_core::wording::picture_spoken(news) {
+                speech.say(cv_core::Utterance::new(cv_core::Kind::Launch, line));
+            }
+        }
+    };
+
+    // Renderer thread: overlay window, reads the frames + app state and drains its core events.
     // The guard stops it and restores the machine on return or panic; Ctrl+C and closing the
     // console are handled inside the backend.
     let mut overlay = OverlayGuard(Some(platform::spawn_overlay(
-        frame_state.clone(),
+        link.clone(),
         shared.clone(),
         outputs,
-        desired_output.clone(),
         events.subscribe(),
         text_share.clone(),
+        Box::new(tell),
     )));
 
     let mut caret = CaretGuard(Some(platform::spawn_caret_source(events.clone())));
 
     // Text thread (redrawn text, ADR 0061, 0067). It sleeps until the render thread writes a view,
     // which it does only while the magnifier and `redraw_text` are on, from 2x.
-    let mut text = TextGuard(Some(platform::spawn_text_source(text_share, frame_state)));
+    let mut text = TextGuard(Some(platform::spawn_text_source(text_share, link.frames)));
 
     // Focus thread (ADR 0015), only with `tts`. It takes WinEvents but reads nothing while speech
     // is off; the speech on/off hotkey and the panel wake it.
@@ -235,7 +254,6 @@ fn main() -> eframe::Result {
     // brings the panel back.
     // The panel does not poll, so the thread wakes it after a change or a failed registration.
     let hotkey_failures: app::HotkeyFailures = Arc::new(Mutex::new(Vec::new()));
-    let panel: app::PanelSlot = Arc::default();
     {
         let wake = {
             let repaint = repaint.clone();

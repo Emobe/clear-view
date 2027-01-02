@@ -20,7 +20,7 @@ mod widgets;
 
 use cv_core::toolbar::{Button, Tab};
 use cv_core::voice::VoiceList;
-use cv_core::{AppState, SpeechStatus};
+use cv_core::{AppState, SpeechStatus, picture::Trouble};
 use egui::{Id, Key, Modifiers, Ui, accesskit};
 
 /// What the toolbar asks app for, besides changed settings.
@@ -75,6 +75,8 @@ pub const TITLE: &str = "Clearview";
 pub struct Around<'a> {
     /// One line per hotkey that could not be registered.
     pub failures: &'a [String],
+    /// Why the magnifier is away, while it is (ADR 0080).
+    pub trouble: Option<Trouble>,
     pub speech: &'a SpeechStatus,
 }
 
@@ -166,6 +168,9 @@ impl Toolbar {
         // When the window can't be tall enough the rest scrolls, and Menu and the tabs stay.
         let rest = egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
             self.button_row(ui, &mut frame);
+            if let Some(why) = around.trouble {
+                ui.colored_label(look::palette(&ctx).error, cv_core::wording::picture_shown(why));
+            }
             for line in around.failures {
                 ui.colored_label(look::palette(&ctx).error, format!("Hotkey {line}"));
             }

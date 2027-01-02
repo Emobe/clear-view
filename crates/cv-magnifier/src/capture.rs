@@ -8,10 +8,12 @@ use std::{
         atomic::{AtomicBool, AtomicU32, Ordering},
     },
     thread::JoinHandle,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
-use cv_core::{Frame, FrameState};
+use cv_core::{Frame, FrameState, picture::CaptureHealth};
+
+use crate::fault::{CaptureFault, Faulty};
 
 /// How long one `next_frame` call waits for a new frame before the loop checks for a monitor
 /// switch again.
@@ -20,6 +22,21 @@ const FRAME_TIMEOUT_MS: u32 = 100;
 /// How long the thread waits between attempts to make or rebuild a source that failed, for
 /// example while the lock screen or a UAC prompt is up (STATUS Finding 16).
 const RECONNECT_RETRY: Duration = Duration::from_millis(250);
+
+/// Waits without an error after which capture works again although nothing changed on the screen:
+/// one second of `FRAME_TIMEOUT_MS`. A single one is not enough, because some failures come every
+/// other call (ADR 0080).
+const CALM_WAITS: u32 = 10;
+
+/// What the capture thread and the render thread share. A clone is the same one.
+#[derive(Clone, Default)]
+pub struct CaptureLink {
+    /// The newest frame. The text thread reads it too.
+    pub frames: FrameState,
+    /// The monitor the render thread wants captured.
+    pub output: Arc<AtomicU32>,
+    pub health: Arc<CaptureHealth>,
+}
 
 /// Why a capture call failed. Each variant keeps the platform's message for the log.
 #[derive(Debug, Clone, PartialEq)]
@@ -56,30 +73,26 @@ pub trait CaptureSource {
 /// Starts the capture thread. `factory` runs on that thread with the output to start on, so
 /// the source and any OS objects in it never cross threads. The thread is meant to be left
 /// running and never ends on its own: a factory or reconnect that fails is retried every
-/// `RECONNECT_RETRY` until capture is available again.
-pub fn spawn_capture<S, F>(
-    factory: F,
-    frame_state: FrameState,
-    desired_output: Arc<AtomicU32>,
-) -> JoinHandle<()>
+/// `RECONNECT_RETRY` until capture is available again. `link.health` says whether it fails.
+pub fn spawn_capture<S, F>(mut factory: F, link: CaptureLink) -> JoinHandle<()>
 where
     S: CaptureSource,
     F: FnMut(u32) -> Result<S, CaptureError> + Send + 'static,
 {
-    spawn_capture_with(
-        factory,
-        frame_state,
-        desired_output,
-        Arc::new(AtomicBool::new(false)),
-        RECONNECT_RETRY,
-    )
+    let fault = CaptureFault::from_env(Instant::now());
+    let factory = move |idx| {
+        if let Some(fault) = &fault {
+            fault.check(Instant::now())?;
+        }
+        Ok(Faulty { source: factory(idx)?, fault })
+    };
+    spawn_capture_with(factory, link, Arc::new(AtomicBool::new(false)), RECONNECT_RETRY)
 }
 
 /// `spawn_capture` with the stop flag and retry delay the tests need to end the thread.
 fn spawn_capture_with<S, F>(
     mut factory: F,
-    frame_state: FrameState,
-    desired_output: Arc<AtomicU32>,
+    link: CaptureLink,
     stop: Arc<AtomicBool>,
     retry: Duration,
 ) -> JoinHandle<()>
@@ -88,9 +101,8 @@ where
     F: FnMut(u32) -> Result<S, CaptureError> + Send + 'static,
 {
     std::thread::spawn(move || {
-        if let Some((mut source, start)) = make_source(&mut factory, &desired_output, &stop, retry)
-        {
-            run_capture(&mut source, start, &frame_state, &desired_output, &stop, retry);
+        if let Some((mut source, start)) = make_source(&mut factory, &link, &stop, retry) {
+            run_capture(&mut source, start, &link, &stop, retry);
         }
     })
 }
@@ -98,7 +110,7 @@ where
 /// Calls `factory` for the wanted output until it succeeds. `None` only if `stop` is set.
 fn make_source<S, F>(
     factory: &mut F,
-    desired_output: &AtomicU32,
+    link: &CaptureLink,
     stop: &AtomicBool,
     retry: Duration,
 ) -> Option<(S, u32)>
@@ -107,7 +119,7 @@ where
 {
     let mut failed = 0u32;
     while !stop.load(Ordering::Relaxed) {
-        let start = desired_output.load(Ordering::Relaxed);
+        let start = link.output.load(Ordering::Relaxed);
         match factory(start) {
             Ok(source) => {
                 if failed > 0 {
@@ -120,6 +132,7 @@ where
                     eprintln!("[capture] init failed: {e} — retrying every {} ms", retry.as_millis());
                 }
                 failed += 1;
+                link.health.set_failing(true);
                 std::thread::sleep(retry);
             }
         }
@@ -128,29 +141,31 @@ where
 }
 
 /// The loop itself. A failed frame call puts it in an outage: each pass then tries `reconnect`
-/// and sleeps `retry` if that fails, without reading frames, until a reconnect succeeds. A
-/// monitor switch asked for during the outage is made on the first pass after it. Returns only
-/// when `stop` is set.
+/// and sleeps `retry` if that fails, without reading frames, until a reconnect succeeds. When the
+/// render thread wants another monitor by then, that one is tried too: the old one may be gone. An
+/// error straight after a reconnect also sleeps, so no failure makes a fast loop (ADR 0080).
+/// Returns only when `stop` is set.
 fn run_capture<S: CaptureSource>(
     source: &mut S,
     mut current: u32,
-    frame_state: &FrameState,
-    desired_output: &AtomicU32,
+    link: &CaptureLink,
     stop: &AtomicBool,
     retry: Duration,
 ) {
+    let health = &link.health;
     // Failed reconnects in the current outage; `None` while capture works.
     let mut failed_reconnects: Option<u32> = None;
+    // No frame call has worked since the last reconnect.
+    let mut untried = false;
+    // Waits in a row without an error.
+    let mut calm = 0;
+    // The monitor whose switch was last reported as failed, so it is logged once.
+    let mut refused: Option<u32> = None;
 
     while !stop.load(Ordering::Relaxed) {
         if let Some(failed) = failed_reconnects {
-            match source.reconnect() {
-                Ok(()) => {
-                    if failed > 0 {
-                        eprintln!("[capture] reconnected after {} attempts", failed + 1);
-                    }
-                    failed_reconnects = None;
-                }
+            let back = match source.reconnect() {
+                Ok(()) => true,
                 Err(e) => {
                     // Logged once per outage, not on every retry.
                     if failed == 0 {
@@ -159,31 +174,76 @@ fn run_capture<S: CaptureSource>(
                             retry.as_millis()
                         );
                     }
-                    failed_reconnects = Some(failed + 1);
-                    std::thread::sleep(retry);
-                    continue;
+                    follow_output(source, &mut current, link, &mut refused)
                 }
+            };
+            if !back {
+                failed_reconnects = Some(failed + 1);
+                std::thread::sleep(retry);
+                continue;
             }
+            if failed > 0 {
+                eprintln!("[capture] reconnected after {} attempts", failed + 1);
+            }
+            failed_reconnects = None;
+            untried = true;
         }
 
-        // Switch output if the render thread requested a different monitor.
-        let wanted = desired_output.load(Ordering::Relaxed);
-        if wanted != current {
-            match source.switch_output(wanted) {
-                Ok(()) => current = wanted,
-                Err(e) => eprintln!("[capture] switch_output({wanted}) failed: {e}"),
-            }
-        }
+        follow_output(source, &mut current, link, &mut refused);
 
         match source.next_frame(FRAME_TIMEOUT_MS) {
             Ok(Some(frame)) => {
-                *frame_state.lock().unwrap() = Some(Arc::new(frame));
+                *link.frames.lock().unwrap() = Some(Arc::new(frame));
+                health.set_failing(false);
+                untried = false;
+                calm = 0;
             }
-            Ok(None) => {}
+            Ok(None) => {
+                untried = false;
+                calm += 1;
+                if calm >= CALM_WAITS {
+                    health.set_failing(false);
+                }
+            }
             Err(e) => {
-                eprintln!("[capture] {e} — reconnecting");
+                // Logged once until capture works again.
+                if !health.failing() {
+                    eprintln!("[capture] {e} — reconnecting");
+                }
+                health.set_failing(true);
+                calm = 0;
                 failed_reconnects = Some(0);
+                if untried {
+                    std::thread::sleep(retry);
+                }
             }
+        }
+    }
+}
+
+/// Switches to the monitor the render thread wants, if that is another one. True when it did.
+/// `refused`: the monitor whose failure was last logged.
+fn follow_output<S: CaptureSource>(
+    source: &mut S,
+    current: &mut u32,
+    link: &CaptureLink,
+    refused: &mut Option<u32>,
+) -> bool {
+    let wanted = link.output.load(Ordering::Relaxed);
+    if wanted == *current {
+        return false;
+    }
+    match source.switch_output(wanted) {
+        Ok(()) => {
+            *current = wanted;
+            *refused = None;
+            true
+        }
+        Err(e) => {
+            if refused.replace(wanted) != Some(wanted) {
+                eprintln!("[capture] switch_output({wanted}) failed: {e} — trying on");
+            }
+            false
         }
     }
 }
@@ -278,9 +338,24 @@ mod tests {
     }
 
     /// Runs the loop with no retry delay until the fake's script ends.
-    fn run(fake: &mut Fake, current: u32, slot: &FrameState, desired_output: &AtomicU32) {
+    fn run(fake: &mut Fake, current: u32, slot: &FrameState, desired_output: u32) -> CaptureLink {
+        let link = CaptureLink {
+            frames: slot.clone(),
+            output: Arc::new(AtomicU32::new(desired_output)),
+            ..CaptureLink::default()
+        };
+        run_link(fake, current, &link);
+        link
+    }
+
+    fn run_link(fake: &mut Fake, current: u32, link: &CaptureLink) {
         let stop = fake.stop.clone();
-        run_capture(fake, current, slot, desired_output, &stop, Duration::ZERO);
+        run_capture(fake, current, link, &stop, Duration::ZERO);
+    }
+
+    /// `n` waits without a frame.
+    fn calm(n: u32) -> Vec<Result<Option<Frame>, CaptureError>> {
+        (0..n).map(|_| Ok(None)).collect()
     }
 
     fn lost() -> Result<Option<Frame>, CaptureError> {
@@ -291,7 +366,7 @@ mod tests {
     fn frames_reach_the_slot_newest_last() {
         let mut fake = Fake::new(vec![frame(1), frame(2)]);
         let s = slot();
-        run(&mut fake, 0, &s, &AtomicU32::new(0));
+        run(&mut fake, 0, &s, 0);
         assert_eq!(slot_marker(&s), Some(2));
         assert_eq!(fake.calls(), [Call::Next, Call::Next, Call::Next]);
     }
@@ -301,21 +376,21 @@ mod tests {
         let mut fake = Fake::new(vec![Ok(None)]);
         let s = slot();
         *s.lock().unwrap() = Some(Arc::new(Frame { width: 7, height: 1, data: Vec::new(), output: 0 }));
-        run(&mut fake, 0, &s, &AtomicU32::new(0));
+        run(&mut fake, 0, &s, 0);
         assert_eq!(slot_marker(&s), Some(7));
     }
 
     #[test]
     fn requested_output_is_switched_to_once() {
         let mut fake = Fake::new(vec![Ok(None), Ok(None)]);
-        run(&mut fake, 0, &slot(), &AtomicU32::new(1));
+        run(&mut fake, 0, &slot(), 1);
         assert_eq!(fake.calls(), [Call::Switch(1), Call::Next, Call::Next, Call::Next]);
     }
 
     #[test]
     fn same_output_is_not_switched() {
         let mut fake = Fake::new(vec![Ok(None)]);
-        run(&mut fake, 2, &slot(), &AtomicU32::new(2));
+        run(&mut fake, 2, &slot(), 2);
         assert!(!fake.calls().iter().any(|c| matches!(c, Call::Switch(_))));
     }
 
@@ -323,7 +398,7 @@ mod tests {
     fn failed_switch_is_retried_on_the_next_pass() {
         let mut fake = Fake::new(vec![Ok(None), Ok(None)]);
         fake.switches = [false, true].into();
-        run(&mut fake, 0, &slot(), &AtomicU32::new(1));
+        run(&mut fake, 0, &slot(), 1);
         assert_eq!(
             fake.calls(),
             [Call::Switch(1), Call::Next, Call::Switch(1), Call::Next, Call::Next]
@@ -334,7 +409,7 @@ mod tests {
     fn error_reconnects_and_carries_on() {
         let mut fake = Fake::new(vec![lost(), frame(3)]);
         let s = slot();
-        run(&mut fake, 0, &s, &AtomicU32::new(0));
+        run(&mut fake, 0, &s, 0);
         assert_eq!(slot_marker(&s), Some(3));
         assert_eq!(fake.calls(), [Call::Next, Call::Reconnect, Call::Next, Call::Next]);
     }
@@ -344,7 +419,7 @@ mod tests {
         let mut fake = Fake::new(vec![lost(), frame(4)]);
         fake.reconnects = [false, false, true].into();
         let s = slot();
-        run(&mut fake, 0, &s, &AtomicU32::new(0));
+        run(&mut fake, 0, &s, 0);
         assert_eq!(slot_marker(&s), Some(4));
         // No frame is asked for while the reconnect keeps failing.
         assert_eq!(
@@ -360,25 +435,78 @@ mod tests {
         );
     }
 
+    /// The monitor that was captured may be unplugged: it never comes back then.
     #[test]
-    fn switch_asked_for_during_an_outage_is_made_once_capture_is_back() {
-        let desired = Arc::new(AtomicU32::new(0));
+    fn a_switch_asked_for_during_an_outage_does_not_wait_for_the_old_monitor() {
+        let link = CaptureLink::default();
         let mut fake = Fake::new(vec![lost(), Ok(None)]);
-        fake.reconnects = [false, true].into();
-        let hook_desired = desired.clone();
-        fake.on_reconnect = Some(Box::new(move || hook_desired.store(1, Ordering::Relaxed)));
-        run(&mut fake, 0, &slot(), &desired);
+        fake.reconnects = [false, false, false].into();
+        let output = link.output.clone();
+        fake.on_reconnect = Some(Box::new(move || output.store(1, Ordering::Relaxed)));
+        run_link(&mut fake, 0, &link);
         assert_eq!(
             fake.calls(),
-            [
-                Call::Next,
-                Call::Reconnect,
-                Call::Reconnect,
-                Call::Switch(1),
-                Call::Next,
-                Call::Next
-            ]
+            [Call::Next, Call::Reconnect, Call::Switch(1), Call::Next, Call::Next]
         );
+    }
+
+    #[test]
+    fn when_neither_monitor_can_be_captured_both_are_tried_again() {
+        let mut fake = Fake::new(vec![lost()]);
+        fake.reconnects = [false, false].into();
+        fake.switches = [false, true].into();
+        let link = CaptureLink::default();
+        let output = link.output.clone();
+        fake.on_reconnect = Some(Box::new(move || output.store(1, Ordering::Relaxed)));
+        run_link(&mut fake, 0, &link);
+        use Call::*;
+        assert_eq!(fake.calls(), [Next, Reconnect, Switch(1), Reconnect, Switch(1), Next]);
+    }
+
+    #[test]
+    fn health_fails_from_an_error_to_the_next_frame() {
+        let mut fake = Fake::new(vec![lost()]);
+        assert!(run(&mut fake, 0, &slot(), 0).health.failing());
+        let mut fake = Fake::new(vec![lost(), frame(1)]);
+        assert!(!run(&mut fake, 0, &slot(), 0).health.failing());
+    }
+
+    #[test]
+    fn a_still_screen_is_no_failure() {
+        let mut fake = Fake::new(calm(50));
+        assert!(!run(&mut fake, 0, &slot(), 0).health.failing());
+    }
+
+    #[test]
+    fn after_an_error_a_second_of_calm_is_as_good_as_a_frame() {
+        // The run itself ends with one more wait.
+        let after = |waits| {
+            let mut frames = vec![lost()];
+            frames.extend(calm(waits));
+            run(&mut Fake::new(frames), 0, &slot(), 0).health.failing()
+        };
+        assert!(after(CALM_WAITS - 2));
+        assert!(!after(CALM_WAITS - 1));
+    }
+
+    #[test]
+    fn errors_with_waits_between_them_stay_a_failure() {
+        let mut frames = Vec::new();
+        for _ in 0..20 {
+            frames.push(lost());
+            frames.extend(calm(2));
+        }
+        assert!(run(&mut Fake::new(frames), 0, &slot(), 0).health.failing());
+    }
+
+    #[test]
+    fn an_error_straight_after_a_reconnect_waits() {
+        const RETRY: Duration = Duration::from_millis(20);
+        let mut fake = Fake::new(vec![lost(), lost(), lost(), lost()]);
+        let stop = fake.stop.clone();
+        let t = Instant::now();
+        run_capture(&mut fake, 0, &CaptureLink::default(), &stop, RETRY);
+        assert!(t.elapsed() >= RETRY * 3, "the first one reconnects at once: {:?}", t.elapsed());
     }
 
     #[test]
@@ -394,8 +522,7 @@ mod tests {
                 fake.stop = fake_stop.clone();
                 Ok(fake)
             },
-            s.clone(),
-            Arc::new(AtomicU32::new(2)),
+            CaptureLink { frames: s.clone(), output: Arc::new(AtomicU32::new(2)), ..CaptureLink::default() },
             stop,
             Duration::ZERO,
         );
@@ -420,8 +547,7 @@ mod tests {
                 fake.stop = fake_stop.clone();
                 Ok(fake)
             },
-            s.clone(),
-            Arc::new(AtomicU32::new(0)),
+            CaptureLink { frames: s.clone(), ..CaptureLink::default() },
             stop,
             Duration::ZERO,
         );
@@ -444,8 +570,7 @@ mod tests {
                 }
                 Err::<Fake, _>(CaptureError::Other("no device".into()))
             },
-            s.clone(),
-            Arc::new(AtomicU32::new(0)),
+            CaptureLink { frames: s.clone(), ..CaptureLink::default() },
             stop,
             Duration::ZERO,
         );

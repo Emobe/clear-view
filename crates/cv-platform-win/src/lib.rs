@@ -25,6 +25,7 @@ mod range_guard;
 mod reading;
 mod sysinfo;
 pub mod text;
+mod watched;
 
 pub use appearance::{contrast_theme_on, free_area_at, ui_font};
 pub use capture::{Capturer, enumerate_outputs};

@@ -236,7 +236,7 @@ fn busy_rig(s: AppState) -> Rig {
     let speaking_with = Some(voices[0].id.clone());
     let speech = SpeechStatus { state: SpeechState::On, voices, speaking_with, display_language, ..SpeechStatus::default() };
     let failures = vec!["Ctrl+Alt+Shift+Up: in use by another program".into()];
-    Rig { speech, failures, ..Rig::new(s) }
+    Rig { speech, failures, trouble: Some(cv_core::picture::Trouble::Capture), ..Rig::new(s) }
 }
 
 /// Opens `area` by keyboard, on whichever tab or in the Menu. "": nothing is open.
