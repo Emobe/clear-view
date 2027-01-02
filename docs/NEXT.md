@@ -27,7 +27,7 @@ B-019 was built on 2026-12-25 from ADR 0048 and approved the same day (docs/BUGS
 - 21.2: built. A lost graphics device is made again behind a hidden window, at most three times in five minutes (ADR 0080).
 - 21.3: built. A value that can't be read resets that setting only, and settings of a newer version are kept.
 - 21.4: built. The view is pulled along so that the pointer stays a tenth of the view from its sides (ADR 0081).
-- 21.5: pending
+- 21.5: built. A second start brings up the toolbar of the first; the release exe has no console and writes a log file (ADR 0082).
 - 21.6: pending
 - 21.7 (you): a forced picture failure, fast circles at 10x, sleep and wake, lock and unlock, an admin prompt, a resolution change, a screen turned to portrait. M13 is done when this passes.
 
